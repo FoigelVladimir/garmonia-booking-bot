@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<title>Проверка сметы «Пар по плану»</title>
+<p id="status">Загружаем виджет…</p>
+<button id="width">320 / 430 px</button>
+<button id="theme">Светлая / тёмная</button>
+<iframe id="widget" title="Предварительный виджет" width="320" height="580" style="display:block"></iframe>
+<script>
+  const status = document.getElementById('status');
+  const bridge = data => `<script>
+    window.TelegramWidget = {
+      publicData: ${JSON.stringify(JSON.stringify(data.copy))},
+      chatData: JSON.stringify({s:1,v:2,u:0,qr:null,sel:[0,5,0,0,0],can_date:true,
+        terms:${JSON.stringify(data.terms)}, slots:${JSON.stringify(data.slots)},
+        day:${data.day}, horizon:${data.horizon}}),
+      onEvent(name, handler) { this.updateState = handler; },
+      ready() {},
+      request(data) {
+        const parts = data.split('|');
+        if (data.startsWith('b')) return Promise.resolve({
+          result: JSON.stringify(data.startsWith('b3S') ? {ok:1,sent:1} :
+            {ok:1,review:'Проверьте выбранные услуги и даты.'}),
+        });
+        const next = JSON.parse(this.chatData);
+        next.u += 1;
+        const action = Number(parts[7].slice(1));
+        if (action === 7) return Promise.resolve({result: '{"ok":1,"history":""}'});
+        if (action !== 2 && action < 4) {
+          next.qr = (next.qr || 0) + 1;
+          next.sel = parts.slice(2, 7).map(item => Number(item.slice(1)));
+          next.exp = Math.floor(Date.now() / 1000) + 900;
+          next.price = 'current';
+        }
+        setTimeout(() => {
+          this.chatData = JSON.stringify(next);
+          this.updateState();
+        }, 100);
+        return Promise.resolve({
+          result: JSON.stringify({ok:true,state:next,next:action === 2 || action >= 4 ? 'chat' : 'none'}),
+        });
+      },
+    };
+  <\/script>`;
+  Promise.all([fetch('../var/widget.html').then(response => {
+    if (!response.ok) throw new Error('Build missing');
+    return response.text();
+  }), fetch('../var/widget-data.json').then(response => response.json())]).then(([html,data]) => {
+    const frame = document.getElementById('widget');
+    frame.srcdoc = html.replace('<script>', bridge(data) + '<script>');
+    document.getElementById('width').onclick = () => {
+      frame.width = frame.width === '320' ? '430' : '320';
+    };
+    let dark = false;
+    document.getElementById('theme').onclick = () => {
+      dark = !dark;
+      const root = frame.contentDocument.documentElement;
+      root.style.colorScheme = dark ? 'dark' : 'light';
+    };
+    status.textContent = 'Локальная проверка сметы';
+  }).catch(() => {
+    status.textContent = 'Сначала соберите виджет командой python -m garmonia_demo.build_widget.';
+  });
+</script>
+</html>

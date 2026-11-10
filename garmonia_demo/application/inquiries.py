@@ -1,0 +1,938 @@
+import json
+import re
+import secrets
+from datetime import date, datetime, timedelta
+
+from garmonia_demo.application.quotes import TREATMENTS, TUBS, local_time_label, pricing_notes, rubles
+from garmonia_demo.domain.pricing import calculate, cottage_rate, manual_estimate, visit_totals
+from garmonia_demo.storage.repository import encode
+from garmonia_demo.telegram.widget_adapter import queue
+
+
+ACTIVE = ("queued", "delivered", "in_review", "needs_details", "proposal_ready")
+REQUEST_STATUS = {
+    "queued": "Запрос сохранён",
+    "delivered": "Карточка доставлена",
+    "in_review": "Администратор взял запрос в работу",
+    "needs_details": "Администратор ждёт уточнения",
+    "proposal_ready": "Администратор предложил другое время",
+    "declined": "Администратор отклонил запрос",
+    "cancelled": "Запрос отменён",
+    "superseded": "Запрос заменён",
+}
+HOURS = ("10:00", "15:00", "19:00")
+VISIT_STEPS = (
+    "date", "date_text", "time", "time_text", "accept", "submit", "cottage_details", "special_details",
+)
+DATE = r"(?:\d{4}-\d{2}-\d{2}|\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?)"
+
+
+def parse_day(text, today, horizon):
+    if text == "сегодня":
+        return today
+    if text == "завтра":
+        return today + timedelta(days=1)
+    try:
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+            day = date.fromisoformat(text)
+        else:
+            parts = re.split(r"[./-]", text)
+            day, month = map(int, parts[:2])
+            year = int(parts[2]) if len(parts) == 3 else today.year
+            if len(parts) == 3 and len(parts[2]) == 2:
+                year += 2000
+            day = date(year, month, day)
+            if len(parts) == 2 and day < today:
+                day = day.replace(year=year + 1)
+    except (ValueError, IndexError):
+        raise ValueError("Не получилось прочитать дату. Пример: 21.11.") from None
+    if not today <= day <= today + timedelta(days=horizon):
+        raise ValueError(f"Выберите дату в пределах {horizon} дней.")
+    return day
+
+
+def estimate_date(quotes, text, selection, now, *, product="bath", details=""):
+    match = re.fullmatch(rf"({DATE}|сегодня|завтра)\s+(\d{{1,2}}[:.]\d{{2}})(?:\s+(.{{1,250}}))?",
+                         text.strip(), re.IGNORECASE)
+    if not match:
+        raise ValueError("Укажите дату и время, например 21.11 15:00.")
+    today = datetime.fromtimestamp(now, quotes.timezone)
+    horizon = quotes.catalog["proposed_design_defaults"]["date_horizon_days"]
+    day = parse_day(match[1].lower(), today.date(), horizon)
+    try:
+        hour, minute = map(int, re.split(r"[:.]", match[2]))
+        start = datetime(day.year, day.month, day.day, hour, minute, tzinfo=quotes.timezone)
+    except ValueError:
+        raise ValueError("Проверьте время. Пример: 15:00.") from None
+    if start.utcoffset() != start.replace(fold=1).utcoffset():
+        raise ValueError("В этот час меняется местное время. Выберите другое время.")
+    if start.timestamp() <= now:
+        raise ValueError("Это время уже прошло. Выберите другое.")
+    note = "\n".join(filter(None, (details, match[3])))
+    if product == "cottage":
+        return {"start": start.isoformat(), "note": note, "selection": list(selection),
+                "price": manual_estimate([None] * 4, ["cottage"]), "catalog": list(quotes.version)}
+    selected = list(selection)
+    reason = None
+    morning, afternoon, end = (value * 30 for value in quotes.terms["boundaries"])
+    minute = start.hour * 60 + start.minute
+    finish = minute + quotes.catalog["visit"]["hours"] * 60
+    if start.weekday() >= 5:
+        selected[0] = 2
+    else:
+        if not morning <= minute < end:
+            raise ValueError("Выберите желаемое время с 10:00 до 23:00 в будний день.")
+        selected[0] = int(minute >= afternoon)
+        if finish > (end if selected[0] else afternoon):
+            reason = "tariff_boundary"
+    if note or start.date().isoformat() in quotes.catalog.get("special_dates", []):
+        reason = "special_conditions"
+    price = calculate(quotes.terms, selected)
+    if reason:
+        price = manual_estimate([None, *price["lines"][1:]], [reason, *price["reasons"]])
+    return {"start": start.isoformat(), "note": note, "selection": selected, "price": price,
+            "catalog": list(quotes.version)}
+
+
+def amount(price):
+    return rubles(price["tot"]) if price["tot"] is not None else "стоимость уточнит администратор"
+
+
+def date_label(snapshot):
+    return local_time_label(datetime.fromisoformat(snapshot["start"]), "%d.%m.%Y в %H:%M")
+
+
+def package_label(selection):
+    _, guests, tub, treatment, recipients = selection
+    options = ["Баня на 3 часа", f"{guests} взрослых"]
+    options.append(f"чан «{TUBS[tub]}»" if tub else "без чана")
+    options.append(f"{TREATMENTS[treatment]} × {recipients}" if treatment else "без процедуры")
+    return " · ".join(options)
+
+
+def request_status(row):
+    if row["status"] == "queued" and row["delivery"] in ("failed", "delivery_uncertain"):
+        return "Запрос сохранён. Доставка пока не подтверждена"
+    return REQUEST_STATUS[row["status"]]
+
+
+class Inquiries:
+    def __init__(self, quotes, admin_chat, admin_ids, bot_id):
+        self.quotes = quotes
+        self.admin_chat = admin_chat
+        self.admin_ids = admin_ids
+        self.bot_id = bot_id
+
+    def message(self, db, ctx, chat, text, quote_id=None, markup=None):
+        payload = {"chat_id": chat, "text": text}
+        if markup:
+            payload["reply_markup"] = markup
+        return queue(db, ctx[0], ctx[1], "sendMessage", payload, quote_id)
+
+    def prompt(self, db, ctx, chat, actor, quote_id, kind, data, text, label=None, choices=None):
+        if kind in VISIT_STEPS:
+            db.execute(
+                "UPDATE inquiry_prompts SET expires_at=? WHERE quote_id=? AND chat_id=? AND actor_id=? "
+                "AND result_id IS NULL AND expires_at>? AND kind IN "
+                "('date','date_text','time','time_text','accept','submit','cottage_details','special_details')",
+                (ctx[2], quote_id, chat, actor, ctx[2]),
+            )
+        token = secrets.token_urlsafe(12)
+        markup = {"force_reply": True}
+        if label:
+            markup = {"inline_keyboard": [[{"text": label, "callback_data": f"i:{token}"}]]}
+        if choices:
+            markup = {"inline_keyboard": [[{"text": title, "callback_data":
+                                            f"i:{token}:{key}" if key else f"i:{token}"}
+                                           for title, key in row] for row in choices]}
+        job = self.message(db, ctx, chat, text, quote_id, markup)
+        db.execute(
+            "INSERT INTO inquiry_prompts(token,job_id,quote_id,actor_id,chat_id,kind,data,expires_at)"
+            " VALUES(?,?,?,?,?,?,?,?)",
+            (token, job, quote_id, actor, chat, kind, encode(data), ctx[2] + 900),
+        )
+
+    def begin(self, db, ctx, chat, message_id, token, *, special=False):
+        row = db.execute(
+            "SELECT s.quote_id,s.observed_revision FROM sessions s JOIN quotes q ON q.id=s.quote_id "
+            "WHERE s.token=? AND s.chat_id=? AND s.message_id=? AND q.owner_id=? "
+            "AND q.expires_at>? AND s.observed_revision=q.current_revision",
+            (token, chat, message_id, chat, ctx[2]),
+        ).fetchone()
+        if row is None:
+            return "Откройте актуальный расчёт через /start."
+        data = {"revision": row["observed_revision"]}
+        if special:
+            self.prompt(db, ctx, chat, chat, row["quote_id"], "special_details", data,
+                        "Что нужно уточнить? Например, другое время, особый состав гостей "
+                        "или условия посещения. Ответьте на это сообщение.")
+        else:
+            self.date_choices(db, ctx, chat, row["quote_id"], data)
+        return ""
+
+    def cottage(self, db, ctx, chat, message_id, token):
+        existing = db.execute(
+            "SELECT s.token FROM sessions s JOIN quotes q ON q.id=s.quote_id "
+            "WHERE s.token=? AND s.chat_id=? AND s.message_id=? AND q.owner_id=? AND q.expires_at>?",
+            (token, chat, message_id, chat, ctx[2]),
+        ).fetchone()
+        if existing is None:
+            return "Откройте /start, чтобы выбрать коттедж."
+        replay = db.execute(
+            "SELECT result FROM operations WHERE token=? AND action='cottage'", (token,),
+        ).fetchone()
+        if replay:
+            return "Карточка коттеджа уже в чате. Для нового запроса открой /start."
+        quote_id, revision = self.quotes.open_cottage(db, chat, ctx[2])
+        self.prompt(db, ctx, chat, chat, quote_id, "cottage_details", {"revision": revision},
+                    "Коттедж в «Гармонии»\n"
+                    "Стоимость, условия проживания и доступность уточнит администратор.\n\n"
+                    "Сколько гостей и на сколько ночей планируете приехать? "
+                    "Ответьте на это сообщение и добавьте пожелания, если они есть.")
+        db.execute("INSERT INTO operations VALUES(?,?,?)", (token, "cottage", encode(quote_id)))
+        return ""
+
+    def date_choices(self, db, ctx, chat, quote_id, data):
+        local = datetime.fromtimestamp(ctx[2], self.quotes.timezone)
+        choices = [[("Завтра", "tomorrow")], [("Другая дата", "other")]]
+        if local.hour < 19:
+            choices[0].insert(0, ("Сегодня", "today"))
+        self.prompt(db, ctx, chat, chat, quote_id, "date",
+                    {**data, "today": local.date().isoformat()},
+                    "На какую дату планируете визит?", choices=choices)
+
+    def time_choices(self, db, ctx, row, day):
+        data = json.loads(row["data"])
+        now = datetime.fromtimestamp(ctx[2], self.quotes.timezone)
+        product = db.execute("SELECT product FROM quotes WHERE id=?", (row["quote_id"],)).fetchone()["product"]
+        cottage = self.quotes.catalog["cottage"]
+        hours = ((cottage["check_in_from"],) if product == "cottage"
+                 else self.quotes.catalog["visit"]["weekday_boundaries"][:2] if day.weekday() < 5
+                 else ())
+        choices = [(hour, str(index)) for index, hour in enumerate(hours)
+                   if datetime.fromisoformat(f"{day.isoformat()}T{hour}").replace(
+                       tzinfo=self.quotes.timezone) > now]
+        rows = [choices] if choices else []
+        rows.append([("Другое время", "other")])
+        rows.append([("Изменить дату", "back")])
+        self.prompt(db, ctx, row["chat_id"], row["actor_id"], row["quote_id"], "time",
+                    {**data, "day": day.isoformat(), "hours": hours},
+                    (f"{day:%d.%m.%Y}. Заезд с {cottage['check_in_from']}, выезд до {cottage['check_out_by']}. "
+                     "Выберите желаемое время заезда по местному времени комплекса."
+                     if product == "cottage" else
+                     f"{day:%d.%m.%Y}. Выберите желаемое время по местному времени комплекса."), choices=rows)
+
+    def date_or_time_choice(self, db, ctx, row, choice):
+        data = json.loads(row["data"])
+        if row["kind"] == "date":
+            if choice == "other":
+                self.prompt(db, ctx, row["chat_id"], row["actor_id"], row["quote_id"], "date_text",
+                            data, "Ответьте датой визита, например 21.11.")
+            elif choice in ("today", "tomorrow"):
+                day = date.fromisoformat(data["today"]) + timedelta(days=int(choice == "tomorrow"))
+                today = datetime.fromtimestamp(ctx[2], self.quotes.timezone).date()
+                if day < today:
+                    return "Эта дата уже прошла. Выберите другую."
+                self.time_choices(db, ctx, row, day)
+            else:
+                return "Выберите дату."
+            return ""
+        if row["kind"] == "time":
+            if choice == "back":
+                self.date_choices(db, ctx, row["chat_id"], row["quote_id"], data)
+            elif choice == "other":
+                self.prompt(db, ctx, row["chat_id"], row["actor_id"], row["quote_id"], "time_text",
+                            data, "Ответьте желаемым временем комплекса, например 14:30. "
+                            "После времени можно добавить пожелание.")
+            else:
+                hours = data.get("hours", HOURS)
+                if choice in {str(index) for index in range(len(hours))}:
+                    return self.apply_date(db, ctx, row, f"{data['day']} {hours[int(choice)]}")
+            return ""
+        return "Действие устарело."
+
+    def bound(self, db, ctx, chat, actor, message_id, token=None):
+        return db.execute(
+            "SELECT p.* FROM inquiry_prompts p JOIN delivery_jobs j ON j.id=p.job_id "
+            "JOIN quotes q ON q.id=p.quote_id WHERE p.chat_id=? AND p.actor_id=? "
+            "AND j.remote_message_id=? AND p.expires_at>? AND q.expires_at>? "
+            "AND (? IS NULL OR p.token=?)",
+            (chat, actor, message_id, ctx[2], ctx[2], token, token),
+        ).fetchone()
+
+    def reply(self, db, ctx, message):
+        chat = message.get("chat", {}).get("id")
+        actor = message.get("from", {}).get("id")
+        text = message.get("text", "")
+        reply = message.get("reply_to_message", {}).get("message_id")
+        if chat == self.admin_chat and actor in self.admin_ids and text == "/delivery":
+            self.recovery_list(db, ctx, actor)
+            return True
+        if chat == self.admin_chat and actor in self.admin_ids and text == "/queue":
+            self.admin_queue(db, ctx, actor)
+            return True
+        if not reply or not text:
+            return False
+        row = self.bound(db, ctx, chat, actor, reply)
+        if not row:
+            return False
+        if row["kind"].startswith("admin_"):
+            self.admin_reply(db, ctx, row, text)
+            return True
+        if row["kind"] == "customer_details" and chat == actor:
+            data = json.loads(row["data"])
+            inquiry = self.lookup(db, data["id"], ctx[2])
+            if inquiry and inquiry["owner_id"] == actor and inquiry["version"] == data["version"]:
+                version = self.transition(db, ctx, inquiry, actor, "in_review", {"reply": text[:250]})
+                self.admin_actions(db, ctx, inquiry, version,
+                                   f"Ответ по запросу №{inquiry['id']}: {text[:250]}")
+            return True
+        if (row["kind"] in ("cottage_details", "special_details") and chat == actor
+                and message["chat"]["type"] == "private"):
+            details = text.strip()
+            if not 1 <= len(details) <= 250:
+                self.message(db, ctx, chat, "Ответьте на исходный вопрос, до 250 символов.", row["quote_id"])
+            else:
+                data = json.loads(row["data"])
+                self.date_choices(db, ctx, chat, row["quote_id"], {**data, "details": details})
+            return True
+        if (row["kind"] not in ("date", "date_text", "time_text") or chat != actor
+                or message["chat"]["type"] != "private"):
+            return False
+        data = json.loads(row["data"])
+        if row["kind"] == "time_text":
+            feedback = self.apply_date(db, ctx, row, f"{data['day']} {text.strip()}")
+            if feedback:
+                self.message(db, ctx, chat, feedback, row["quote_id"])
+            return True
+        if re.fullmatch(rf"{DATE}|сегодня|завтра", text.strip(), re.IGNORECASE):
+            today = datetime.fromtimestamp(ctx[2], self.quotes.timezone).date()
+            horizon = self.quotes.catalog["proposed_design_defaults"]["date_horizon_days"]
+            try:
+                day = parse_day(text.strip().lower(), today, horizon)
+            except ValueError as error:
+                self.message(db, ctx, chat, str(error) + " Ответьте на исходный вопрос.", row["quote_id"])
+            else:
+                self.time_choices(db, ctx, row, day)
+            return True
+        feedback = self.apply_date(db, ctx, row, text)
+        if feedback:
+            self.message(db, ctx, chat, feedback, row["quote_id"])
+        return True
+
+    def apply_date(self, db, ctx, row, text):
+        chat = row["chat_id"]
+        data = json.loads(row["data"])
+        revision = data["revision"]
+        source = self.source(db, row["quote_id"], revision)
+        if source is None:
+            return "Расчёт изменился. Откройте /start."
+        try:
+            snapshot = estimate_date(self.quotes, text, json.loads(source["selection"]), ctx[2],
+                                     product=source["product"], details=data.get("details", ""))
+        except ValueError as error:
+            self.message(db, ctx, chat, str(error) + " Ответьте на исходный вопрос.", row["quote_id"])
+            return ""
+        self.prepare(db, ctx, row["quote_id"], chat, source, snapshot)
+        return ""
+
+    @staticmethod
+    def source(db, quote_id, revision):
+        return db.execute(
+            "SELECT r.*,q.product FROM quote_revisions r JOIN quotes q ON q.id=r.quote_id "
+            "WHERE r.quote_id=? AND r.revision=? AND q.current_revision=r.revision",
+            (quote_id, revision),
+        ).fetchone()
+
+    def prepare(self, db, ctx, quote_id, chat, source, snapshot):
+        revision = source["revision"]
+        price = json.loads(source["breakdown"])
+        data = {"revision": revision, "snapshot": snapshot}
+        if (snapshot["price"] != price or snapshot["selection"] != json.loads(source["selection"])
+                or snapshot["catalog"] != [source["schema_version"], source["price_version"]]):
+            self.prompt(db, ctx, chat, chat, quote_id, "accept", data,
+                        f"{date_label(snapshot)}. Условия расчёта изменились. "
+                        f"Было {amount(price)}, теперь {amount(snapshot['price'])}. "
+                        "Примите новый расчёт, чтобы перейти к подтверждению отправки.",
+                        choices=self.confirmation_choices("Принять новый расчёт"))
+            return
+        if source["expires_at"] <= ctx[2]:
+            data["revision"] = self.quotes.save(
+                db, quote_id, revision, snapshot["selection"], ctx[2], snapshot["price"],
+                visit_start=source["visit_start"],
+            )
+        previous = db.execute(
+            "SELECT * FROM inquiries WHERE quote_id=? ORDER BY id DESC LIMIT 1", (quote_id,),
+        ).fetchone()
+        label = "Отправить администратору"
+        suffix = ""
+        if previous:
+            data["previous"] = [previous["id"], previous["version"], previous["status"] in ACTIVE]
+            if previous["status"] in ACTIVE:
+                label = "Заменить активный запрос"
+                suffix = f" Активный запрос №{previous['id']} будет заменён."
+            else:
+                label = "Отправить новый запрос"
+        if source["product"] == "cottage":
+            text = (f"Коттедж · {date_label(snapshot)}\nПожелание: {snapshot['note']}\n"
+                    "Отправить заявку администратору?" + suffix)
+        else:
+            note = f"\nПожелание: {snapshot['note']}" if snapshot["note"] else ""
+            conditions = "".join(f"\n{line}" for line in pricing_notes(snapshot["price"], snapshot["selection"]))
+            text = (f"{date_label(snapshot)}\n{package_label(snapshot['selection'])}\n"
+                    f"{amount(snapshot['price'])}{conditions}{note}\n\n"
+                    "Отправить заявку с выбранными услугами и желаемым временем?" + suffix)
+        self.prompt(db, ctx, chat, chat, quote_id, "submit", data, text,
+                    choices=self.confirmation_choices(label))
+
+    @staticmethod
+    def confirmation_choices(label):
+        return [[(label, "")], [("Изменить дату или время", "edit")]]
+
+    def edit_visit(self, db, ctx, prompt):
+        if prompt["result_id"]:
+            return "Запрос уже отправлен. Откройте «Мои запросы»."
+        data = json.loads(prompt["data"])
+        quote_id, chat = prompt["quote_id"], prompt["chat_id"]
+        if self.source(db, quote_id, data["revision"]) is None:
+            return "Расчёт изменился. Откройте актуальный расчёт через /start."
+        self.date_choices(db, ctx, chat, quote_id,
+                          {"revision": data["revision"], "details": data["snapshot"]["note"]})
+        return ""
+
+    def widget_visit(self, db, ctx, chat, quote_id, revision, fields, review=None):
+        (bath_day, slot, guests, tub, treatment, recipients, cottage_day, party, nights,
+         flags, bath_discount, cottage_discount) = fields
+        if bath_discount is None:
+            bath_discount = 2 if bath_day and cottage_day else 0
+        if (bath_discount and not bath_day) or (bath_discount == 2 and not cottage_day):
+            raise ValueError("Выбранная скидка требует соответствующих услуг.")
+        if cottage_discount and (not cottage_day or nights < 3):
+            raise ValueError("Скидка на коттедж доступна от трёх суток.")
+        selection = [0, guests, tub, treatment, recipients]
+        cottage = None
+        now = ctx[2]
+        today = datetime.fromtimestamp(now, self.quotes.timezone).date()
+        horizon = self.quotes.catalog["proposed_design_defaults"]["date_horizon_days"]
+
+        def requested_day(number):
+            day = date(1970, 1, 1) + timedelta(days=number)
+            return parse_day(day.isoformat(), today, horizon)
+
+        if cottage_day:
+            day = requested_day(cottage_day)
+            if not 1 <= party <= 99 or not 1 <= nights <= 30:
+                raise ValueError("Проверьте число гостей и ночей.")
+            if 6 <= day.month <= 8 and nights < 2:
+                raise ValueError("Летом коттедж сдаётся от двух ночей.")
+            terms = self.quotes.catalog["cottage"]
+            cottage = {"day": day.isoformat(), "guests": party, "nights": nights,
+                       "flags": flags, "check_in": terms["check_in_from"],
+                       "check_out": terms["check_out_by"], "dog_fee": terms["dog_fee"],
+                       "dog_deposit": terms["dog_deposit"], "deposit": terms["deposit"],
+                       "advance_percent": terms["advance_percent"],
+                       "rent": cottage_rate(terms, day, nights, party)}
+        elif party or nights or flags:
+            raise ValueError("Добавьте дату заезда в коттедж.")
+        if bath_day:
+            day = requested_day(bath_day)
+            if not 0 <= slot <= 47:
+                raise ValueError("Выберите желаемое время бани.")
+            clock = f"{slot // 2:02d}:{slot % 2 * 30:02d}"
+            snapshot = estimate_date(self.quotes, f"{day} {clock}", selection, now)
+        elif cottage:
+            check_in = datetime.fromisoformat(f"{cottage['day']}T{cottage['check_in']}")
+            snapshot = {"start": check_in.replace(tzinfo=self.quotes.timezone).isoformat(), "note": "",
+                        "selection": selection, "price": manual_estimate([None] * 4, ["cottage"]),
+                        "catalog": list(self.quotes.version)}
+        else:
+            raise ValueError("Выберите баню или коттедж.")
+        if cottage:
+            snapshot["cottage"] = cottage
+        snapshot["discounts"] = {}
+        if bath_discount:
+            base = snapshot["price"]["lines"][0]
+            percent = self.quotes.terms["discounts"][bath_discount]
+            snapshot["discounts"]["bath"] = {
+                "label": "День рождения" if bath_discount == 1 else "Коттедж + баня",
+                "percent": percent, "amount": None if base is None else base * percent // 100,
+                "status": "pending", "document": bath_discount == 1,
+            }
+        if cottage_discount:
+            snapshot["discounts"]["cottage"] = {
+                "label": "Коттедж от 3 суток", "amount": None, "status": "pending",
+            }
+        previous = db.execute(
+            "SELECT id,version,status,snapshot FROM inquiries WHERE quote_id=? ORDER BY id DESC LIMIT 1",
+            (quote_id,),
+        ).fetchone() if bath_day else None
+        prior = [previous["id"], previous["version"], previous["status"] in ACTIVE] if previous else None
+        if review is None:
+            summary = self.visit_summary(snapshot, compact=True)
+            if prior and prior[2]:
+                summary += f"\nЗаменит заявку №{prior[0]}."
+            return {"ok": 1, "review": summary, "prior": prior}
+        if review.get("review") != (self.visit_summary(snapshot, compact=True)
+                                    + (f"\nЗаменит заявку №{prior[0]}." if prior and prior[2] else "")):
+            raise ValueError("Расчёт обновился. Проверьте заявку ещё раз.")
+        if review["prior"] != prior:
+            raise ValueError("Статус заявки изменился. Проверьте её снова.")
+        if previous and prior[2]:
+            existing = json.loads(previous["snapshot"])
+            existing.pop("product", None)
+            if existing == snapshot:
+                return {"ok": 1, "sent": previous["id"]}
+        if not bath_day:
+            quote_id, revision = self.quotes.open_cottage(db, chat, now)
+        revision = self.quotes.save(db, quote_id, revision, snapshot["selection"], now,
+                                    snapshot["price"], visit_start=snapshot["start"])
+        return self.customer_action(db, ctx, {
+            "chat_id": chat, "quote_id": quote_id, "result_id": None, "token": None, "kind": "submit",
+            "data": encode({"revision": revision, "snapshot": snapshot, "previous": prior}),
+        }, widget=True)
+
+    @staticmethod
+    def visit_summary(snapshot, *, compact=False):
+        cottage = snapshot.get("cottage")
+        price = snapshot["price"]
+        lines = []
+        if "cottage" not in price["reasons"]:
+            _, guests, tub, treatment, recipients = snapshot["selection"]
+            base, extra, tub_price, steam_price = price["lines"]
+            lines.append(f"♨️ Баня · {date_label(snapshot)} · {guests} чел. · 3 ч")
+            lines.append("Аренда: " + (rubles(base) if base is not None else "уточнение на границе тарифов"))
+            if extra is None:
+                lines.append(f"Доплата за {guests - 5} гост.: уточнить")
+            if tub:
+                lines.append(f"Чан «{TUBS[tub]}» · 3 ч: {rubles(tub_price)}")
+            if treatment:
+                steam_cost = rubles(steam_price) if steam_price is not None else "уточнить"
+                lines.append(f"«{TREATMENTS[treatment]}» · участников: {recipients} · {steam_cost}")
+        if cottage:
+            day = date.fromisoformat(cottage["day"])
+            lines.append(f"🏡 Коттедж · {day:%d.%m.%Y} · {cottage['guests']} чел. · {cottage['nights']} ноч.")
+            rent = cottage.get("rent")
+            lines.append("Проживание: " + (rubles(rent) if rent is not None else "уточнить"))
+            if cottage["flags"] & 1:
+                lines.append(f"Собака: {rubles(cottage['dog_fee'])}")
+            if cottage["flags"] & 2:
+                lines.append("Ранний заезд: уточнить")
+            if cottage["flags"] & 4:
+                lines.append("Поздний выезд: уточнить")
+        states = {"pending": "на проверке", "confirmed": "подтверждена", "declined": "отклонена"}
+        for discount in snapshot.get("discounts", {}).values():
+            value = discount.get("amount")
+            percent = f" {discount['percent']}%" if "percent" in discount else ""
+            amount_text = "" if value is None or discount["status"] == "declined" else f" (−{rubles(value)})"
+            lines.append(f"{discount['label']}{percent}{amount_text} · {states[discount['status']]}")
+            if discount.get("document") and not compact:
+                lines.append("Предъявление документа согласует менеджер.")
+        if discount := snapshot.get("discount_percent"):
+            lines.append(f"Скидка на баню {discount}% при проживании. Условия уточнит менеджер.")
+        known, partial = visit_totals(snapshot)
+        lines.append(("Известная стоимость: " if partial else "Предварительный итог: ") + rubles(known))
+        if not compact:
+            if "cottage" not in price["reasons"]:
+                lines.append("Предоплата за баню: 3 000 ₽")
+            if cottage:
+                deposits = cottage.get("deposit", 2000000) + (cottage["dog_deposit"] if cottage["flags"] & 1 else 0)
+                lines.append(f"Коттедж: предоплата 30% · возвратный залог {rubles(deposits)}")
+        return "\n".join(lines)
+
+    def customer_action(self, db, ctx, prompt, *, widget=False):
+        data = json.loads(prompt["data"])
+        quote_id, chat = prompt["quote_id"], prompt["chat_id"]
+        if prompt["result_id"]:
+            return f"Запрос №{prompt['result_id']} уже сохранён."
+        source = self.source(db, quote_id, data["revision"])
+        if source is None:
+            return "Расчёт изменился. Откройте /start."
+        snapshot = data["snapshot"]
+        start = datetime.fromisoformat(snapshot["start"])
+        date_only = widget and source["product"] == "cottage"
+        local_day = datetime.fromtimestamp(ctx[2], self.quotes.timezone).date()
+        if start.date() < local_day or (not date_only and start.timestamp() <= ctx[2]):
+            return "Желаемое время уже прошло. Выберите другую дату."
+        if snapshot["catalog"] != list(self.quotes.version):
+            return "Тариф обновился. Откройте расчёт и укажите дату снова."
+        if prompt["kind"] == "accept":
+            revision = self.quotes.save(db, quote_id, source["revision"], snapshot["selection"],
+                                        ctx[2], snapshot["price"])
+            self.prepare(db, ctx, quote_id, chat, self.source(db, quote_id, revision), snapshot)
+            return "Новый расчёт принят."
+        if source["expires_at"] <= ctx[2]:
+            self.prepare(db, ctx, quote_id, chat, source, snapshot)
+            return "Расчёт обновлён. Проверьте новое подтверждение."
+        previous = db.execute(
+            "SELECT * FROM inquiries WHERE quote_id=? ORDER BY id DESC LIMIT 1", (quote_id,),
+        ).fetchone()
+        actual = [previous["id"], previous["version"], previous["status"] in ACTIVE] if previous else None
+        if actual != data.get("previous"):
+            return "Статус запроса изменился. Откройте актуальный расчёт."
+        if actual and actual[2]:
+            previous_snapshot = json.loads(previous["snapshot"])
+            previous_snapshot.pop("product", None)
+            if (previous["quote_revision"] == source["revision"]
+                    and previous_snapshot == snapshot):
+                return f"Запрос №{previous['id']} уже сохранён."
+            self.transition(db, ctx, previous, chat, "superseded")
+        kind = "manual" if snapshot["price"]["tot"] is None else "priced"
+        snapshot = {**snapshot, "product": source["product"]}
+        revision = source["revision"]
+        if source["visit_start"] != snapshot["start"]:
+            revision = self.quotes.save(db, quote_id, revision, snapshot["selection"], ctx[2],
+                                        snapshot["price"], visit_start=snapshot["start"])
+        attempt = db.execute(
+            "SELECT coalesce(max(attempt_no),0)+1 FROM inquiries WHERE quote_id=? "
+            "AND quote_revision=? AND kind=?", (quote_id, revision, kind),
+        ).fetchone()[0]
+        inquiry_id = db.execute(
+            "INSERT INTO inquiries(quote_id,quote_revision,kind,attempt_no,status,snapshot)"
+            " VALUES(?,?,?,?,'queued',?)",
+            (quote_id, revision, kind, attempt, encode(snapshot)),
+        ).lastrowid
+        db.execute("INSERT INTO inquiry_events VALUES(?,1,'submitted',?,?,?)",
+                   (inquiry_id, chat, ctx[2], "{}"))
+        db.execute("UPDATE inquiry_prompts SET result_id=? WHERE token=?", (inquiry_id, prompt["token"]))
+        summary = self.visit_summary(snapshot) if widget else self.quotes.share(db, quote_id, revision)
+        text = (f"Запрос №{inquiry_id}\n" + summary
+                + (f"\nПожелание: {snapshot['note']}" if snapshot["note"] else ""))
+        action_key = secrets.token_hex(8)
+        actions = self.claim_markup(inquiry_id, 1, action_key)
+        job = self.message(db, ctx, self.admin_chat, text, quote_id, {"inline_keyboard": actions})
+        db.execute("INSERT INTO inquiry_cards(inquiry_id,job_id,action_key) VALUES(?,?,?)",
+                   (inquiry_id, job, action_key))
+        if widget:
+            return {"ok": 1, "sent": inquiry_id}
+        self.prompt(db, ctx, chat, chat, quote_id, "cancel", {"id": inquiry_id, "version": 1},
+                    f"Запрос №{inquiry_id} сохранён. Ожидает доставки.",
+                    choices=[[("Текст для друзей", "share")], [("Отменить запрос", "")]])
+        return "Запрос сохранён."
+
+    def transition(self, db, ctx, row, actor, status, details=None, assigned=None):
+        version = row["version"] + 1
+        db.execute(
+            "UPDATE inquiries SET status=?,version=?,assigned_admin_id=coalesce(?,assigned_admin_id) "
+            "WHERE id=? AND version=?", (status, version, assigned, row["id"], row["version"]),
+        )
+        db.execute("INSERT INTO inquiry_events VALUES(?,?,?,?,?,?)",
+                   (row["id"], version, status, actor, ctx[2], encode(details or {})))
+        if status not in ACTIVE:
+            db.execute(
+                "UPDATE delivery_jobs SET status='failed' WHERE id=(SELECT job_id FROM inquiry_cards "
+                "WHERE inquiry_id=?) AND status IN ('ready','in_flight','delivery_uncertain')", (row["id"],),
+            )
+        return version
+
+    def lookup(self, db, inquiry_id, now):
+        return db.execute(
+            "SELECT i.*,q.owner_id,c.job_id,c.generation,c.action_key,j.remote_message_id,j.status AS delivery "
+            "FROM inquiries i JOIN quotes q ON q.id=i.quote_id JOIN inquiry_cards c ON c.inquiry_id=i.id "
+            "JOIN delivery_jobs j ON j.id=c.job_id WHERE i.id=? AND q.expires_at>?",
+            (inquiry_id, now),
+        ).fetchone()
+
+    def customer_requests(self, db, chat, now):
+        return db.execute(
+            "SELECT i.id,i.quote_id,i.snapshot,i.status,j.status AS delivery "
+            "FROM inquiries i JOIN quotes q ON q.id=i.quote_id "
+            "JOIN inquiry_cards c ON c.inquiry_id=i.id JOIN delivery_jobs j ON j.id=c.job_id "
+            "WHERE q.owner_id=? AND q.chat_id=? AND q.expires_at>? ORDER BY i.id DESC LIMIT 5",
+            (chat, chat, now),
+        ).fetchall()
+
+    @staticmethod
+    def request_line(row):
+        snapshot = json.loads(row["snapshot"])
+        product = ("Коттедж" if snapshot.get("product") == "cottage" else
+                   "Баня и коттедж" if snapshot.get("cottage") or "discounts" in snapshot else "Баня")
+        return f"№{row['id']} · {product} · {date_label(snapshot)}\n{request_status(row)}"
+
+    def customer_list(self, db, ctx, chat):
+        rows = self.customer_requests(db, chat, ctx[2])
+        if not rows:
+            self.message(db, ctx, chat, "У вас пока нет запросов. Запланируйте визит через /start.")
+            return
+        lines = ["Мои запросы · последние пять"]
+        buttons = []
+        for row in rows:
+            lines.append(self.request_line(row))
+            buttons.append([(f"Запрос №{row['id']}", str(row["id"]))])
+        self.prompt(db, ctx, chat, chat, rows[0]["quote_id"], "request_list",
+                    {"ids": [row["id"] for row in rows]}, "\n\n".join(lines), choices=buttons)
+
+    def customer_request(self, db, ctx, prompt, choice):
+        allowed = json.loads(prompt["data"])["ids"]
+        if choice not in {str(inquiry_id) for inquiry_id in allowed}:
+            return "Откройте «Мои запросы» ещё раз."
+        row = self.lookup(db, int(choice), ctx[2])
+        chat = prompt["actor_id"]
+        if not row or row["owner_id"] != chat:
+            return "Этот запрос больше недоступен."
+        self.show_request(db, ctx, row, chat)
+        return ""
+
+    def show_request(self, db, ctx, row, chat):
+        snapshot = json.loads(row["snapshot"])
+        product = ("Коттедж" if snapshot.get("product") == "cottage" else
+                   "Баня и коттедж" if snapshot.get("cottage") or "discounts" in snapshot else "Баня")
+        summary = (self.visit_summary(snapshot) if snapshot.get("cottage") or "discounts" in snapshot else
+                   f"{product}\n{date_label(snapshot)}\n{amount(snapshot['price'])}")
+        text = f"Запрос №{row['id']}\n{summary}\n\n{request_status(row)}."
+        if row["status"] in ("proposal_ready", "in_review"):
+            event = db.execute(
+                "SELECT details FROM inquiry_events WHERE inquiry_id=? AND version=?",
+                (row["id"], row["version"]),
+            ).fetchone()
+            if event:
+                details = json.loads(event["details"])
+                if row["status"] == "proposal_ready":
+                    text += f"\nПредложение: {date_label(details)} · {amount(details['price'])}."
+                elif details.get("proposal_accepted") and details.get("start"):
+                    text += f"\nПодходящее время: {date_label(details)}."
+        choices = [[("Текст для друзей", "share")]]
+        if row["status"] in ACTIVE:
+            choices.insert(0, [("Отменить запрос", "")])
+        self.prompt(db, ctx, chat, chat, row["quote_id"], "cancel",
+                    {"id": row["id"], "version": row["version"]}, text, choices=choices)
+
+    def callback(self, db, ctx, callback):
+        message = callback.get("message") or {}
+        chat = message.get("chat") or {}
+        chat_id, actor = chat.get("id"), callback["from"]["id"]
+        message_id = message.get("message_id")
+        data = callback["data"]
+        if data.startswith("i:"):
+            token, _, choice = data[2:].partition(":")
+            prompt = self.bound(db, ctx, chat_id, actor, message_id, token)
+            if prompt is None:
+                return "Подтверждение устарело."
+            if prompt["kind"] == "resend":
+                return self.resend(db, ctx, prompt)
+            if chat.get("type") != "private" or chat_id != actor:
+                return "Действие недоступно."
+            if prompt["kind"] in ("date", "time"):
+                return self.date_or_time_choice(db, ctx, prompt, choice)
+            if prompt["kind"] == "request_list":
+                return self.customer_request(db, ctx, prompt, choice)
+            if prompt["kind"] in ("accept", "submit"):
+                if choice == "edit":
+                    return self.edit_visit(db, ctx, prompt)
+                if not choice:
+                    return self.customer_action(db, ctx, prompt)
+                return "Действие устарело."
+            if prompt["kind"] == "customer_proposal":
+                return self.customer_proposal(db, ctx, prompt)
+            if prompt["kind"] == "cancel":
+                payload = json.loads(prompt["data"])
+                row = self.lookup(db, payload["id"], ctx[2])
+                if not row or row["owner_id"] != actor:
+                    return "Этот запрос больше недоступен."
+                if choice == "share":
+                    snapshot = json.loads(row["snapshot"])
+                    summary = self.quotes.share(db, row["quote_id"], row["quote_revision"],
+                                               visit_start=snapshot["start"])
+                    self.message(db, ctx, actor, summary, row["quote_id"])
+                    return ""
+                if choice:
+                    return "Действие устарело."
+                if row["status"] == "cancelled":
+                    return "Запрос уже отменён."
+                if row["version"] == payload["version"] and row["status"] in ACTIVE:
+                    self.transition(db, ctx, row, actor, "cancelled")
+                    if row["delivery"] in ("sent", "in_flight", "delivery_uncertain"):
+                        self.message(db, ctx, self.admin_chat,
+                                     f"Клиент отменил запрос №{row['id']}.", row["quote_id"])
+                    if actor != self.admin_chat or row["delivery"] not in ("sent", "in_flight", "delivery_uncertain"):
+                        self.message(db, ctx, actor, f"Запрос №{row['id']} отменён.", row["quote_id"])
+                    return "Запрос отменён."
+                self.show_request(db, ctx, row, actor)
+                return "Статус изменился. Откройте новое сообщение."
+            return "Действие устарело."
+        match = re.fullmatch(
+            r"adm:([0-9]{1,18}):([0-9]{1,9}):(claim|propose|details|decline|recover|[bc][yn])(?::([0-9a-f]{16}))?",
+            data,
+        )
+        if not match or chat_id != self.admin_chat or actor not in self.admin_ids:
+            return "Действие недоступно."
+        inquiry_id, version, action = int(match[1]), int(match[2]), match[3]
+        row = self.lookup(db, inquiry_id, ctx[2])
+        if not row or row["status"] not in ACTIVE or row["version"] != version:
+            return "Карточка устарела."
+        legacy_claim = (not match[4] and action == "claim"
+                        and row["remote_message_id"] is not None and row["remote_message_id"] == message_id)
+        if match[4] != row["action_key"] and not legacy_claim:
+            return "Карточка устарела. Для заявок в работе открой /queue."
+        if action == "recover":
+            if (message.get("from") or {}).get("id") != self.bot_id or row["delivery"] not in ("failed", "delivery_uncertain"):
+                return "Повторная доставка недоступна."
+            snapshot = json.loads(row["snapshot"])
+            product = "Коттедж" if snapshot.get("product") == "cottage" else package_label(snapshot["selection"])
+            note = f"\nПожелание: {snapshot['note']}" if snapshot["note"] else ""
+            summary = (self.visit_summary(snapshot) if snapshot.get("cottage") or "discounts" in snapshot else
+                       f"{date_label(snapshot)}\n{product}\n{amount(snapshot['price'])}{note}")
+            self.prompt(db, ctx, chat_id, actor, row["quote_id"], "resend",
+                        {"id": inquiry_id, "version": version, "generation": row["generation"]},
+                        f"Запрос №{inquiry_id}\n{summary}\n\n"
+                        "Повторить отправку? В чате может быть первая карточка.",
+                        "Подтвердить повтор")
+            return ""
+        if action == "claim":
+            if (message.get("from") or {}).get("id") != self.bot_id:
+                return "Карточка не привязана к этому запросу."
+            if row["assigned_admin_id"] is not None:
+                return "Запрос уже в работе."
+            db.execute(
+                "UPDATE delivery_jobs SET status='sent',remote_message_id=? WHERE id=?",
+                (message_id, row["job_id"]),
+            )
+            version = self.transition(db, ctx, row, actor, "in_review", assigned=actor)
+            self.message(db, ctx, row["owner_id"], f"Администратор взял запрос №{inquiry_id} в работу.",
+                         row["quote_id"])
+            snapshot = json.loads(row["snapshot"])
+            text = f"Запрос №{inquiry_id} в работе."
+            if snapshot.get("discounts"):
+                text += "\n\n" + self.visit_summary(snapshot)
+            self.admin_actions(db, ctx, row, version, text, snapshot)
+            return "Запрос взят в работу."
+        if row["assigned_admin_id"] != actor:
+            return "Запрос назначен другому администратору."
+        if (message.get("from") or {}).get("id") != self.bot_id:
+            return "Карточка не привязана к этому запросу."
+        if action in ("by", "bn", "cy", "cn"):
+            return self.decide_discount(db, ctx, row, actor, action)
+        hints = {"propose": "Ответьте датой и местным временем комплекса, например 21.11 15:00.",
+                 "details": "Ответьте текстом вопроса для клиента.", "decline": "Ответьте причиной отказа."}
+        self.prompt(db, ctx, chat_id, actor, row["quote_id"], "admin_" + action,
+                    {"id": inquiry_id, "version": version}, hints[action])
+        return ""
+
+    def admin_reply(self, db, ctx, prompt, text):
+        actor = prompt["actor_id"]
+        if actor not in self.admin_ids or prompt["chat_id"] != self.admin_chat:
+            return
+        data = json.loads(prompt["data"])
+        row = self.lookup(db, data["id"], ctx[2])
+        if not row or row["version"] != data["version"] or row["assigned_admin_id"] != actor:
+            return
+        action = prompt["kind"][6:]
+        quote_id, owner = row["quote_id"], row["owner_id"]
+        text = text.strip()[:250]
+        if action == "propose":
+            current = json.loads(row["snapshot"])
+            try:
+                proposal = estimate_date(self.quotes, text, current["selection"], ctx[2],
+                                         product=current.get("product", "bath"),
+                                         details=current["note"])
+            except ValueError as error:
+                self.message(db, ctx, self.admin_chat, str(error), quote_id)
+                return
+            version = self.transition(db, ctx, row, actor, "proposal_ready", proposal)
+            note = ""
+            if proposal["price"] != current["price"]:
+                note = f" Было {amount(current['price'])}, новый расчёт — {amount(proposal['price'])}."
+            self.prompt(db, ctx, owner, owner, quote_id, "customer_proposal",
+                        {"id": row["id"], "version": version, "start": proposal["start"]},
+                        f"Администратор предложил {date_label(proposal)}.{note} "
+                        "Подтвердите, если время подходит. Бронирование согласуется отдельно.",
+                        "Время подходит")
+        else:
+            status = "declined" if action == "decline" else "needs_details"
+            version = self.transition(db, ctx, row, actor, status, {"text": text})
+            if action == "details":
+                self.prompt(db, ctx, owner, owner, quote_id, "customer_details",
+                            {"id": row["id"], "version": version},
+                            "Администратор уточняет: " + text + "\nОтветьте на это сообщение.")
+            else:
+                self.message(db, ctx, owner, "Администратор отклонил запрос. " + text, quote_id)
+
+    def customer_proposal(self, db, ctx, prompt):
+        payload = json.loads(prompt["data"])
+        row = self.lookup(db, payload["id"], ctx[2])
+        if (not row or row["version"] != payload["version"] or row["status"] != "proposal_ready"
+                or datetime.fromisoformat(payload["start"]).timestamp() <= ctx[2]):
+            return "Предложение устарело."
+        details = {"proposal_accepted": True, "start": payload["start"]}
+        version = self.transition(db, ctx, row, prompt["actor_id"], "in_review", details)
+        self.admin_actions(db, ctx, row, version,
+                           f"Клиенту подходит {date_label(details)} по запросу №{row['id']}.")
+        return "Ответ передан администратору."
+
+    def decide_discount(self, db, ctx, row, actor, action):
+        snapshot = json.loads(row["snapshot"])
+        service = "bath" if action[0] == "b" else "cottage"
+        discount = snapshot.get("discounts", {}).get(service)
+        if not discount or discount["status"] != "pending":
+            return "Решение по скидке уже принято."
+        discount["status"] = "confirmed" if action[1] == "y" else "declined"
+        db.execute("UPDATE inquiries SET snapshot=? WHERE id=?", (encode(snapshot), row["id"]))
+        version = self.transition(db, ctx, row, actor, row["status"],
+                                  {"discount": service, "decision": discount["status"]})
+        text = f"Заявка №{row['id']}\n{self.visit_summary(snapshot)}"
+        self.message(db, ctx, row["owner_id"], text, row["quote_id"])
+        self.admin_actions(db, ctx, row, version, text, snapshot)
+        return "Решение по скидке сохранено."
+
+    def admin_actions(self, db, ctx, row, version, text, snapshot=None):
+        buttons = [[{"text": label, "callback_data": f"adm:{row['id']}:{version}:{key}:{row['action_key']}"}]
+                   for label, key in (("Предложить время", "propose"),
+                                      ("Запросить уточнение", "details"), ("Отказать", "decline"))]
+        if snapshot is None:
+            snapshot = json.loads(row["snapshot"])
+        for service, label in (("bath", "баня"), ("cottage", "коттедж")):
+            if snapshot.get("discounts", {}).get(service, {}).get("status") == "pending":
+                buttons.append([{"text": f"{verb} скидку · {label}",
+                                 "callback_data": f"adm:{row['id']}:{version}:{service[0]}{decision}:{row['action_key']}"}
+                                for verb, decision in (("Подтвердить", "y"), ("Отклонить", "n"))])
+        self.message(db, ctx, self.admin_chat, text, row["quote_id"], {"inline_keyboard": buttons})
+
+    def admin_queue(self, db, ctx, actor):
+        rows = db.execute(
+            "SELECT i.*,c.action_key FROM inquiries i JOIN quotes q ON q.id=i.quote_id "
+            "JOIN inquiry_cards c ON c.inquiry_id=i.id "
+            "WHERE i.assigned_admin_id=? AND q.expires_at>? "
+            "AND i.status IN ('in_review','needs_details','proposal_ready') ORDER BY i.id DESC LIMIT 5",
+            (actor, ctx[2]),
+        ).fetchall()
+        if not rows:
+            self.message(db, ctx, self.admin_chat, "У вас пока нет активных запросов в работе.")
+        for row in rows:
+            self.admin_actions(db, ctx, row, row["version"],
+                               f"Запрос №{row['id']}\n{REQUEST_STATUS[row['status']]}.")
+
+    def recovery_list(self, db, ctx, actor):
+        rows = db.execute(
+            "SELECT i.id,i.version,c.action_key FROM inquiry_cards c JOIN inquiries i ON i.id=c.inquiry_id "
+            "JOIN delivery_jobs j ON j.id=c.job_id JOIN quotes q ON q.id=i.quote_id "
+            "WHERE j.status IN ('failed','delivery_uncertain') AND i.status IN "
+            "('queued','delivered','in_review','needs_details','proposal_ready') AND q.expires_at>? "
+            "ORDER BY i.id DESC LIMIT 10", (ctx[2],),
+        ).fetchall()
+        buttons = [[{"text": f"Открыть запрос №{r['id']}",
+                     "callback_data": f"adm:{r['id']}:{r['version']}:recover:{r['action_key']}"}] for r in rows]
+        self.message(db, ctx, self.admin_chat, "Карточки с неподтверждённой доставкой." if rows
+                     else "Карточек для восстановления нет.",
+                     markup={"inline_keyboard": buttons} if rows else None)
+
+    def resend(self, db, ctx, prompt):
+        data = json.loads(prompt["data"])
+        row = self.lookup(db, data["id"], ctx[2])
+        if (prompt["chat_id"] != self.admin_chat or prompt["actor_id"] not in self.admin_ids
+                or not row or row["version"] != data["version"] or row["generation"] != data["generation"]
+                or row["status"] not in ACTIVE or row["delivery"] not in ("failed", "delivery_uncertain")):
+            return "Повторная доставка недоступна."
+        db.execute("UPDATE inquiry_cards SET generation=generation+1,attempts=0,due_at=0 WHERE job_id=?",
+                   (row["job_id"],))
+        payload = json.loads(db.execute(
+            "SELECT payload FROM delivery_jobs WHERE id=?", (row["job_id"],),
+        ).fetchone()["payload"])
+        payload["reply_markup"] = {"inline_keyboard": self.claim_markup(
+            row["id"], row["version"], row["action_key"],
+        )}
+        db.execute("UPDATE delivery_jobs SET status='ready',epoch=?,update_id=?,released=0,payload=? WHERE id=?",
+                   (ctx[0], ctx[1], encode(payload), row["job_id"]))
+        return "Карточка поставлена в очередь."
+
+    @staticmethod
+    def claim_markup(inquiry_id, version, action_key):
+        return [[{"text": "Взять в работу", "callback_data": f"adm:{inquiry_id}:{version}:claim:{action_key}"}]]

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<h3>Пар по плану · тест</h3>
+<section id="visit">1. Выходной, 6 взрослых</section>
+<section id="tub">2. Чан «Гармония»</section>
+<section id="treatment">3. Без процедуры</section>
+<p>Демонстрационная смета: <strong id="total"></strong></p>
+<button id="check">Проверить связь</button>
+<p id="answer">Ожидаем нажатия</p>
+<p id="state"></p>
+<script>
+  /* CALCULATOR */
+  const prices = /* PRICES */ null;
+  const quote = calculatePrice(prices, [2, 6, 2, 0, 0]);
+  document.getElementById('total').textContent = quote.tot / 100 + ' ₽';
+  const widget = window.TelegramWidget;
+  const check = document.getElementById('check');
+  const answer = document.getElementById('answer');
+  const state = document.getElementById('state');
+
+  function renderState() {
+    state.textContent = widget.chatData === 'checked' ? 'Состояние обновилось ✅' : '';
+  }
+
+  check.onclick = function () {
+    check.disabled = true;
+    answer.textContent = 'Проверяем…';
+    widget.request('check').then(function (reply) {
+      answer.textContent = reply.result === 'ok' ? 'Ответ получен ✅' : 'Отправьте /start ещё раз';
+      check.disabled = false;
+    }, function () {
+      answer.textContent = 'Ответ не получен. Попробуйте ещё раз.';
+      check.disabled = false;
+    });
+  };
+  widget.onEvent('chatDataChanged', renderState);
+  renderState();
+  widget.ready();
+</script>
+</html>

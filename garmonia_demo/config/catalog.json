@@ -1,0 +1,304 @@
+{
+  "document_status": "design_only_not_implemented",
+  "document_revision": "0.3",
+  "detailed_foundation": "Основа для спецификации демо.md",
+  "schema_version": 1,
+  "price_version": 2,
+  "widget_index_catalog": {
+    "profiles": [
+      "demo_wood_weekday_morning",
+      "demo_wood_weekday_later",
+      "demo_wood_weekend"
+    ],
+    "tubs": [
+      "none",
+      "base",
+      "harmony",
+      "energy"
+    ],
+    "treatments": [
+      null,
+      "classic",
+      "detox"
+    ],
+    "actions": {
+      "0": "refresh",
+      "1": "save_quote",
+      "2": "request_agreement_requires_date",
+      "3": "accept_proposed_price"
+    }
+  },
+  "author": "Fedor",
+  "checked_at": "2026-11-11",
+  "timezone": "Europe/Moscow",
+  "special_dates": [],
+  "cottage": {
+    "check_in_from": "16:00",
+    "check_out_by": "12:00",
+    "hours_status": "public_site",
+    "dog_fee": 100000,
+    "dog_deposit": 300000,
+    "rates": {
+      "summer_weekday": [
+        4000000,
+        150000
+      ],
+      "weekend": [
+        5500000,
+        150000
+      ],
+      "winter_weekday": [
+        2200000,
+        100000
+      ]
+    },
+    "deposit": 2000000,
+    "advance_percent": 30
+  },
+  "money_unit": "kopeck",
+  "currency": "RUB",
+  "label": "Стоимость предварительная. Цену и свободное время подтвердит администратор.",
+  "sources": {
+    "public_site": "https://banya-garmonia.ru/",
+    "existing_booking_link": "https://n1976191.yclients.com/",
+    "owner_approval": null
+  },
+  "scope": {
+    "bath": "priced_demo",
+    "cottage": "information_and_manual_inquiry_only",
+    "calendar": "unknown_manual_confirmation",
+    "external_booking": "link_only_no_prefill_no_api",
+    "payments": "not_collected",
+    "old_mvp": "do_not_modify"
+  },
+  "visit": {
+    "hours": 3,
+    "hours_status": "public_site_minimum_not_fixed_business_slots",
+    "min_adult_guests": 2,
+    "max_adult_guests": 8,
+    "children": "outside_first_demo",
+    "specific_bath_and_furnace_assignment": "manual_confirmation",
+    "unknown_holidays_or_cross_tariff_boundary": "needs_clarification",
+    "weekday_boundaries": [
+      "10:00",
+      "15:00",
+      "23:00"
+    ]
+  },
+  "guest_pricing": {
+    "included_paying_guests": 5,
+    "extra_guest_amount": 50000,
+    "amount_status": "public_site",
+    "extra_guest_unit": null,
+    "unit_status": "requires_owner_confirmation"
+  },
+  "tariff_profiles": [
+    {
+      "id": "demo_wood_weekday_morning",
+      "hourly_amount": 300000,
+      "amount_status": "public_site",
+      "hourly_unit_status": "demo_interpretation",
+      "applicable_to": "explicit_demo_selection_only"
+    },
+    {
+      "id": "demo_wood_weekday_later",
+      "hourly_amount": 350000,
+      "amount_status": "public_site",
+      "hourly_unit_status": "demo_interpretation",
+      "applicable_to": "explicit_demo_selection_only"
+    },
+    {
+      "id": "demo_wood_weekend",
+      "hourly_amount": 450000,
+      "amount_status": "public_site",
+      "hourly_unit_status": "demo_interpretation",
+      "applicable_to": "explicit_demo_selection_only"
+    }
+  ],
+  "tubs": [
+    {
+      "id": "none",
+      "amount": 0,
+      "status": "no_service_selected"
+    },
+    {
+      "id": "base",
+      "amount": 550000,
+      "unit": "per_group_for_three_hours",
+      "status": "public_site"
+    },
+    {
+      "id": "harmony",
+      "amount": 650000,
+      "unit": "per_group_for_three_hours",
+      "status": "public_site"
+    },
+    {
+      "id": "energy",
+      "amount": 700000,
+      "unit": "per_group_for_three_hours",
+      "status": "public_site"
+    }
+  ],
+  "treatments": {
+    "selection": "zero_or_one_type",
+    "recipient_unit_status": "requires_owner_confirmation",
+    "availability": "requires_master_confirmation",
+    "items": [
+      {
+        "id": "classic",
+        "amount": 350000,
+        "minutes_per_recipient": 15,
+        "amount_and_minutes_status": "public_site"
+      },
+      {
+        "id": "detox",
+        "amount": 500000,
+        "minutes_per_recipient": 20,
+        "amount_and_minutes_status": "public_site"
+      }
+    ]
+  },
+  "cottage_bath_discount_percent": 15,
+  "advance": {
+    "amount": 300000,
+    "status": "public_site",
+    "included_in_total": true,
+    "collected": false,
+    "remaining_semantics": "after_hypothetical_advance_not_payment_received"
+  },
+  "refundable_deposit": {
+    "amount": null,
+    "status": "unknown",
+    "included_in_service_total": false
+  },
+  "split": {
+    "participants": "equal_to_adult_guests_in_first_demo",
+    "rounding": "ceil_to_whole_ruble",
+    "label": "approximately",
+    "payment_collection": false
+  },
+  "price_confirmation": {
+    "quote_ttl_seconds": 900,
+    "ttl_status": "demo_policy",
+    "reprice_on_submit": true,
+    "require_acceptance_if_changed": true
+  },
+  "sharing": {
+    "mode": "text_snapshot",
+    "include_revision_and_timestamp": true,
+    "include_personal_or_internal_data": false
+  },
+  "delivery": {
+    "destination": "separate_demo_admin_chat",
+    "persistent_queue": "planned",
+    "duplicate_click_policy": "same_quote_revision_and_action_return_same_inquiry"
+  },
+  "proposed_design_defaults": {
+    "status": "proposed_for_specification_not_owner_approved",
+    "initial_selection": {
+      "profile": "demo_wood_weekday_morning",
+      "adult_guests": 5,
+      "tub": "none",
+      "treatment": null,
+      "recipients": 0
+    },
+    "date_horizon_days": 90,
+    "special_calendar_status": "not_owner_confirmed",
+    "date_input_format": "DD.MM.YYYY",
+    "unsupported_conditions": "manual_quote_with_null_total",
+    "quote_states": [
+      "draft",
+      "saved",
+      "archived"
+    ],
+    "price_states": [
+      "current",
+      "expired",
+      "reprice_required",
+      "not_priced"
+    ],
+    "inquiry_states": [
+      "draft",
+      "queued",
+      "delivered",
+      "in_review",
+      "needs_details",
+      "proposal_ready",
+      "declined",
+      "cancelled",
+      "superseded"
+    ],
+    "delivery_states": [
+      "ready",
+      "processing",
+      "sent",
+      "retry_wait",
+      "failed",
+      "delivery_uncertain"
+    ],
+    "unknown_delivery_policy": "pause_automatic_retry_and_allow_explicit_resend_with_duplicate_warning",
+    "inbound_recovery_scope": "committed_business_operations_not_guaranteed_durable_inbox",
+    "retry_limit_for_definite_temporary_failures": 5,
+    "retention_days": 14,
+    "storage": "separate_sqlite_database",
+    "processes": 1,
+    "workers": 1,
+    "expected_state_revision_required": true,
+    "operation_nonce": {
+      "min_length": 1,
+      "max_length": 8,
+      "alphabet": "ASCII_alphanumeric",
+      "stable_on_retry": true
+    },
+    "client_request_example": "s1|v1|p2|g6|t2|r0|q0|a1|e7|nA3",
+    "maximum_client_request_example": "s99|v999999999|p2|g8|t3|r2|q2|a3|e999999999|nZZZZZZZZ"
+  },
+  "examples": [
+    {
+      "id": "weekday_five",
+      "tariff_id": "demo_wood_weekday_morning",
+      "adult_guests": 5,
+      "tub_id": "harmony",
+      "treatment_id": null,
+      "recipients": 0,
+      "expected_total": 1550000,
+      "expected_split_rubles": 3100,
+      "expected_remaining_service_payment": 1250000
+    },
+    {
+      "id": "weekend_five",
+      "tariff_id": "demo_wood_weekend",
+      "adult_guests": 5,
+      "tub_id": "harmony",
+      "treatment_id": null,
+      "recipients": 0,
+      "expected_total": 2000000,
+      "expected_split_rubles": 4000,
+      "expected_remaining_service_payment": 1700000
+    },
+    {
+      "id": "weekend_six",
+      "tariff_id": "demo_wood_weekend",
+      "adult_guests": 6,
+      "tub_id": "harmony",
+      "treatment_id": null,
+      "recipients": 0,
+      "expected_total": null,
+      "expected_split_rubles": null,
+      "expected_remaining_service_payment": null
+    },
+    {
+      "id": "weekend_two_treatments",
+      "tariff_id": "demo_wood_weekend",
+      "adult_guests": 5,
+      "tub_id": "harmony",
+      "treatment_id": "classic",
+      "recipients": 2,
+      "expected_total": null,
+      "expected_split_rubles": null,
+      "expected_remaining_service_payment": null
+    }
+  ],
+  "birthday_bath_discount_percent": 15
+}
