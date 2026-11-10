@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ru">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Detail / Lab — Widget testbench</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111b1d;color:#eef5f1;font:14px system-ui,sans-serif}main{max-width:1180px;padding:32px;margin:auto}header{display:flex;align-items:center;justify-content:space-between;margin-bottom:24px}h1{font-size:25px;margin:4px 0}h2{font-size:16px;margin-top:0}p{line-height:1.5}.label{color:#a1bcaf;text-transform:uppercase;font-size:11px;letter-spacing:2px}.grid{display:grid;grid-template-columns:minmax(320px,600px) minmax(280px,1fr);gap:24px}.panel{border:1px solid #364844;border-radius:18px;padding:20px;background:#19272a}.preview{display:flex;justify-content:center;align-items:center;padding:18px 0;background:linear-gradient(140deg,#2b4140,#1b2b2d);border-radius:14px}iframe{display:block;width:360px;max-width:100%;height:520px;max-height:600px;border:0;border-radius:18px;overflow:hidden;background:white}.telemetry{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0 0}.telemetry span{background:#233733;border-radius:8px;padding:9px 12px;font:12px ui-monospace,monospace}.tools{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}button{cursor:pointer;border:1px solid #537168;border-radius:9px;background:#253c35;color:#e3f7ed;padding:9px 12px;font:inherit}button:hover{background:#345248}button:disabled{opacity:.5;cursor:wait}button.active{background:#b7edc5;color:#183127}.muted{color:#a0b5ae;font-size:12px}#bookings{min-height:90px}.booking{background:#233632;border-radius:10px;padding:12px;margin:10px 0}.booking p{margin:4px 0}.booking button{padding:6px 9px;margin:6px 5px 0 0}#log{white-space:pre-wrap;overflow:auto;max-height:180px;color:#b5d1c3;font:11px/1.5 ui-monospace,monospace;margin-bottom:0}#status{color:#b7edc5}a{color:#b7edc5}details{font-size:12px;color:#a0b5ae;margin-top:16px}code{font-family:ui-monospace,monospace}@media(max-width:800px){main{padding:16px}.grid{grid-template-columns:1fr}header{display:block}.panel{padding:14px}}
+</style></head>
+<body><main>
+<header><div><div class="label">Sandbox / Bot API 10.4</div><h1>Detail / Lab</h1></div><div id="status">Подключение…</div></header>
+<div class="grid"><section class="panel"><h2>Предпросмотр в сообщении</h2><div class="tools"><button id="client1" class="active">Клиент 1</button><button id="client2">Клиент 2</button><button id="width">Ширина: 360 px</button><button id="theme">Тёмная тема</button></div>
+<div class="preview"><iframe id="frame" title="Калькулятор детейлинга" sandbox="allow-scripts" scrolling="no"></iframe></div>
+<div class="telemetry"><span id="out">↑ 0 / 64 B</span><span id="in">↓ 0 / 1024 B</span><span id="version">Тариф v12</span></div>
+<p class="muted">Изолированный iframe: сеть и внешние ресурсы блокирует CSP. Все запросы проходят через мост родительской страницы к Python backend.</p>
+</section><aside>
+<section class="panel"><div class="label">Проверка сценариев</div><h2>Состояние и сбои</h2><div class="tools"><button id="price">Цена +500 ₽</button><button id="expire">Истечь TTL</button><button id="loss">Потерять следующий ответ</button><button id="reset">Сбросить демо</button></div><p class="muted">Изменение тарифа обнаружится при следующем запросе. После потери ответа нажмите «Обновить»: существующий резерв восстановится без второго заказа.</p></section>
+<section class="panel" style="margin-top:16px"><div class="label">Рабочий чат</div><h2>Заявки менеджеру</h2><div id="bookings">Заявок пока нет</div></section>
+<section class="panel" style="margin-top:16px"><h2>Телеметрия моста</h2><pre id="log">Ожидаем запрос…</pre></section>
+</aside></div>
+<details><summary>Запуск и ограничения эмулятора</summary><p>Из корня проекта: <code>python bot_mvp.py --serve</code>. Затем откройте <code>http://127.0.0.1:8765</code>. Для бота: <code>python -m pip install -r requirements.txt</code>, заполните <code>BOT_TOKEN</code> и <code>MANAGER_CHAT_ID</code> в локальном <code>.env</code> и выполните <code>python bot_mvp.py</code>. При пустом <code>MANAGER_USER_IDS</code> заявки обрабатывают администраторы рабочей группы; бот также должен быть её администратором. Клиентам список ID не нужен.</p><p>Эмулятор использует настоящий in-memory BookingEngine. Перезапуск или сброс удаляет все заявки. Он проверяет транспорт и интерфейс в браузере, но не воспроизводит нативный рендерер QuickJS, ограничения CPU и все детали Widget Profile. Финальная проверка нужна в Telegram.</p><p>В Profile 1 нет input, включая range. Шкала слоёв реализована кнопками. Реальный мост — TelegramWidget.request; sendQuery — только совместимый псевдоним эмулятора. <a href="https://core.telegram.org/bots/widgets" target="_blank" rel="noreferrer">Официальная документация</a>.</p></details>
+</main><script>
+'use strict';
+const $=id=>document.getElementById(id),encoder=new TextEncoder(),frame=$('frame');
+let client='1',channel='',last='',dark=false,narrow=false,lose=false,loading=false,board='';
+function log(text){$('log').textContent=(text+'\n'+$('log').textContent).slice(0,4000);}
+async function api(path,body){const r=await fetch(path,body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...body,client})});const data=await r.json();if(!r.ok)throw Error(data.error||r.status);return data;}
+function signature(s){return [s.st,s.exp,s.rid].join('|');}
+function send(data){frame.contentWindow.postMessage({channel,...data},'*');}
+function installBridge(initial,key){
+  const handlers={},pending=new Map(),times=[];let id=0,active=false;
+  const error=code=>Object.assign(Error(code),{name:'WidgetRequestError',code});
+  function disabled(){throw Object.assign(Error('Network disabled'),{name:'NetworkDisabledError'});}
+  window.fetch=()=>Promise.reject(Object.assign(Error('Network disabled'),{name:'NetworkDisabledError'}));
+  window.XMLHttpRequest=disabled;window.WebSocket=disabled;window.EventSource=disabled;
+  const W=window.TelegramWidget={chatData:JSON.stringify(initial),publicData:null,isActive:true,
+    viewer:{id:Number(initial.viewer||1)},colorScheme:'light',themeParams:{},profile:1,
+    ready(){parent.postMessage({channel:key,type:'ready'},'*');},
+    onEvent(name,fn){(handlers[name]||(handlers[name]=[])).push(fn);},
+    offEvent(name,fn){handlers[name]=(handlers[name]||[]).filter(f=>f!==fn);},
+    request(data){
+      if(typeof data!=='string'||!data.length||new TextEncoder().encode(data).length>64)throw TypeError('1–64 UTF-8 bytes required');
+      if(active)return Promise.reject(error('BUSY'));
+      const now=Date.now();while(times.length&&times[0]<=now-5000)times.shift();
+      if(times.length>=5)return Promise.reject(error('RATE_LIMITED'));
+      times.push(now);active=true;const requestId=++id;
+      return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{pending.delete(requestId);active=false;reject(error('TIMEOUT'));},15000);pending.set(requestId,{resolve,reject,timer});parent.postMessage({channel:key,type:'query',id:requestId,data},'*');});
+    },
+    sendQuery(data,callback){return W.request(data).then(answer=>{if(callback)callback(answer.result);return answer;});}
+  };
+  addEventListener('message',event=>{
+    const d=event.data;if(event.source!==parent||!d||d.channel!==key)return;
+    if(d.type==='answer'){
+      const p=pending.get(d.id);if(!p)return;clearTimeout(p.timer);pending.delete(d.id);active=false;
+      if(d.error){p.reject(error(d.error));return;}
+      if(typeof d.result!=='string'||new TextEncoder().encode(d.result).length>1024){p.reject(error('INVALID_ANSWER'));return;}
+      p.resolve({result:d.result});
+    }
+    if(d.type==='state'){W.chatData=JSON.stringify(d.state);(handlers.chatDataChanged||[]).forEach(fn=>fn());}
+    if(d.type==='theme'){
+      W.colorScheme=d.dark?'dark':'light';
+      const p=d.dark?['#18272a','#edf5f1','#95aca6','#80dcb5','#80dcb5','#16382c','#243c37']:['#ffffff','#18252a','#637679','#14785f','#14785f','#ffffff','#f2f6f4'];
+      ['bg-color','text-color','hint-color','link-color','button-color','button-text-color','secondary-bg-color'].forEach((k,i)=>document.documentElement.style.setProperty('--tg-theme-'+k,p[i]));
+      (handlers.themeChanged||[]).forEach(fn=>fn());
+    }
+  });
+}
+function drawBookings(rows){
+  const stamp=JSON.stringify(rows);if(stamp===board)return;board=stamp;
+  $('bookings').textContent=rows.length?'':'Заявок пока нет';
+  rows.slice().reverse().forEach(b=>{
+    const box=document.createElement('div');box.className='booking';
+    const title=document.createElement('b');title.textContent='Клиент '+b.user+' · '+b.sum.toLocaleString('ru-RU')+' ₽';box.appendChild(title);
+    const p=document.createElement('p');p.textContent=b.slot+' · '+({held:'Ожидает решения',confirmed:'Подтверждено',rejected:'Отклонено',expired:'Резерв истёк'}[b.status]||b.status);box.appendChild(p);
+    if(b.status==='held')[[true,'Подтвердить'],[false,'Отклонить']].forEach(([confirm,text])=>{const button=document.createElement('button');button.textContent=text;button.onclick=async()=>{button.disabled=true;try{await api('/emulator/admin',{id:b.id,version:b.version,confirm});await poll();}catch(e){log(e.message);}finally{button.disabled=false;}};box.appendChild(button);});
+    $('bookings').appendChild(box);
+  });
+}
+async function load(){
+  loading=true;channel=crypto.randomUUID();board='';
+  try{
+    const [html,data]=await Promise.all([fetch('/dist/widget.min.html').then(r=>{if(!r.ok)throw Error('Сначала выполните сборку');return r.text();}),api('/emulator/state?client='+client)]);
+    last=signature(data.state);$('version').textContent='Тариф v'+data.state.v;
+    const csp='<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data:; connect-src \'none\'; base-uri \'none\'; form-action \'none\'">';
+    const bridge='('+installBridge.toString()+')('+JSON.stringify({...data.state,viewer:Number(client)})+','+JSON.stringify(channel)+');';
+    frame.srcdoc=html.replace('<head>','<head><meta charset="utf-8">'+csp).replace('<script>','<script>'+bridge+'<\/script><script>');
+    drawBookings(data.bookings);$('status').textContent='Python backend · клиент '+client;
+    $('client1').className=client==='1'?'active':'';$('client2').className=client==='2'?'active':'';
+  }catch(e){$('status').textContent='Запустите python bot_mvp.py --serve';log(e.message);}finally{loading=false;}
+}
+async function poll(){
+  if(loading)return;
+  try{const d=await api('/emulator/state?client='+client);drawBookings(d.bookings);if(signature(d.state)!==last){last=signature(d.state);send({type:'state',state:d.state});}}
+  catch(e){$('status').textContent='Backend недоступен';}
+}
+addEventListener('message',async event=>{
+  const d=event.data;if(event.source!==frame.contentWindow||!d||d.channel!==channel)return;
+  if(d.type==='ready'){send({type:'theme',dark});return;}
+  if(d.type!=='query')return;
+  const activeChannel=channel,activeClient=client;
+  const respond=data=>{if(channel===activeChannel)send({type:'answer',id:d.id,...data});};
+  const size=encoder.encode(d.data).length;$('out').textContent='↑ '+size+' / 64 B';log('→ '+size+' B  '+d.data);
+  if(typeof d.data!=='string'||size>64||size===0){respond({error:'INVALID_ANSWER'});return;}
+  try{
+    const r=await fetch('/emulator/query',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client:activeClient,data:d.data})});const data=await r.json();if(!r.ok)throw Error(data.error);
+    const bytes=encoder.encode(data.result).length;$('in').textContent='↓ '+bytes+' / 1024 B';log('← '+bytes+' B  '+data.result);
+    if(bytes>1024)throw Error('Response exceeds 1024 B');
+    if(lose){lose=false;$('loss').className='';respond({error:'FAILED'});log('Ответ потерян после обработки сервером.');return;}
+    const state=JSON.parse(data.result);if(channel===activeChannel){last=signature(state);$('version').textContent='Тариф v'+state.v;respond({result:data.result});}
+    await poll();
+  }catch(e){respond({error:'FAILED'});log(e.message);}
+});
+$('client1').onclick=()=>{client='1';load();};$('client2').onclick=()=>{client='2';load();};
+$('width').onclick=()=>{narrow=!narrow;frame.style.width=(narrow?320:360)+'px';$('width').textContent='Ширина: '+(narrow?320:360)+' px';};
+$('theme').onclick=()=>{dark=!dark;send({type:'theme',dark});$('theme').textContent=dark?'Светлая тема':'Тёмная тема';};
+$('loss').onclick=()=>{lose=!lose;$('loss').className=lose?'active':'';};
+[['price','price'],['expire','expire'],['reset','reset']].forEach(([id,action])=>{$(id).onclick=async()=>{try{await api('/emulator/control',{action});log('Контроль: '+action);if(action==='reset'){lose=false;$('loss').className='';await load();}else await poll();}catch(e){log(e.message);}};});
+if(location.protocol==='file:'){$('status').textContent='Запустите python bot_mvp.py --serve';}else{load();setInterval(poll,2000);}
+</script></body></html>
