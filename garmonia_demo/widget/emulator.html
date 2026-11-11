@@ -12,19 +12,22 @@
     window.TelegramWidget = {
       publicData: ${JSON.stringify(JSON.stringify(data.copy))},
       chatData: JSON.stringify({s:${data.s},v:${data.v},u:0,qr:null,full:false,d:${JSON.stringify(data.d)},sel:[0,5,0,0,0],can_date:true,
-        slots:${JSON.stringify(data.slots)},
+        slots:${JSON.stringify(data.slots)}, l:${JSON.stringify(data.l.join('|'))},
         day:${data.day}, horizon:${data.horizon}}),
       onEvent(name, handler) { this.updateState = handler; },
       ready() {},
       request(data) {
         const parts = data.split('|');
         const next = JSON.parse(this.chatData);
-        if (data.startsWith('b4R')) return Promise.resolve({result:JSON.stringify({ok:1,review:'Локальный предпросмотр.\\nПроверьте услуги и даты.\\nРеальные заявки не отправляются.'})});
-        if (data.startsWith('b4D') || data.startsWith('b4S')) {
-          next.d=parts.slice(2).map(Number);next.full=true;next.qr=(next.qr||0)+1;
-          if(data.startsWith('b4S'))next.sent=1;
+        if (data.startsWith('b5R')) return Promise.resolve({result:JSON.stringify({ok:1,review:'Локальный предпросмотр.\\nПроверьте услуги и даты.\\nРеальные заявки не отправляются.'})});
+        if (data.startsWith('b5D') || data.startsWith('b5S')) {
+          const packed=parts.slice(2).map(Number);
+          const bits=packed.pop();
+          next.d=[bits&3,...packed,bits>>2&7,bits>>5&3,bits>>7&1,(bits>>8)+3];next.full=true;next.qr=(next.qr||0)+1;
+          if(data.startsWith('b5S'))next.sent=1;
         }
-        if(data.startsWith('b4N')){next.d=${JSON.stringify(data.d)};next.full=false;next.qr=null;next.sent=null;}
+        if(data.startsWith('b5P'))return Promise.resolve({result:'{"ok":1}'});
+        if(data.startsWith('b5N')){next.d=${JSON.stringify(data.d)};next.full=false;next.qr=null;next.sent=null;}
         next.u += 1;
         setTimeout(() => {
           this.chatData = JSON.stringify(next);

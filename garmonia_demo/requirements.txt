@@ -1,2 +1,4 @@
 tzdata==2025.2
 minify-html==0.18.1
+gspread>=6.0.0
+google-auth>=2.20.0

@@ -14,7 +14,8 @@ class TelegramError(Exception):
 
 
 def local_settings():
-    config = (Path(__file__).resolve().parents[1] / ".env").read_text(encoding="utf-8-sig")
+    path = Path(__file__).resolve().parents[1] / ".env"
+    config = path.read_text(encoding="utf-8-sig") if path.is_file() else ""
     values = dict(line.split("=", 1) for line in config.splitlines()
                   if "=" in line and not line.lstrip().startswith("#"))
     return {**{key.strip(): value.strip().strip("'\"") for key, value in values.items()}, **os.environ}

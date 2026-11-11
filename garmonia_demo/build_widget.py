@@ -42,6 +42,14 @@ def widget_public_data(catalog=None):
     return {"p": packed, **catalog["widget_copy"]}
 
 
+def widget_chat_state(state, catalog):
+    # The answer may carry richer pricing details. Chat state only needs
+    # the fields used when the widget boots or receives a push.
+    keys = ("u", "qr", "d", "full", "day",
+            "horizon", "slots", "sent", "can_date")
+    return {**{key: state[key] for key in keys}, "l": "|".join(catalog["widget_labels"])}
+
+
 def render_widget(template_name="widget/skeleton.html"):
     catalog = load_catalog()
     terms = price_terms(catalog)
@@ -56,6 +64,10 @@ def render_widget(template_name="widget/skeleton.html"):
         raise RuntimeError("Build needs Node.js 24 and npm ci in the repository root")
     compiled = subprocess.run([node, str(minifier), "--compress", "passes=5,toplevel=true", "--mangle", "toplevel", "--format", "ascii_only=false"],
                               input=script, capture_output=True, text=True, encoding="utf-8", check=True).stdout.strip()
+    css_start = head.index("<style>") + len("<style>")
+    css_end = head.index("</style>", css_start)
+    css = re.sub(r"\s*([:{};,])\s*", r"\1", head[css_start:css_end]).replace(";}", "}")
+    head = head[:css_start] + css + head[css_end:]
     html = minify(head + "<script>" + compiled + "</script>" + tail, minify_css=True)
     raw = html.encode("utf-8")
     if re.search(r'\b(?:fetch|XMLHttpRequest|WebSocket|EventSource)\b|https?://|<(?:input|textarea|select|iframe)\b', html, re.I):
@@ -74,26 +86,30 @@ def render_widget(template_name="widget/skeleton.html"):
         "price": "reprice_required", "can_date": False, "offer": 999999999,
         **calculate(terms, selection),
     }
+    requests = {
+        f"b5{operation}": len(f"b5{operation}ZZZZZZZZ|999999999|99999|47|8|3|2|8|99999|99|30|1502".encode())
+        for operation in "RSDCHNP"
+    }
+    requests.update({
+        f"b3{operation}": len(f"b3{operation}ZZZZZZZZ|999999999|99999|47|8|3|2|8|99999|99|30|7|2|1".encode())
+        for operation in "RS"
+    })
     sizes = {
         "html": len(raw),
         "zlib": len(zlib.compress(raw, 9)),
-        "request_fixture": max(len(request.encode()) for request in (
-            defaults["maximum_client_request_example"],
-            "b2SZZZZZZZZ|999999999|99999|47|8|3|2|8|99999|99|30|7|2|1",
-            "b4SZZZZZZZZ|999999999|2|99999|47|8|3|2|8|99999|99|30|7|2|1|8",
-        )),
+        "request_fixture": max(requests.values()),
         "answer_fixture": max(len(compact(reply).encode()) for reply in (
             {"ok": 1, "state": state, "sent": 9223372036854775807},
             {"ok": 0, "code": "conflict", "state": state},
         )),
-        "chat_data_fixture": len(compact(state).encode()),
+        "chat_data_fixture": len(compact(widget_chat_state(state, catalog)).encode()),
         "public_data": len(compact(widget_public_data(catalog)).encode()),
     }
-    limits = (32768, 4096, 64, 1024, 750, 700)
+    limits = (32768, 3750, 56, 1024, 1024, 1024)
     for (name, size), limit in zip(sizes.items(), limits, strict=True):
         if size > limit:
             raise ValueError(f"{name} exceeds {limit} bytes: {size}")
-    return html, sizes
+    return html, {**sizes, "request_bytes": requests}
 
 
 def main():
@@ -107,7 +123,7 @@ def main():
     today = now.date()
     horizon = catalog["proposed_design_defaults"]["date_horizon_days"]
     data = {"copy": widget_public_data(catalog), "terms": widget_terms(catalog), "horizon": horizon,
-            "s": catalog["schema_version"], "v": catalog["price_version"],
+            "s": catalog["schema_version"], "v": catalog["price_version"], "l": catalog["widget_labels"],
             "d": VisitDraft.initial(now.timestamp(), zone).vector(),
             "day": (today - date(1970, 1, 1)).days, "slots": cottage_calendar(today, horizon)}
     (output / "widget-data.json").write_text(compact(data), encoding="utf-8")

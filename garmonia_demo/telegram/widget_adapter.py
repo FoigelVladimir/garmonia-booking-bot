@@ -2,7 +2,7 @@ import json
 import re
 from datetime import date, datetime
 
-from garmonia_demo.build_widget import widget_public_data, widget_terms
+from garmonia_demo.build_widget import widget_chat_state, widget_public_data, widget_terms
 from garmonia_demo.domain.pricing import BATH_RULES_TEXT, calculate, cottage_calendar
 from garmonia_demo.domain.visit import VisitDraft
 from garmonia_demo.storage.repository import encode
@@ -23,6 +23,21 @@ BOOKING = re.compile(
 VISIT = re.compile(r"b4([RSDCHNP])([A-Za-z0-9]{1,8})\|([0-9]{1,9})\|([0-2])"
                    r"\|([0-9]{1,5})\|([0-9]{1,2})\|([2-8])\|([0-3])\|([0-2])\|([0-8])"
                    r"\|([0-9]{1,5})\|([0-9]{1,2})\|([0-9]{1,2})\|([0-7])\|([0-2])\|([01])(?:\|([3-8]))?", re.ASCII)
+
+
+PACKED_VISIT = re.compile(
+    r"b5([RSDCHNP])([A-Za-z0-9]{1,8})\|([0-9]{1,9})"
+    r"\|([0-9]{1,5})\|([0-9]{1,2})\|([2-8])\|([0-3])\|([0-2])\|([0-8])"
+    r"\|([0-9]{1,5})\|([0-9]{1,2})\|([0-9]{1,2})\|([0-9]{1,4})", re.ASCII,
+)
+
+
+def unpack_visit(fields):
+    # Bit layout, from least significant: mode (2), options (3),
+    # discount (2), long stay (1), hours minus three (3).
+    *values, bits = fields
+    return (bits & 3, *values, (bits >> 2) & 7, (bits >> 5) & 3,
+            (bits >> 7) & 1, (bits >> 8) + 3)
 
 
 def queue(db, epoch, update_id, method, payload, quote_id, token=None):
@@ -81,7 +96,10 @@ class WidgetAdapter:
             "price": freshness, "can_date": self.inquiries is not None, **breakdown,
         }
 
-    def send(self, db, epoch, update_id, source, now):
+    def chat_data(self, state):
+        return encode(widget_chat_state(state, self.quotes.catalog))
+
+    def send(self, db, epoch, update_id, source, now, *, draft=None):
         chat, quote_id, revision = source["chat_id"], source["quote_id"], source["observed_revision"]
         selection = json.loads(source["selection"])
         token = self.quotes.create_session(db, chat, quote_id, revision, selection)
@@ -90,9 +108,11 @@ class WidgetAdapter:
             (token, *self.quotes.version),
         )
         state = self.state(db, quote_id, revision, selection, 0, now)
+        if draft is not None and state["d"] != draft:
+            state.update(d=draft, full=False)
         queue(db, epoch, update_id, "sendWidget", {
             "chat_id": chat, "html": self.html, "height": 0, "allow_queries": True,
-            "chat_data": encode(state), "public_data": encode(widget_public_data(self.quotes.catalog)), "caption": "Спланируйте визит в «Гармонию»",
+            "chat_data": self.chat_data(state), "public_data": encode(widget_public_data(self.quotes.catalog)), "caption": "Спланируйте визит в «Гармонию»",
         }, quote_id, token)
 
     def handle(self, db, epoch, update_id, query, now):
@@ -111,7 +131,7 @@ class WidgetAdapter:
         raw = query.get("data")
         if not isinstance(raw, str) or len(raw.encode()) > 64 or (query.get("type") or {}).get("type") != "data":
             return self.error("invalid")
-        visit = VISIT.fullmatch(raw)
+        visit = PACKED_VISIT.fullmatch(raw) or VISIT.fullmatch(raw)
         if visit:
             return self.booking(db, (epoch, update_id, now), row, actor, raw, visit, complete=True)
         booking = BOOKING.fullmatch(raw)
@@ -256,7 +276,7 @@ class WidgetAdapter:
         answer = encode({"ok": 1, "state": state, "next": next_step})
         self.remember(db, token, nonce, raw, answer)
         queue(db, epoch, update_id, "editMessageWidgetData", {
-            "chat_id": actor, "message_id": query["message_id"], "chat_data": encode(state),
+            "chat_id": actor, "message_id": query["message_id"], "chat_data": self.chat_data(state),
         }, quote_id)
         return answer
 
@@ -270,10 +290,14 @@ class WidgetAdapter:
         if existing:
             if existing["request"] != raw:
                 return self.error("conflict")
-            if operation == "R":
-                return encode(self.public_review(json.loads(existing["answer"])))
+            if operation in ("R", "P"):
+                saved = json.loads(existing["answer"])
+                if operation == "R" and "review" in saved:
+                    return encode(self.public_review(saved))
+                if operation == "P" and "draft" in saved:
+                    return encode({"ok": 1})
             return existing["answer"]
-        if not self.inquiries and operation not in ("D", "C", "N"):
+        if not self.inquiries and operation not in ("D", "C", "N", "P"):
             return self.error("unavailable")
         if (row["schema_version"], row["price_version"]) != self.quotes.version:
             quote = db.execute("SELECT * FROM quotes WHERE id=?", (row["quote_id"],)).fetchone()
@@ -284,8 +308,7 @@ class WidgetAdapter:
             answer = self.error("catalog_changed")
             self.remember(db, token, key, raw, answer)
             return answer
-        if (int(expected) != row["state_revision"] or revision != row["observed_revision"]
-                or (row["schema_version"], row["price_version"]) != self.quotes.version):
+        if operation != "P" and (int(expected) != row["state_revision"] or revision != row["observed_revision"]):
             source = db.execute("SELECT selection FROM quote_revisions WHERE quote_id=? AND revision=?", (row["quote_id"], revision)).fetchone()
             selection = json.loads(source["selection"]) if source else [0, 5, 0, 0, 0]
             number = row["state_revision"] + 1
@@ -301,33 +324,23 @@ class WidgetAdapter:
                 return self.error("invalid")
             review = json.loads(prepared["answer"])
         fields = tuple(int(value) if value is not None else None for value in fields)
+        if raw.startswith("b5"):
+            fields = unpack_visit(fields)
         if len(fields) == 14 and fields[-1] is None:
             fields = fields[:-1]
         try:
             draft = VisitDraft.parse(fields).vector() if complete else None
-            if complete and operation in ("C", "H", "N", "P"):
+            if operation == "P":
+                queue(db, ctx[0], ctx[1], "sendMessage", {
+                    "chat_id": actor, "text": BATH_RULES_TEXT,
+                    "reply_markup": {"inline_keyboard": [[{"text": "Вернуться к виджету",
+                        "callback_data": f"q:{token}:return_widget:{nonce}"}]]},
+                }, row["quote_id"])
+                self.remember(db, token, key, raw, encode({"ok": 1, "draft": draft}))
+                return encode({"ok": 1})
+            if complete and operation in ("C", "H", "N"):
                 quote_id = row["quote_id"]
                 number = row["state_revision"]
-                if operation == "P":
-                    fields_parsed = VisitDraft.parse(fields).booking_fields()
-                    handler = self.inquiries
-                    if handler is None:
-                        from garmonia_demo.application.inquiries import Inquiries
-                        handler = Inquiries(self.quotes, 0, set(), 0)
-                    handler.widget_visit(
-                        db, ctx, actor, quote_id, revision, fields_parsed,
-                        review=None, draft=draft, save_only=True,
-                    )
-                    session = db.execute("SELECT * FROM sessions WHERE token=?", (token,)).fetchone()
-                    revision = session["observed_revision"]
-                    queue(db, ctx[0], ctx[1], "sendMessage", {
-                        "chat_id": actor, "text": BATH_RULES_TEXT,
-                        "reply_markup": {"inline_keyboard": [[{"text": "Вернуться к виджету", "callback_data": f"q:{token}:return_widget"}]]},
-                    }, quote_id)
-                    selection = json.loads(row["selection"]) if revision else [0, 5, 0, 0, 0]
-                    answer = encode({"ok": 1, "state": self.state(db, quote_id, revision, selection, number, ctx[2])})
-                    self.remember(db, token, key, raw, answer)
-                    return answer
                 if operation == "C":
                     saved = db.execute("SELECT visit_draft FROM quote_revisions WHERE quote_id=? AND revision=?", (quote_id, revision)).fetchone()
                     if not saved or not saved[0] or json.loads(saved[0])["d"] != draft:
@@ -350,7 +363,7 @@ class WidgetAdapter:
                 answer = encode({"ok": 1, "state": self.state(db, quote_id, revision, selection, number, ctx[2])})
                 self.remember(db, token, key, raw, answer)
                 if operation == "N":
-                    queue(db, ctx[0], ctx[1], "editMessageWidgetData", {"chat_id": actor,"message_id": row["message_id"],"chat_data": encode(json.loads(answer)["state"])}, quote_id)
+                    queue(db, ctx[0], ctx[1], "editMessageWidgetData", {"chat_id": actor,"message_id": row["message_id"],"chat_data": self.chat_data(json.loads(answer)["state"])}, quote_id)
                 return answer
             if complete:
                 fields = VisitDraft.parse(fields).booking_fields()
@@ -369,14 +382,14 @@ class WidgetAdapter:
         if operation == "D" or operation == "S" and (fields[0] or complete):
             quote_id = row["quote_id"]
             head = db.execute("SELECT current_revision FROM quotes WHERE id=?", (quote_id,)).fetchone()[0]
-            source = self.inquiries.source(db, quote_id, head)
+            source = handler.source(db, quote_id, head)
             selection = json.loads(source["selection"])
             number = row["state_revision"] + 1
             self.advance(db, token, head, selection, number)
             state = self.state(db, quote_id, head, selection, number, ctx[2])
             result["state"] = state
             queue(db, ctx[0], ctx[1], "editMessageWidgetData", {
-                "chat_id": actor, "message_id": row["message_id"], "chat_data": encode(state),
+                "chat_id": actor, "message_id": row["message_id"], "chat_data": self.chat_data(state),
             }, quote_id)
         public = encode(self.public_review(result)) if operation == "R" else encode(result)
         if len(public.encode()) > 1024:

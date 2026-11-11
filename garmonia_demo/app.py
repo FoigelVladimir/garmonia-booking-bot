@@ -13,18 +13,19 @@ from garmonia_demo.application.inquiries import Inquiries
 from garmonia_demo.build_widget import render_widget
 from garmonia_demo.delivery.worker import Worker
 from garmonia_demo.storage.repository import Repository
+from garmonia_demo.storage.sheets_crm import MemoryCRM, exporter_from_settings
 from garmonia_demo.telegram.handlers import QuoteHandlers
 from garmonia_demo.telegram.polling import Poller
 from garmonia_demo.telegram.transport import TelegramError, local_settings, telegram_client
 from garmonia_demo.telegram.widget_adapter import WidgetAdapter
 
 
-def run_worker(worker, stop):
+def run_worker(worker, stop, *, purge=True):
     next_purge = 0
     while not stop.is_set():
         try:
             now = int(time.time())
-            if now >= next_purge:
+            if purge and now >= next_purge:
                 worker.repository.purge(now)
                 next_purge = now + 3600
             if worker.send_one():
@@ -53,26 +54,24 @@ def main():
     html, sizes = render_widget()
     print(f"Widget HTML: {sizes['zlib']} / 4096 compressed bytes", flush=True)
     me = call("getMe")
-    admin_chat = settings.get("DEMO_ADMIN_CHAT_ID", "")
-    admin_users = settings.get("DEMO_ADMIN_USER_IDS", "")
-    inquiries = None
-    if admin_chat or admin_users:
-        try:
-            admin_ids = {int(value) for value in admin_users.split(",")}
-            if not all(value > 0 for value in admin_ids) or int(admin_chat) == 0:
-                raise ValueError
-            inquiries = Inquiries(quotes, int(admin_chat), admin_ids, me["id"])
-        except ValueError:
-            raise TelegramError("Set a valid test admin chat and allowlist") from None
+    crm = exporter_from_settings(settings)
+    sheets_enabled = not isinstance(crm, MemoryCRM)
+    inquiries = Inquiries(quotes, bot_id=me["id"])
     widget = WidgetAdapter(quotes, html, inquiries)
     poller = Poller(repository, call, QuoteHandlers(quotes, widget, inquiries), time.time)
-    worker = Worker(repository, call, time.time)
+    telegram_worker = Worker(repository, call, time.time, sheets_enabled=False, telegram_admin=False)
     stop = threading.Event()
-    thread = threading.Thread(target=run_worker, args=(worker, stop), daemon=True)
+    threads = [threading.Thread(target=run_worker, args=(telegram_worker, stop), daemon=True)]
+    if sheets_enabled:
+        sheets_worker = Worker(repository, call, time.time, crm=crm,
+                               telegram_enabled=False, telegram_admin=False)
+        threads.append(threading.Thread(target=run_worker, args=(sheets_worker, stop),
+                                        kwargs={"purge": False}, daemon=True))
     print("Listening as @" + me["username"], flush=True)
-    if inquiries is None:
-        print("Quote mode: configure the test admin chat to enable inquiries", flush=True)
-    thread.start()
+    if not sheets_enabled:
+        print("Google Таблицы не настроены. Заявки сохраняются в очереди.", flush=True)
+    for thread in threads:
+        thread.start()
     try:
         delay = 1
         while True:
@@ -89,7 +88,8 @@ def main():
                 delay = min(5, delay * 2)
     finally:
         stop.set()
-        thread.join()
+        for thread in threads:
+            thread.join()
 
 
 if __name__ == "__main__":

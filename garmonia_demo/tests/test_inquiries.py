@@ -21,7 +21,7 @@ class InquiryTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.repo = Repository(Path(directory.name) / "test.sqlite3")
         self.quotes = Quotes()
-        self.inquiries = Inquiries(self.quotes, -100, {77}, 123)
+        self.inquiries = Inquiries(self.quotes, -100, {77}, 123, legacy_telegram=True)
         self.now = int(datetime(2026, 11, 11, 11, tzinfo=self.quotes.timezone).timestamp())
         self.sent = []
         self.card_error = None
@@ -224,7 +224,7 @@ class InquiryTests(unittest.TestCase):
         self.assertNotIn("Базовое посещение", card)
         self.reply("/start")
         state = json.loads(self.sent[-1]["chat_data"])
-        self.assertEqual(state["tot"], 900000)
+        self.assertEqual(state["d"][3:7], [5, 0, 0, 0])
         self.process(widget_query={
             "id": "requests", "from": {"id": 42}, "chat": {"id": 42, "type": "private"},
             "message_id": len(self.sent), "type": {"type": "data"},

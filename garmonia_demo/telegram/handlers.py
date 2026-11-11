@@ -1,3 +1,5 @@
+import json
+
 from garmonia_demo.storage.repository import encode
 from garmonia_demo.telegram.widget_adapter import queue
 
@@ -35,21 +37,36 @@ class QuoteHandlers:
             if (parts == ["buttons"] and chat.get("type") == "private"
                     and callback["from"]["id"] == chat["id"]):
                 outbound = self.quotes.open(db, chat["id"], now)
-            elif (len(parts) == 3 and parts[0] == "q" and chat.get("type") == "private"
+            elif ((len(parts) == 3 or len(parts) == 4 and parts[2] == "return_widget")
+                    and parts[0] == "q" and chat.get("type") == "private"
                     and callback["from"]["id"] == chat["id"]):
                 if parts[2] == "return_widget":
                     token = parts[1]
-                    session = db.execute("SELECT * FROM sessions WHERE token=?", (token,)).fetchone()
-                    if session:
+                    session = db.execute(
+                        "SELECT s.* FROM sessions s JOIN quotes q ON q.id=s.quote_id "
+                        "WHERE s.token=? AND s.chat_id=? AND q.owner_id=? AND q.expires_at>?",
+                        (token, chat["id"], chat["id"], now),
+                    ).fetchone()
+                    if session and self.widget:
                         quote_id = session["quote_id"]
-                        old_msg = session["message_id"]
-                        if old_msg:
+                        draft = None
+                        if len(parts) == 4:
+                            saved = db.execute(
+                                "SELECT answer FROM widget_operations WHERE token=? AND nonce=?",
+                                (token, "P:" + parts[3]),
+                            ).fetchone()
+                            if not saved:
+                                return callback_id, "Откройте /start."
+                            draft = json.loads(saved["answer"]).get("draft")
+                        quote = db.execute("SELECT * FROM quotes WHERE id=?", (quote_id,)).fetchone()
+                        _, fresh_token = self.quotes.current_screen(db, quote, now)
+                        source = db.execute("SELECT * FROM sessions WHERE token=?", (fresh_token,)).fetchone()
+                        self.widget.send(db, epoch, update["update_id"], source, now, draft=draft)
+                        db.execute("DELETE FROM sessions WHERE token=?", (fresh_token,))
+                        if session["message_id"]:
                             queue(db, epoch, update["update_id"], "deleteMessage", {
-                                "chat_id": chat["id"],
-                                "message_id": old_msg,
+                                "chat_id": chat["id"], "message_id": session["message_id"],
                             }, quote_id)
-                        if self.widget:
-                            self.widget.send(db, epoch, update["update_id"], session, now)
                     return callback_id, ""
                 if self.inquiries and parts[2] in ("date", "special"):
                     return callback_id, self.inquiries.begin(
@@ -68,16 +85,18 @@ class QuoteHandlers:
             else:
                 answer = "Откройте /start для расчёта."
         elif message := update.get("message"):
-            if self.inquiries and self.inquiries.reply(db, ctx, message):
-                return None, ""
             chat = message.get("chat") or {}
             command = message.get("text")
             actor = (message.get("from") or {}).get("id")
+            navigation = command in ("/start", "/new", "/buttons", "/requests", "/demo_ids", "/demo_ids@ParPlanBot")
+            if not navigation and self.inquiries and self.inquiries.reply(db, ctx, message):
+                return None, ""
             if (self.inquiries and command == "/requests" and chat.get("type") == "private"
                     and actor == chat["id"]):
                 self.inquiries.customer_list(db, ctx, actor)
                 return None, ""
-            if command in ("/demo_ids", "/demo_ids@ParPlanBot") and actor and chat.get("id"):
+            if (self.inquiries and self.inquiries.legacy_telegram
+                    and command in ("/demo_ids", "/demo_ids@ParPlanBot") and actor and chat.get("id")):
                 queue(db, epoch, update["update_id"], "sendMessage", {
                     "chat_id": chat["id"],
                     "text": f"DEMO_ADMIN_CHAT_ID={chat['id']}\nDEMO_ADMIN_USER_IDS={actor}",

@@ -1,5 +1,6 @@
 import json
 
+from garmonia_demo.storage.sheets_crm import MemoryCRM
 from garmonia_demo.telegram.transport import TelegramError
 from garmonia_demo.telegram.widget_adapter import queue
 
@@ -8,10 +9,15 @@ RETRY_DELAYS = (5, 15, 45, 120, 300)
 
 
 class Worker:
-    def __init__(self, repository, call, clock):
+    def __init__(self, repository, call, clock, *, crm=None, sheets_enabled=True,
+                 telegram_enabled=True, telegram_admin=True):
         self.repository = repository
         self.call = call
         self.clock = clock
+        self.crm = crm if crm is not None else MemoryCRM()
+        self.sheets_enabled = sheets_enabled
+        self.telegram_enabled = telegram_enabled
+        self.telegram_admin = telegram_admin
 
     def send_one(self):
         now = int(self.clock())
@@ -20,15 +26,33 @@ class Worker:
             job = db.execute(
                 "SELECT j.*,c.inquiry_id,c.generation,c.attempts,q.owner_id FROM delivery_jobs j "
                 "LEFT JOIN quotes q ON q.id=j.quote_id LEFT JOIN inquiry_cards c ON c.job_id=j.id "
-                "WHERE j.status='ready' AND j.released AND (j.quote_id IS NULL OR q.expires_at>?) "
-                "AND (c.due_at IS NULL OR c.due_at<=?) ORDER BY j.id LIMIT 1", (now, now),
+                "WHERE j.status='ready' AND j.released "
+                "AND (j.method IN ('appendSheetRow','updateSheetStatus') OR j.quote_id IS NULL OR q.expires_at>?) "
+                "AND (c.due_at IS NULL OR c.due_at<=?) "
+                "AND (? OR j.method NOT IN ('appendSheetRow','updateSheetStatus')) "
+                "AND (? OR j.method IN ('appendSheetRow','updateSheetStatus')) "
+                "AND (? OR j.method!='sendMessage' OR (c.inquiry_id IS NULL "
+                "AND CAST(json_extract(j.payload,'$.chat_id') AS INTEGER)>0 "
+                "AND (q.owner_id IS NULL OR CAST(json_extract(j.payload,'$.chat_id') AS INTEGER)=q.owner_id))) "
+                "AND (j.method NOT IN ('appendSheetRow','updateSheetStatus') OR "
+                "((j.lease_until IS NULL OR j.lease_until<=?) AND NOT EXISTS ("
+                "SELECT 1 FROM inquiry_cards p JOIN delivery_jobs pj ON pj.id=p.job_id "
+                "WHERE p.inquiry_id=CASE j.method WHEN 'appendSheetRow' THEN json_extract(j.payload,'$.replaces') "
+                "ELSE json_extract(j.payload,'$.inquiry_id') END AND pj.method='appendSheetRow' "
+                "AND pj.status IN ('ready','in_flight')))) "
+                "ORDER BY j.method IN ('appendSheetRow','updateSheetStatus'), j.id LIMIT 1",
+                (now, now, self.sheets_enabled, self.telegram_enabled, self.telegram_admin, now),
             ).fetchone()
             if job is None:
                 return False
             db.execute(
                 "UPDATE delivery_jobs SET status='in_flight',lease_until=? WHERE id=?",
-                (now + 30, job["id"]),
+                (now + (120 if job["method"] in ("appendSheetRow", "updateSheetStatus") else 30), job["id"]),
             )
+
+        if job["method"] in ("appendSheetRow", "updateSheetStatus"):
+            self.send_sheet(job)
+            return True
 
         retry_after = None
         try:
@@ -72,18 +96,62 @@ class Worker:
                 db.execute("UPDATE delivery_jobs SET released=1 WHERE id=?", (fallback,))
         return True
 
+    def send_sheet(self, job):
+        payload = json.loads(job["payload"])
+        try:
+            if job["method"] == "appendSheetRow":
+                index = self.crm.append(payload["row"], payload.get("replaces"))
+            else:
+                index = self.crm.set_status(payload["inquiry_id"], payload["status"])
+        except Exception as error:
+            # Never log customer data, credentials, or Google response bodies.
+            print(f"Повтор экспорта в Google Таблицы ({type(error).__name__}).", flush=True)
+            attempt = job["attempts"] or 0
+            delay = RETRY_DELAYS[min(attempt, len(RETRY_DELAYS) - 1)]
+            with self.repository.write() as db:
+                db.execute("UPDATE delivery_jobs SET status='ready',lease_until=? WHERE id=?",
+                           (int(self.clock()) + delay, job["id"]))
+                if job["inquiry_id"]:
+                    db.execute("UPDATE inquiry_cards SET attempts=attempts+1 WHERE job_id=?", (job["id"],))
+            return
+        with self.repository.write() as db:
+            changed = db.execute(
+                "UPDATE delivery_jobs SET status='sent',remote_message_id=? WHERE id=? AND status='in_flight'",
+                (index, job["id"]),
+            ).rowcount
+            inquiry_id = job["inquiry_id"]
+            if changed and inquiry_id:
+                delivered = db.execute("UPDATE inquiries SET status='delivered' WHERE id=? AND status='queued'",
+                                       (inquiry_id,)).rowcount
+                if delivered:
+                    phone = payload["row"][4].removeprefix("'")
+                    text = (f"Заявка №{inquiry_id} принята! Администратор уже получил ваш расчёт "
+                            f"и свяжется с вами по номеру {phone} для подтверждения бронирования.")
+                    notice = queue(db, job["epoch"], job["update_id"], "sendMessage",
+                                   {"chat_id": job["owner_id"], "text": text}, None)
+                    db.execute("UPDATE delivery_jobs SET released=1 WHERE id=?", (notice,))
+
     def recover_expired(self, db, now):
+        if self.sheets_enabled:
+            db.execute(
+                "UPDATE delivery_jobs SET status='ready',lease_until=NULL "
+                "WHERE method IN ('appendSheetRow','updateSheetStatus') AND status='in_flight' AND lease_until<=?",
+                (now,),
+            )
+        if not self.telegram_enabled:
+            return
         cards = db.execute(
             "SELECT j.epoch,j.update_id,j.quote_id,c.inquiry_id,q.owner_id FROM delivery_jobs j "
             "JOIN inquiry_cards c ON c.job_id=j.id JOIN inquiries i ON i.id=c.inquiry_id "
-            "JOIN quotes q ON q.id=j.quote_id WHERE j.status='in_flight' AND j.lease_until<=? "
+            "JOIN quotes q ON q.id=j.quote_id WHERE j.method='sendMessage' AND j.status='in_flight' AND j.lease_until<=? "
             "AND q.expires_at>? AND i.status='queued'", (now, now),
         ).fetchall()
         db.execute(
             "UPDATE delivery_jobs SET status='delivery_uncertain' "
-            "WHERE status='in_flight' AND lease_until<=?", (now,),
+            "WHERE method NOT IN ('appendSheetRow','updateSheetStatus') AND status='in_flight' AND lease_until<=?",
+            (now,),
         )
-        for card in cards:
+        for card in cards if self.telegram_admin else ():
             self.notify(db, card, "delivery_uncertain")
 
     def notify(self, db, job, status):

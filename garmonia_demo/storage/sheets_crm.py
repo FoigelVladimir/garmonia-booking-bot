@@ -1,0 +1,202 @@
+"""Export booking requests to the reception team's spreadsheet."""
+
+import argparse
+import re
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
+
+from garmonia_demo.domain.pricing import visit_totals
+from garmonia_demo.telegram.transport import local_settings
+
+
+HEADERS = [
+    "Номер заявки", "Дата и время обращения", "Статус заявки", "Имя клиента",
+    "Номер телефона", "Профиль в Телеграме", "Что бронируют", "Дата и время бани",
+    "Длительность бани (часов)", "Гостей в бане", "Банный чан", "Программа парения",
+    "Бронь коттеджа", "Дополнения к коттеджу", "Применённые скидки",
+    "Предварительная сумма, ₽", "Сумма предоплаты, ₽", "Возвратный залог, ₽",
+    "Комментарий или вопрос клиента",
+]
+NEW = "Новая (позвонить клиенту)"
+CHECK = "Проверка подключения таблицы"
+MOSCOW = ZoneInfo("Europe/Moscow")
+TUBS = ("Без чана", "База", "Гармония", "Бодрость")
+TREATMENTS = ("Без парения", "Классика", "Детокс")
+
+
+def safe_text(value):
+    value = str(value or "")
+    return "'" + value if value.lstrip().startswith(("=", "+", "-", "@", "'")) else value
+
+
+def rubles(kopecks):
+    return int((kopecks or 0) // 100)
+
+
+def build_sheet_row(inquiry_id, created_at, snapshot, username=None, *, bath_advance=300000):
+    """Format a snapshot for USER_ENTERED without interpreting customer text as formulas."""
+    cottage = snapshot.get("cottage")
+    bath = snapshot.get("product") != "cottage" and "cottage" not in snapshot["price"]["reasons"]
+    _, guests, tub, treatment, participants = snapshot["selection"]
+    options = []
+    stay = "Не выбран"
+    advance, deposit = (bath_advance if bath else 0), 0
+    if cottage:
+        day = date.fromisoformat(cottage["day"])
+        stay = f"Заезд {day:%d.%m.%Y}, суток: {cottage['nights']}, гостей: {cottage['guests']}"
+        flags = cottage["flags"]
+        options = [label for flag, label in ((1, "С собакой"), (2, "Ранний заезд"), (4, "Поздний выезд"))
+                   if flags & flag]
+        advance += (cottage.get("rent") or 0) * cottage.get("advance_percent", 30) // 100
+        deposit = cottage.get("deposit", 2000000) + (cottage.get("dog_deposit", 0) if flags & 1 else 0)
+    elif not bath:
+        stay = "Заезд " + datetime.fromisoformat(snapshot["start"]).astimezone(MOSCOW).strftime("%d.%m.%Y")
+    discounts = []
+    for key, discount in snapshot.get("discounts", {}).items():
+        if discount.get("status") == "declined":
+            continue
+        if key == "cottage":
+            discounts.append("От 3 суток")
+        elif key == "multi_hour":
+            discounts.append("За долгую бронь бани")
+        elif discount.get("document") or discount.get("label") == "День рождения":
+            discounts.append("Именинник (−15%)")
+        elif key in ("bath", "combo"):
+            discounts.append("Баня + коттедж (−15%)")
+    known, _ = visit_totals(snapshot)
+    if bath:
+        start = datetime.fromisoformat(snapshot["start"]).astimezone(MOSCOW)
+        tub_cost = rubles(snapshot["price"]["lines"][2])
+        tub_label = f"{TUBS[tub]} ({tub_cost:,} ₽)".replace(",", " ") if tub else TUBS[0]
+        treatment_label = f"{TREATMENTS[treatment]} (участников: {participants})" if treatment else TREATMENTS[0]
+    valid_username = username if username and re.fullmatch(r"[A-Za-z0-9_]+", username) else None
+    return [
+        int(inquiry_id), datetime.fromtimestamp(created_at, MOSCOW).strftime("%d.%m.%Y в %H:%M"),
+        NEW, safe_text(snapshot.get("client_name")), "'" + snapshot["client_phone"],
+        safe_text("@" + valid_username) if valid_username else "Скрыт (связь по телефону)",
+        ("Баня и коттедж" if cottage else "Только баня") if bath else "Только коттедж",
+        start.strftime("%d.%m.%Y в %H:%M") if bath else "Не выбрана",
+        int(snapshot.get("hours", 3)) if bath else "", int(guests) if bath else "",
+        tub_label if bath else "—", treatment_label if bath else "—",
+        stay, ", ".join(options) or "Нет", ", ".join(dict.fromkeys(discounts)) or "Без скидок",
+        rubles(known), rubles(advance), rubles(deposit), safe_text(snapshot.get("note") or "Нет комментария"),
+    ]
+
+
+class SheetsCRM:
+    def __init__(self, spreadsheet_id, credentials_file, worksheet_name):
+        self.spreadsheet_id = spreadsheet_id
+        self.credentials_file = credentials_file
+        self.worksheet_name = worksheet_name
+        self.worksheet = None
+
+    def ensure_sheet_initialized(self):
+        if self.worksheet is not None:
+            return self.worksheet
+        import gspread
+
+        client = gspread.service_account(filename=self.credentials_file)
+        client.set_timeout((5, 10))
+        spreadsheet = client.open_by_key(self.spreadsheet_id)
+        try:
+            sheet = spreadsheet.worksheet(self.worksheet_name)
+        except gspread.WorksheetNotFound:
+            sheet = spreadsheet.add_worksheet(title=self.worksheet_name, rows=1000, cols=20)
+        header = sheet.row_values(1)[:len(HEADERS)]
+        if not any(header):
+            sheet.freeze(rows=1)
+            sheet.format("A1:S1", {"textFormat": {"bold": True},
+                                   "backgroundColor": {"red": 0.94, "green": 0.78, "blue": 0.55}})
+            sheet.update(values=[HEADERS], range_name="A1:S1", value_input_option="RAW")
+        elif header != HEADERS:
+            raise ValueError("Заголовки таблицы отличаются от ожидаемых")
+        self.worksheet = sheet
+        return sheet
+
+    def find_row(self, inquiry_id):
+        sheet = self.ensure_sheet_initialized()
+        for cell in sheet.findall(re.compile(f"^{int(inquiry_id)}$"), in_column=1):
+            if cell.row > 1 and (inquiry_id != 1 or sheet.cell(cell.row, 3).value != CHECK):
+                return cell.row
+        return None
+
+    def set_status(self, inquiry_id, status):
+        index = self.find_row(inquiry_id)
+        if index is not None:
+            self.worksheet.update_cell(index, 3, status)
+        return index
+
+    def append(self, row, replaces=None, *, diagnostic=False):
+        sheet = self.ensure_sheet_initialized()
+        # A lost append response can leave a row in Sheets. Check its request
+        # number before retrying either the append or the replacement update.
+        index = None if diagnostic else self.find_row(row[0])
+        if index is None:
+            result = sheet.append_row(row, value_input_option="USER_ENTERED", table_range="A1:S",
+                                      insert_data_option="INSERT_ROWS")
+            address = result.get("updates", {}).get("updatedRange", "")
+            match = re.search(r"!\$?A\$?(\d+)(?::|$)", address)
+            index = int(match[1]) if match else (None if diagnostic else self.find_row(row[0]))
+            if index is None:
+                raise RuntimeError("Таблица не вернула номер строки")
+        if replaces:
+            self.set_status(replaces, f"Заменена новой заявкой №{row[0]}")
+        return index
+
+
+class MemoryCRM:
+    """Offline recorder with the same append and replacement behavior."""
+
+    def __init__(self):
+        self.rows = []
+
+    def set_status(self, inquiry_id, status):
+        for index, row in enumerate(self.rows, 2):
+            if row[0] == inquiry_id:
+                row[2] = status
+                return index
+        return None
+
+    def append(self, row, replaces=None):
+        index = next((i for i, existing in enumerate(self.rows, 2) if existing[0] == row[0]), None)
+        if index is None:
+            self.rows.append(list(row))
+            index = len(self.rows) + 1
+        if replaces:
+            self.set_status(replaces, f"Заменена новой заявкой №{row[0]}")
+        return index
+
+
+def exporter_from_settings(settings):
+    spreadsheet_id = settings.get("GOOGLE_SHEETS_ID")
+    if not spreadsheet_id:
+        return MemoryCRM()
+    return SheetsCRM(spreadsheet_id, settings.get("GOOGLE_CREDENTIALS_FILE") or "service_account.json",
+                     settings.get("GOOGLE_WORKSHEET_NAME") or "Заявки")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Проверка экспорта заявок")
+    parser.add_argument("--check", action="store_true", required=True)
+    parser.parse_args()
+    exporter = exporter_from_settings(local_settings())
+    if isinstance(exporter, MemoryCRM):
+        parser.exit(1, "Укажите GOOGLE_SHEETS_ID для проверки подключения.\n")
+    now = datetime.now(MOSCOW)
+    sample = {
+        "client_name": "Анна (пример)", "client_phone": "+79990000000", "product": "bath",
+        "start": now.isoformat(), "hours": 3, "selection": [0, 4, 2, 1, 1],
+        "price": {"lines": [900000, 0, 650000, 350000], "reasons": []},
+        "note": "Пример заявки для проверки подключения.",
+    }
+    row = build_sheet_row(1, now.timestamp(), sample)
+    row[2] = CHECK
+    try:
+        index = exporter.append(row, diagnostic=True)
+    except Exception as error:
+        parser.exit(1, f"Подключение не подтверждено ({type(error).__name__}). Проверьте настройки и доступ к таблице.\n")
+    print(f"Подключение подтверждено. Пример заявки записан в строку {index}.")
+
+
+if __name__ == "__main__":
+    main()

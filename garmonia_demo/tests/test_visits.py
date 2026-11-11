@@ -21,7 +21,7 @@ class VisitTests(unittest.TestCase):
         self.repo = Repository(Path(folder.name) / 'demo.sqlite3')
         self.quotes = Quotes()
         self.now = int(datetime(2026, 11, 11, 11, tzinfo=self.quotes.timezone).timestamp())
-        self.inquiries = Inquiries(self.quotes, -100, {77}, 123)
+        self.inquiries = Inquiries(self.quotes, -100, {77}, 123, legacy_telegram=True)
         self.widget = WidgetAdapter(self.quotes, '<html>', self.inquiries)
         self.day = lambda value: (date.fromisoformat(value) - date(1970, 1, 1)).days
         self.draft = [2, self.day('2026-11-14'), 38, 5, 2, 1, 1,
@@ -157,7 +157,7 @@ class VisitTests(unittest.TestCase):
                 'from': {'id': 42},
                 'text': 'Иван +79991234567',
             })
-        fresh = self.request('N', expected=1, nonce='New')
+        fresh = self.request('N', expected=2, nonce='New')
         self.assertIsNone(fresh['state']['sent'])
         self.assertIsNone(fresh['state']['qr'])
         self.assertNotEqual(fresh['state']['qid'], sent['state']['qid'])
@@ -203,7 +203,7 @@ class VisitTests(unittest.TestCase):
             self.assertTrue(db.execute("SELECT count(*) FROM delivery_jobs WHERE method='sendMessage'").fetchone()[0])
 
     def test_bath_rules_header_button_and_relocation(self):
-        # 1. Rules request from widget saves draft and sends rules with relocation button
+        # Opening rules must preserve a draft without saving a quote revision.
         res = self.request('P')
         self.assertTrue(res['ok'])
         with self.repo.connect() as db:
@@ -211,7 +211,8 @@ class VisitTests(unittest.TestCase):
             payload = json.loads(job[0])
             self.assertIn("Правила банного комплекса «Гармония»", payload["text"])
             self.assertEqual(payload["reply_markup"]["inline_keyboard"][0][0]["text"], "Вернуться к виджету")
-            token = payload["reply_markup"]["inline_keyboard"][0][0]["callback_data"].split(":")[1]
+            callback = payload["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+            self.assertEqual(db.execute("SELECT count(*) FROM quote_revisions").fetchone()[0], 0)
 
         # 2. Clicking "Вернуться к виджету" deletes previous widget message and sends fresh widget
         with self.repo.write() as db:
@@ -221,14 +222,39 @@ class VisitTests(unittest.TestCase):
                 'callback_query': {
                     'id': 'cb1',
                     'from': {'id': 42},
-                    'data': f'q:{token}:return_widget',
+                    'data': callback,
                     'message': {'message_id': 100, 'chat': {'id': 42, 'type': 'private'}}
                 }
             }, self.now)
             deleted = db.execute("SELECT * FROM delivery_jobs WHERE method='deleteMessage'").fetchone()
             self.assertIsNotNone(deleted)
-            widget_sent = db.execute("SELECT * FROM delivery_jobs WHERE method='sendWidget'").fetchall()
-            self.assertTrue(len(widget_sent) >= 1)
+            relocated = db.execute("SELECT payload FROM delivery_jobs WHERE method='sendWidget' ORDER BY id DESC LIMIT 1").fetchone()
+            restored = json.loads(json.loads(relocated[0])["chat_data"])
+            self.assertEqual(restored["d"], self.draft)
+            self.assertFalse(restored["full"])
+
+    def test_start_opens_widget_while_comment_or_contact_is_pending(self):
+        self.assertTrue(self.request("R")["ok"])
+        self.assertTrue(self.request("S")["ok"])
+        handler = QuoteHandlers(self.quotes, self.widget, self.inquiries)
+        with self.repo.write() as db:
+            for index, kind in enumerate(("client_comment", "contact_details"), 1):
+                prompt = db.execute("SELECT * FROM inquiry_prompts WHERE kind=?", (kind,)).fetchone()
+                update_id = 100 + index
+                handler(db, 0, {"update_id": update_id, "message": {
+                    "message_id": update_id, "chat": {"id": 42, "type": "private"},
+                    "from": {"id": 42}, "text": "/start",
+                }}, self.now)
+                methods = [row[0] for row in db.execute(
+                    "SELECT method FROM delivery_jobs WHERE update_id=? ORDER BY id", (update_id,)
+                )]
+                self.assertEqual(methods, ["sendMessage", "sendWidget"])
+                saved = db.execute("SELECT kind,data FROM inquiry_prompts WHERE token=?",
+                                   (prompt["token"],)).fetchone()
+                self.assertEqual((saved["kind"], saved["data"]), (kind, prompt["data"]))
+                if kind == "client_comment":
+                    self.inquiries.prompt_contact_details(db, (0, 200, self.now), prompt,
+                                                          json.loads(prompt["data"])["snapshot"])
 
     def test_post_widget_comment_skip_and_contact_details(self):
         self.request('R')

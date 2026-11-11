@@ -4,6 +4,7 @@ Run: python -m garmonia_demo.tests.browser_check
 Requires playwright and a locally installed Chromium.
 """
 import json
+import os
 import tempfile
 from datetime import date, datetime
 from pathlib import Path
@@ -16,6 +17,8 @@ from garmonia_demo.application.quotes import Quotes
 from garmonia_demo.build_widget import render_widget, widget_public_data
 from garmonia_demo.storage.repository import Repository
 from garmonia_demo.telegram.widget_adapter import WidgetAdapter
+from garmonia_demo.telegram.handlers import QuoteHandlers
+from garmonia_demo.domain.pricing import BATH_RULES_TEXT
 
 
 class Harness:
@@ -32,6 +35,7 @@ class Harness:
             token = db.execute('SELECT token FROM widget_sessions').fetchone()[0]
             db.execute('UPDATE sessions SET message_id=1 WHERE token=?', (token,))
             self.token = token
+        self.requests = []
         if draft is not None:
             result = self.query('b4DSeed|0|' + '|'.join(map(str, draft)))
             assert result['ok'], result
@@ -39,26 +43,45 @@ class Harness:
     def state(self):
         with self.repo.connect() as db:
             row = db.execute('SELECT * FROM sessions JOIN widget_sessions USING(token) WHERE token=?', (self.token,)).fetchone()
-            return self.widget.state(db, row['quote_id'], row['observed_revision'],
-                                     json.loads(row['selection']), row['state_revision'], self.now)
+            state = self.widget.state(db, row['quote_id'], row['observed_revision'],
+                                      json.loads(row['selection']), row['state_revision'], self.now)
+            return json.loads(self.widget.chat_data(state))
 
     def query(self, raw):
+        self.requests.append(raw)
+        if raw.startswith('b5'):
+            assert len(raw.encode()) <= 56, raw
         with self.repo.write() as db:
-            result = self.widget.handle(db, 0, 2, {'id': 'test', 'from': {'id': 42},
+            result = self.widget.handle(db, 0, len(self.requests)+1, {'id': 'test', 'from': {'id': 42},
                 'chat': {'id': 42, 'type': 'private'}, 'message_id': 1,
                 'type': {'type': 'data'}, 'data': raw}, self.now)
         assert len(result.encode()) <= 1024
         return json.loads(result)
 
+    def messages(self):
+        with self.repo.connect() as db:
+            return [json.loads(row[0]) for row in db.execute(
+                "SELECT payload FROM delivery_jobs WHERE method='sendMessage' ORDER BY id"
+            )]
+
+    def callback(self, data):
+        with self.repo.write() as db:
+            handler = QuoteHandlers(self.quotes, self.widget, self.widget.inquiries)
+            handler(db, 0, {"update_id": 100, "callback_query": {
+                "id": "callback", "from": {"id": 42}, "data": data,
+                "message": {"message_id": 50, "chat": {"id": 42, "type": "private"}},
+            }}, self.now)
+
 
 def main():
     html, sizes = render_widget()
-    assert sizes['zlib'] <= 4096 and sizes['public_data'] <= 700 and sizes['chat_data_fixture'] <= 750
+    assert sizes['zlib'] <= 3750 and sizes['public_data'] <= 1024 and sizes['chat_data_fixture'] <= 1024
     day = lambda s: (date.fromisoformat(s) - date(1970, 1, 1)).days
     maximum = [2, day('2026-11-14'), 45, 8, 3, 2, 8, day('2026-11-13'), 99, 30, 7, 1, 1, 8]
     errors = []
+    request_bytes = {}
     with sync_playwright() as p:
-        browser = p.chromium.launch()
+        browser = p.chromium.launch(executable_path=os.environ.get("GARMONIA_CHROMIUM"))
 
         def page_for(harness, width=320, theme='light'):
             page = browser.new_page(viewport={'width': width, 'height': 600}, color_scheme=theme)
@@ -76,10 +99,10 @@ def main():
             page.locator('[data-a="'+action+'"]').first.click()
 
         def fits(page, review=False):
-            assert page.locator('main').bounding_box()['height'] < 600
+            assert page.locator('main').bounding_box()['height'] <= 560
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-            box = page.locator('#g').bounding_box()
-            assert box and box['y'] + box['height'] < 600, box
+            box = page.locator('#apply').bounding_box()
+            assert box and box['y'] + box['height'] <= 560, box
             # Footer position alone must not hide overflow inside the content area.
             overflow = page.locator('#p').evaluate('(e)=>e.scrollHeight-e.clientHeight')
             if overflow > 1:
@@ -105,13 +128,25 @@ def main():
                                 click(page, 'k1'); fits(page); click(page, 'k0'); fits(page)
                             if mode == 2 and step < 2:
                                 click(page, 'c1'); fits(page); click(page, 'c0'); fits(page)
-                        click(page, 'p2'); click(page, 'save')
+                        click(page, 'p2')
+                        page.locator('#rulesBtn').click()
+                        expect(page.locator('#rulesBtn')).to_be_enabled()
+                        rule = h.messages()[-1]
+                        assert rule['text'] == BATH_RULES_TEXT
+                        assert rule['reply_markup']['inline_keyboard'][0][0]['text'] == 'Вернуться к виджету'
+                        assert h.requests[-1].startswith('b5P')
+                        expect(page.locator('#apply')).to_be_enabled()
+                        fits(page)
+                        click(page, 'save')
                         expect(page.locator('[data-a=share]')).to_be_enabled()
                         click(page, 'p0'); click(page, 'v7:1' if mode == 1 else 'v1:1'); click(page, 'p2')
                         expect(page.locator('[data-a=share]')).to_be_disabled()
                         click(page, 'p0'); click(page, 'v7:-1' if mode == 1 else 'v1:-1'); click(page, 'p2')
-                        page.locator('#g').click()
+                        page.locator('#apply').click()
                         expect(page.locator('[data-a=back]')).to_be_visible()
+                        assert h.requests[-1].startswith('b5R')
+                        reviewed = h.requests[-1]
+                        expect(page.locator('#p')).to_contain_text('Предварительно:')
                         fits(page, review=True)
                         if width == 320 and theme == 'light' and mode == 2:
                             screenshot = Path(__file__).resolve().parents[1] / 'var' / 'ux-review.png'
@@ -119,8 +154,18 @@ def main():
                             page.screenshot(path=str(screenshot))
                         click(page, 'p0'); click(page, 'p2')
                         expect(page.locator('[data-a=back]')).to_be_visible()
-                        page.locator('#g').click()
+                        page.locator('#apply').click()
                         expect(page.locator('#p')).to_contain_text('Ответьте на вопросы')
+                        assert h.requests[-1] == 'b5S' + reviewed[3:]
+                        for raw in h.requests:
+                            if raw.startswith('b5'):
+                                request_bytes[raw[:3]] = max(request_bytes.get(raw[:3], 0), len(raw.encode()))
+                        comment = h.messages()[-1]
+                        assert 'Оставьте комментарий' in comment['text']
+                        skip = comment['reply_markup']['inline_keyboard'][0][0]
+                        assert skip['text'] == 'Пропустить'
+                        h.callback(skip['callback_data'])
+                        assert 'Имя и номер телефона' in h.messages()[-1]['text']
                         click(page, 'p0'); click(page, 'p2')
                         expect(page.locator('#p')).to_contain_text('Ответьте на вопросы')
                         fits(page)
@@ -149,8 +194,12 @@ def main():
             for _ in range(5):
                 click(page, 'v7:1')
             click(page, 'p2')
-            page.locator('#g').click()
+            page.locator('#apply').click()
             expect(page.locator('#n')).to_contain_text('даты проживания')
+            page.locator('#rulesBtn').click()
+            expect(page.locator('#rulesBtn')).to_be_enabled()
+            assert h.messages()[-1]['text'] == BATH_RULES_TEXT
+            expect(page.locator('#apply')).to_be_enabled()
             fits(page)
             page.close()
         print('PASS: mismatched stay dates rejected visibly, without clipping checkout')
@@ -169,15 +218,16 @@ def main():
         frame = page.frame_locator('#widget')
         expect(frame.locator('#m')).to_contain_text('Баня')
         frame.locator('[data-a=p2]').click()
-        frame.locator('#g').click()
+        frame.locator('#apply').click()
         expect(frame.locator('[data-a=back]')).to_be_visible()
-        frame.locator('#g').click()
+        frame.locator('#apply').click()
         expect(frame.locator('#p')).to_contain_text('Заявка №')
         page.close()
         print('PASS: shipped static emulator, review and send transitions')
         assert not errors, errors
         browser.close()
     print('PASS: clean noon default and unsaved draft protected from push; no browser JS errors')
+    print('Largest real browser requests:', request_bytes)
 
 
 if __name__ == '__main__':

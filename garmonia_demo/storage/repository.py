@@ -61,7 +61,9 @@ class Repository:
             db.execute(
                 "DELETE FROM quotes WHERE expires_at <= ? AND NOT EXISTS ("
                 "SELECT 1 FROM delivery_jobs WHERE quote_id=quotes.id "
-                "AND status='in_flight' AND lease_until>?)", (now, now),
+                "AND ((status='in_flight' AND lease_until>?) OR "
+                "(method IN ('appendSheetRow','updateSheetStatus') AND status IN ('ready','in_flight'))))",
+                (now, now),
             )
             db.execute(
                 "DELETE FROM delivery_jobs WHERE status!='in_flight' AND quote_id IS NULL "

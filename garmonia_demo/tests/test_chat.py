@@ -6,7 +6,7 @@ from pathlib import Path
 
 from garmonia_demo.application.inquiries import Inquiries
 from garmonia_demo.application.quotes import Quotes
-from garmonia_demo.build_widget import render_widget
+from garmonia_demo.build_widget import render_widget, widget_chat_state
 from garmonia_demo.delivery.worker import Worker
 from garmonia_demo.storage.repository import Repository
 from garmonia_demo.telegram.handlers import QuoteHandlers
@@ -49,7 +49,7 @@ class ChatWidgetTests(unittest.TestCase):
             self.assertEqual((saved["state"]["tot"], saved["state"]["qr"]), (2000000, 1))
             self.assertTrue(worker.send_one())
             self.assertEqual(calls[-1][0], "editMessageWidgetData")
-            self.assertEqual(json.loads(calls[-1][1]["chat_data"]), saved["state"])
+            self.assertEqual(json.loads(calls[-1][1]["chat_data"]), widget_chat_state(saved["state"], quotes.catalog))
             poller.process(0, {"update_id": 102, "widget_query": {**query, "id": "repeat"}})
             self.assertEqual(json.loads(calls[-1][1]["data"]), saved)
             self.assertFalse(worker.send_one())
@@ -70,7 +70,7 @@ class ChatWidgetTests(unittest.TestCase):
             method, reopened = calls[-1]
             self.assertEqual(method, "sendWidget")
             state = json.loads(reopened["chat_data"])
-            for key in ("qid", "qr", "sel", "tot", "pp"):
+            for key in ("qr", "d"):
                 self.assertEqual(state[key], saved["state"][key])
             poller.process(0, {"update_id": 106, "widget_query": {
                 **query, "id": "share-widget", "message_id": len(calls),
@@ -91,7 +91,7 @@ class ChatWidgetTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             repo = Repository(Path(directory) / "demo.sqlite3")
             quotes = Quotes()
-            widget = WidgetAdapter(quotes, "<html>", Inquiries(quotes, -100, {77}, 123))
+            widget = WidgetAdapter(quotes, "<html>", Inquiries(quotes, -100, {77}, 123, legacy_telegram=True))
             now = 1794400000
             with repo.connect() as db:
                 _, token = quotes.open(db, 42, now)
@@ -125,6 +125,9 @@ class ChatWidgetTests(unittest.TestCase):
 
                 for index, (form, expected, card_text) in enumerate(forms):
                     update = 4 + index * 3
+                    nonce, _, fields = form.split("|", 2)
+                    expected_revision = db.execute("SELECT state_revision FROM widget_sessions").fetchone()[0]
+                    form = f"{nonce}|{expected_revision}|{fields}"
                     preview = query(update, "b3R" + form)
                     self.assertIn(expected, preview["review"])
                     self.assertLessEqual(len(json.dumps(preview, ensure_ascii=False).encode()), 1024)

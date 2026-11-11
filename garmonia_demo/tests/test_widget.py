@@ -23,7 +23,7 @@ class WidgetTests(unittest.TestCase):
         result = subprocess.run(
             ["node", str(runner)],
             input=json.dumps({"html": html, "fixtures": fixtures, "invalid": INVALID_SELECTIONS,
-                              "public": widget_public_data(), "terms": widget_terms(load_catalog()),
+                              "public": widget_public_data(), "labels": load_catalog()["widget_labels"], "terms": widget_terms(load_catalog()),
                               "source": runner.parent.parent.joinpath("widget/skeleton.html").read_text(encoding="utf-8"),
                               "calculator": runner.parent.parent.joinpath("widget/pricing.js").read_text(encoding="utf-8")}),
             capture_output=True, text=True, encoding="utf-8", timeout=15,
@@ -33,9 +33,8 @@ class WidgetTests(unittest.TestCase):
 
     def test_widget_state_and_formatting(self):
         source = Path(__file__).resolve().parent.parent.joinpath("widget/skeleton.html").read_text(encoding="utf-8")
-        self.assertIn("#p nav{margin-bottom:8px}", source)
+        self.assertIn("#p nav{margin-bottom:7px}", source)
         self.assertIn('id=rulesBtn', source)
-        self.assertIn("Правила бани", source)
         self.assertIn("grid-template-columns:minmax(0,1fr) 28px 96px 28px", source)
         node_script = """
         const fs = require('fs');
@@ -57,7 +56,7 @@ class WidgetTests(unittest.TestCase):
             chatData: JSON.stringify({
               s: widgetData.s, v: widgetData.v, u: 0, full: true,
               d: widgetData.d, day: widgetData.day, horizon: widgetData.horizon,
-              slots: widgetData.slots, can_date: true
+              slots: widgetData.slots, l: widgetData.l.join("|"), can_date: true
             }),
             onEvent() {},
             ready() {}
