@@ -30,3 +30,60 @@ class WidgetTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), str(len(fixtures)))
+
+    def test_widget_state_and_formatting(self):
+        source = Path(__file__).resolve().parent.parent.joinpath("widget/skeleton.html").read_text(encoding="utf-8")
+        self.assertIn("#p nav{margin-bottom:8px}", source)
+        node_script = """
+        const fs = require('fs');
+        const vm = require('vm');
+        const html = fs.readFileSync('garmonia_demo/widget/skeleton.html', 'utf8');
+        const script = html.match(/<script>([\\s\\S]*?)<\\/script>/)[1];
+        const elements = new Map();
+        const document = {
+          getElementById(id) {
+            if (!elements.has(id)) elements.set(id, {style: {}});
+            return elements.get(id);
+          },
+          querySelectorAll() { return []; }
+        };
+        const widgetData = JSON.parse(fs.readFileSync('garmonia_demo/var/widget-data.json', 'utf8'));
+        const window = {
+          TelegramWidget: {
+            publicData: JSON.stringify(widgetData.copy),
+            chatData: JSON.stringify({
+              s: widgetData.s, v: widgetData.v, u: 0, full: true,
+              d: widgetData.d, day: widgetData.day, horizon: widgetData.horizon,
+              slots: widgetData.slots, can_date: true
+            }),
+            onEvent() {},
+            ready() {}
+          }
+        };
+        const ctx = vm.createContext({document, window, console, setTimeout, clearTimeout});
+        vm.runInContext(script, ctx);
+
+        // Test 1: Money formatting
+        const m1 = vm.runInContext('money(2965000.2)', ctx);
+        if (m1.includes(',')) throw new Error('Fractional comma detected in money: ' + m1);
+        const m2 = vm.runInContext('money(0.6)', ctx);
+        if (m2 !== '0 \\u20bd') throw new Error('Expected 0 \\u20bd for 0.6, got: ' + m2);
+
+        // Test 2: part persistence
+        vm.runInContext("d[0] = 2; part = 1; run('v9:1');", ctx);
+        const part1 = vm.runInContext('part', ctx);
+        if (part1 !== 1) throw new Error('part reset to 0 after editing nights!');
+        vm.runInContext("run('f0');", ctx);
+        const part2 = vm.runInContext('part', ctx);
+        if (part2 !== 1) throw new Error('part reset to 0 after toggling addon!');
+
+        // Test 3: addonTab persistence
+        vm.runInContext("part = 0; run('k1');", ctx);
+        const tab1 = vm.runInContext('addonTab', ctx);
+        if (tab1 !== 1) throw new Error('addonTab not 1');
+        vm.runInContext("run('r1');", ctx);
+        const tab2 = vm.runInContext('addonTab', ctx);
+        if (tab2 !== 1) throw new Error('addonTab reset after steam selection!');
+        """
+        res = subprocess.run(["node", "-e", node_script], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(res.returncode, 0, res.stderr)

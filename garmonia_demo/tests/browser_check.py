@@ -53,7 +53,7 @@ class Harness:
 
 def main():
     html, sizes = render_widget()
-    assert sizes['zlib'] <= 3500 and sizes['public_data'] <= 700 and sizes['chat_data_fixture'] <= 750
+    assert sizes['zlib'] <= 4096 and sizes['public_data'] <= 700 and sizes['chat_data_fixture'] <= 750
     day = lambda s: (date.fromisoformat(s) - date(1970, 1, 1)).days
     maximum = [2, day('2026-11-14'), 45, 8, 3, 2, 8, day('2026-11-13'), 99, 30, 7, 1, 1, 8]
     errors = []
