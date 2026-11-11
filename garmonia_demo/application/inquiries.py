@@ -292,7 +292,7 @@ class Inquiries:
         if not row and chat == actor and message.get("chat", {}).get("type") == "private":
             row = db.execute(
                 "SELECT p.* FROM inquiry_prompts p JOIN quotes q ON q.id=p.quote_id "
-                "WHERE p.chat_id=? AND p.actor_id=? AND p.kind IN ('client_comment', 'contact_details') "
+                "WHERE p.chat_id=? AND p.actor_id=? AND p.kind IN ('client_comment', 'contact_details', 'contact_confirm') "
                 "AND p.result_id IS NULL AND p.expires_at>? AND q.expires_at>? "
                 "ORDER BY p.rowid DESC LIMIT 1",
                 (chat, actor, ctx[2], ctx[2]),
@@ -322,7 +322,7 @@ class Inquiries:
             row = dict(row)
             row["kind"] = "contact_details"
             row["data"] = encode(data)
-        if row["kind"] == "contact_details" and chat == actor:
+        if row["kind"] in ("contact_details", "contact_confirm") and chat == actor:
             data = json.loads(row["data"])
             revision = data["revision"]
             snapshot = data["snapshot"]
@@ -349,90 +349,26 @@ class Inquiries:
                 self.message(db, ctx, chat, hint, quote_id, {"force_reply": True})
                 return True
 
-            snapshot["client_name"] = name
-            snapshot["client_phone"] = clean_phone
-            kind = "manual" if snapshot["price"]["tot"] is None else "priced"
-            product = {0: "bath", 1: "cottage", 2: "combo"}.get(
-                snapshot.get("mode"), "cottage" if "cottage" in snapshot["price"]["reasons"] else "bath",
+            data["snapshot"]["client_name"] = name
+            data["snapshot"]["client_phone"] = clean_phone
+            if username := message.get("from", {}).get("username"):
+                data["username"] = username
+
+            confirm_text = (
+                "Проверьте, пожалуйста, всё ли верно указано:\n"
+                f"Имя: {name}\n"
+                f"Телефон: {clean_phone}\n\n"
+                "Вы уверены, что правильно ввели данные?"
             )
-            snapshot["product"] = product
-
-            replaces = None
-            previous = db.execute(
-                "SELECT * FROM inquiries WHERE quote_id=? ORDER BY id DESC LIMIT 1", (quote_id,),
-            ).fetchone()
-            if previous and previous["status"] in ACTIVE:
-                if not prior or not prior[2] or previous["id"] != prior[0]:
-                    db.execute("UPDATE inquiry_prompts SET expires_at=? WHERE token=?", (ctx[2], row["token"]))
-                    self.message(db, ctx, chat, "У вас уже есть более новая заявка. Откройте /start.", quote_id)
-                    return True
-                replaces = previous["id"]
-                self.transition(db, ctx, previous, chat, "superseded")
-
-            attempt = db.execute(
-                "SELECT coalesce(max(attempt_no),0)+1 FROM inquiries WHERE quote_id=? "
-                "AND quote_revision=? AND kind=?", (quote_id, revision, kind),
-            ).fetchone()[0]
-            inquiry_id = db.execute(
-                "INSERT INTO inquiries(quote_id,quote_revision,kind,attempt_no,status,snapshot)"
-                " VALUES(?,?,?,?,'queued',?)",
-                (quote_id, revision, kind, attempt, encode(snapshot)),
-            ).lastrowid
-            db.execute("INSERT INTO inquiry_events VALUES(?,1,'submitted',?,?,?)",
-                       (inquiry_id, chat, ctx[2], "{}"))
-            db.execute("UPDATE inquiry_prompts SET result_id=? WHERE token=?", (inquiry_id, row["token"]))
-
-            if self.legacy_telegram:
-                summary = self.visit_summary(snapshot)
-                comment_line = f"\nКомментарий: {snapshot['note']}" if snapshot.get("note") else ""
-                notice = "\n\nРасчёт является предварительным. После отправки заявка будет дополнительно уточняться у менеджера."
-                card_text = (
-                    f"Запрос №{inquiry_id}\n"
-                    f"Клиент: {name} ({clean_phone})\n"
-                    f"{summary}"
-                    f"{comment_line}"
-                    f"{notice}"
-                )
-                action_key = secrets.token_hex(8)
-                actions = self.claim_markup(inquiry_id, 1, action_key)
-                job = self.message(db, ctx, self.admin_chat, card_text, quote_id, {"inline_keyboard": actions})
-                db.execute("INSERT INTO inquiry_cards(inquiry_id,job_id,action_key) VALUES(?,?,?)",
-                           (inquiry_id, job, action_key))
-
-                client_text = (
-                    f"Заявка №{inquiry_id} отправлена менеджеру! "
-                    f"Мы свяжемся с вами по номеру {clean_phone} для подтверждения деталей."
-                )
-                self.message(db, ctx, chat, client_text, quote_id)
-
-            else:
-                row_data = build_sheet_row(inquiry_id, ctx[2], snapshot,
-                                           message.get("from", {}).get("username"),
-                                           bath_advance=self.quotes.terms["advance"])
-                job = queue(db, ctx[0], ctx[1], "appendSheetRow",
-                            {"row": row_data, "replaces": replaces}, quote_id)
-                db.execute("INSERT INTO inquiry_cards(inquiry_id,job_id) VALUES(?,?)", (inquiry_id, job))
-                self.message(db, ctx, chat, f"Заявка №{inquiry_id} сохранена. Передаём её администратору.", quote_id)
-
-            adapter = getattr(self, "widget_adapter", None)
-            if adapter:
-                widget_session = db.execute(
-                    "SELECT s.token, s.message_id, s.selection, w.state_revision "
-                    "FROM sessions s JOIN widget_sessions w USING(token) "
-                    "WHERE s.quote_id=? AND s.chat_id=? ORDER BY s.rowid DESC LIMIT 1",
-                    (quote_id, chat),
-                ).fetchone()
-                if widget_session and widget_session["message_id"]:
-                    w_token = widget_session["token"]
-                    w_num = widget_session["state_revision"] + 1
-                    w_sel = json.loads(widget_session["selection"])
-                    adapter.advance(db, w_token, revision, w_sel, w_num)
-                    state = adapter.state(db, quote_id, revision, w_sel, w_num, ctx[2])
-                    state["sent"] = inquiry_id
-                    queue(db, ctx[0], ctx[1], "editMessageWidgetData", {
-                        "chat_id": chat, "message_id": widget_session["message_id"],
-                        "chat_data": adapter.chat_data(state),
-                    }, quote_id)
+            markup = {
+                "inline_keyboard": [
+                    [{"text": "✅ Да, всё верно", "callback_data": f"i:{row['token']}:confirm_contact"}],
+                    [{"text": "✏️ Изменить данные", "callback_data": f"i:{row['token']}:edit_contact"}],
+                ]
+            }
+            job_id = self.message(db, ctx, chat, confirm_text, quote_id, markup)
+            db.execute("UPDATE inquiry_prompts SET kind='contact_confirm', job_id=?, data=? WHERE token=?",
+                       (job_id, encode(data), row["token"]))
             return True
         if row["kind"].startswith("admin_") and self.legacy_telegram:
             self.admin_reply(db, ctx, row, text)
@@ -476,6 +412,102 @@ class Inquiries:
         feedback = self.apply_date(db, ctx, row, text)
         if feedback:
             self.message(db, ctx, chat, feedback, row["quote_id"])
+        return True
+
+    def finalize_inquiry(self, db, ctx, prompt, *, username=None):
+        data = json.loads(prompt["data"])
+        revision = data["revision"]
+        snapshot = data["snapshot"]
+        quote_id = prompt["quote_id"]
+        prior = data.get("prior")
+        chat = prompt["chat_id"]
+        actor = prompt["actor_id"]
+        name = snapshot["client_name"]
+        clean_phone = snapshot["client_phone"]
+        username = username or data.get("username")
+
+        kind = "manual" if snapshot["price"]["tot"] is None else "priced"
+        product = {0: "bath", 1: "cottage", 2: "combo"}.get(
+            snapshot.get("mode"), "cottage" if "cottage" in snapshot["price"]["reasons"] else "bath",
+        )
+        snapshot["product"] = product
+
+        replaces = None
+        previous = db.execute(
+            "SELECT * FROM inquiries WHERE quote_id=? ORDER BY id DESC LIMIT 1", (quote_id,),
+        ).fetchone()
+        if previous and previous["status"] in ACTIVE:
+            if not prior or not prior[2] or previous["id"] != prior[0]:
+                db.execute("UPDATE inquiry_prompts SET expires_at=? WHERE token=?", (ctx[2], prompt["token"]))
+                self.message(db, ctx, chat, "У вас уже есть более новая заявка. Откройте /start.", quote_id)
+                return True
+            replaces = previous["id"]
+            self.transition(db, ctx, previous, chat, "superseded")
+
+        attempt = db.execute(
+            "SELECT coalesce(max(attempt_no),0)+1 FROM inquiries WHERE quote_id=? "
+            "AND quote_revision=? AND kind=?", (quote_id, revision, kind),
+        ).fetchone()[0]
+        inquiry_id = db.execute(
+            "INSERT INTO inquiries(quote_id,quote_revision,kind,attempt_no,status,snapshot)"
+            " VALUES(?,?,?,?,'queued',?)",
+            (quote_id, revision, kind, attempt, encode(snapshot)),
+        ).lastrowid
+        db.execute("INSERT INTO inquiry_events VALUES(?,1,'submitted',?,?,?)",
+                   (inquiry_id, chat, ctx[2], "{}"))
+        db.execute("UPDATE inquiry_prompts SET result_id=? WHERE token=?", (inquiry_id, prompt["token"]))
+
+        if self.legacy_telegram:
+            summary = self.visit_summary(snapshot)
+            comment_line = f"\nКомментарий: {snapshot['note']}" if snapshot.get("note") else ""
+            notice = "\n\nРасчёт является предварительным. После отправки заявка будет дополнительно уточняться у менеджера."
+            card_text = (
+                f"Запрос №{inquiry_id}\n"
+                f"Клиент: {name} ({clean_phone})\n"
+                f"{summary}"
+                f"{comment_line}"
+                f"{notice}"
+            )
+            action_key = secrets.token_hex(8)
+            actions = self.claim_markup(inquiry_id, 1, action_key)
+            job = self.message(db, ctx, self.admin_chat, card_text, quote_id, {"inline_keyboard": actions})
+            db.execute("INSERT INTO inquiry_cards(inquiry_id,job_id,action_key) VALUES(?,?,?)",
+                       (inquiry_id, job, action_key))
+
+            client_text = (
+                f"Заявка №{inquiry_id} принята! Администратор уже получил ваш расчёт "
+                f"и свяжется с вами по номеру {clean_phone} для подтверждения бронирования."
+            )
+            self.message(db, ctx, chat, client_text, quote_id)
+
+        else:
+            row_data = build_sheet_row(inquiry_id, ctx[2], snapshot,
+                                       username,
+                                       bath_advance=self.quotes.terms["advance"])
+            job = queue(db, ctx[0], ctx[1], "appendSheetRow",
+                        {"row": row_data, "replaces": replaces}, quote_id)
+            db.execute("INSERT INTO inquiry_cards(inquiry_id,job_id) VALUES(?,?)", (inquiry_id, job))
+            self.message(db, ctx, chat, f"Заявка №{inquiry_id} сохранена. Передаём её администратору.", quote_id)
+
+        adapter = getattr(self, "widget_adapter", None)
+        if adapter:
+            widget_session = db.execute(
+                "SELECT s.token, s.message_id, s.selection, w.state_revision "
+                "FROM sessions s JOIN widget_sessions w USING(token) "
+                "WHERE s.quote_id=? AND s.chat_id=? ORDER BY s.rowid DESC LIMIT 1",
+                (quote_id, chat),
+            ).fetchone()
+            if widget_session and widget_session["message_id"]:
+                w_token = widget_session["token"]
+                w_num = widget_session["state_revision"] + 1
+                w_sel = json.loads(widget_session["selection"])
+                adapter.advance(db, w_token, revision, w_sel, w_num)
+                state = adapter.state(db, quote_id, revision, w_sel, w_num, ctx[2])
+                state["sent"] = inquiry_id
+                queue(db, ctx[0], ctx[1], "editMessageWidgetData", {
+                    "chat_id": chat, "message_id": widget_session["message_id"],
+                    "chat_data": adapter.chat_data(state),
+                }, quote_id)
         return True
 
     def apply_date(self, db, ctx, row, text):
@@ -710,7 +742,7 @@ class Inquiries:
     def request_contact(self, db, ctx, chat, quote_id, revision, snapshot, prior):
         now = ctx[2]
         prompt_row = db.execute(
-            "SELECT * FROM inquiry_prompts WHERE quote_id=? AND chat_id=? AND kind IN ('client_comment', 'contact_details') "
+            "SELECT * FROM inquiry_prompts WHERE quote_id=? AND chat_id=? AND kind IN ('client_comment', 'contact_details', 'contact_confirm') "
             "AND result_id IS NULL AND expires_at>?",
             (quote_id, chat, now),
         ).fetchone()
@@ -1006,6 +1038,17 @@ class Inquiries:
                 snapshot["note"] = ""
                 self.prompt_contact_details(db, ctx, prompt, snapshot)
                 return ""
+            if prompt["kind"] in ("contact_confirm", "contact_details"):
+                if choice == "confirm_contact":
+                    username = callback.get("from", {}).get("username")
+                    self.finalize_inquiry(db, ctx, prompt, username=username)
+                    return ""
+                if choice == "edit_contact":
+                    prompt_text = "Напишите одним сообщением ваше имя и номер телефона (например: Иван +79991234567):"
+                    job_id = self.message(db, ctx, chat_id, prompt_text, prompt["quote_id"], {"force_reply": True})
+                    db.execute("UPDATE inquiry_prompts SET kind='contact_details', job_id=? WHERE token=?",
+                               (job_id, prompt["token"]))
+                    return ""
             if prompt["kind"] == "resend" and self.legacy_telegram:
                 return self.resend(db, ctx, prompt)
             if chat.get("type") != "private" or chat_id != actor:

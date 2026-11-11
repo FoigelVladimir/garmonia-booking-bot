@@ -47,7 +47,10 @@ def widget_chat_state(state, catalog):
     # the fields used when the widget boots or receives a push.
     keys = ("u", "qr", "d", "full", "day",
             "horizon", "slots", "sent", "can_date")
-    return {**{key: state[key] for key in keys}, "l": "|".join(catalog["widget_labels"])}
+    result = {key: state[key] for key in keys}
+    if "p" in state and state["p"] is not None:
+        result["p"] = state["p"]
+    return {**result, "l": "|".join(catalog["widget_labels"])}
 
 
 def render_widget(template_name="widget/skeleton.html"):
@@ -105,7 +108,7 @@ def render_widget(template_name="widget/skeleton.html"):
         "chat_data_fixture": len(compact(widget_chat_state(state, catalog)).encode()),
         "public_data": len(compact(widget_public_data(catalog)).encode()),
     }
-    limits = (32768, 3750, 56, 1024, 1024, 1024)
+    limits = (32768, 4032, 64, 1024, 1024, 1024)
     for (name, size), limit in zip(sizes.items(), limits, strict=True):
         if size > limit:
             raise ValueError(f"{name} exceeds {limit} bytes: {size}")

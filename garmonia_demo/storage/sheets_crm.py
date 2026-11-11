@@ -2,6 +2,7 @@
 
 import argparse
 import re
+from pathlib import Path
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
@@ -171,7 +172,14 @@ def exporter_from_settings(settings):
     spreadsheet_id = settings.get("GOOGLE_SHEETS_ID")
     if not spreadsheet_id:
         return MemoryCRM()
-    return SheetsCRM(spreadsheet_id, settings.get("GOOGLE_CREDENTIALS_FILE") or "service_account.json",
+    cred = settings.get("GOOGLE_CREDENTIALS_FILE") or "service_account.json"
+    p = Path(cred)
+    if not p.is_file():
+        for candidate in (Path(__file__).resolve().parents[1] / cred, Path(__file__).resolve().parents[2] / cred):
+            if candidate.is_file():
+                cred = str(candidate)
+                break
+    return SheetsCRM(spreadsheet_id, cred,
                      settings.get("GOOGLE_WORKSHEET_NAME") or "Заявки")
 
 

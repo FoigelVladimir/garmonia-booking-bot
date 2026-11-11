@@ -122,6 +122,12 @@ class VisitTests(unittest.TestCase):
                 'from': {'id': 42},
                 'text': 'Иван +79991234567',
             })
+            token = db.execute("SELECT token FROM inquiry_prompts WHERE kind='contact_confirm' AND result_id IS NULL").fetchone()[0]
+            self.inquiries.callback(db, (0, 101, self.now), {
+                'from': {'id': 42},
+                'data': f'i:{token}:confirm_contact',
+                'message': {'message_id': 100, 'chat': {'id': 42, 'type': 'private'}},
+            })
         self.open(2)
         with self.repo.connect() as db:
             qid = db.execute('SELECT quote_id FROM sessions WHERE message_id=2').fetchone()[0]
@@ -142,6 +148,12 @@ class VisitTests(unittest.TestCase):
                 'from': {'id': 42},
                 'text': 'Иван +79991234567',
             })
+            token = db.execute("SELECT token FROM inquiry_prompts WHERE kind='contact_confirm' AND result_id IS NULL").fetchone()[0]
+            self.inquiries.callback(db, (0, 101, self.now), {
+                'from': {'id': 42},
+                'data': f'i:{token}:confirm_contact',
+                'message': {'message_id': 100, 'chat': {'id': 42, 'type': 'private'}},
+            })
         with self.repo.connect() as db:
             snapshot = json.loads(db.execute('SELECT snapshot FROM inquiries').fetchone()[0])
             self.assertEqual(snapshot['product'], 'cottage')
@@ -156,6 +168,12 @@ class VisitTests(unittest.TestCase):
                 'chat': {'id': 42, 'type': 'private'},
                 'from': {'id': 42},
                 'text': 'Иван +79991234567',
+            })
+            token = db.execute("SELECT token FROM inquiry_prompts WHERE kind='contact_confirm' AND result_id IS NULL").fetchone()[0]
+            self.inquiries.callback(db, (0, 101, self.now), {
+                'from': {'id': 42},
+                'data': f'i:{token}:confirm_contact',
+                'message': {'message_id': 100, 'chat': {'id': 42, 'type': 'private'}},
             })
         fresh = self.request('N', expected=2, nonce='New')
         self.assertIsNone(fresh['state']['sent'])
@@ -295,6 +313,25 @@ class VisitTests(unittest.TestCase):
                 }
             }, self.now)
 
+            # Check confirmation prompt
+            confirm_job = db.execute("SELECT payload FROM delivery_jobs WHERE method='sendMessage' ORDER BY id DESC LIMIT 1").fetchone()
+            self.assertIn("Проверьте, пожалуйста, всё ли верно указано", json.loads(confirm_job[0])["text"])
+            token = db.execute("SELECT token FROM inquiry_prompts WHERE kind='contact_confirm' AND result_id IS NULL").fetchone()[0]
+
+            # Before confirmation, inquiry is not yet created
+            self.assertIsNone(db.execute("SELECT * FROM inquiries").fetchone())
+
+            # Confirm
+            handler(db, 0, {
+                'update_id': 202,
+                'callback_query': {
+                    'id': 'cb_confirm',
+                    'from': {'id': 42},
+                    'data': f'i:{token}:confirm_contact',
+                    'message': {'message_id': 52, 'chat': {'id': 42, 'type': 'private'}}
+                }
+            }, self.now)
+
             # Verify inquiry created
             inquiry = db.execute("SELECT * FROM inquiries ORDER BY id DESC LIMIT 1").fetchone()
             self.assertIsNotNone(inquiry)
@@ -342,6 +379,25 @@ class VisitTests(unittest.TestCase):
                 }
             }, self.now)
 
+            # Check confirmation prompt
+            confirm_job = db.execute("SELECT payload FROM delivery_jobs WHERE method='sendMessage' ORDER BY id DESC LIMIT 1").fetchone()
+            self.assertIn("Проверьте, пожалуйста, всё ли верно указано", json.loads(confirm_job[0])["text"])
+            token = db.execute("SELECT token FROM inquiry_prompts WHERE kind='contact_confirm' AND result_id IS NULL").fetchone()[0]
+
+            # Before confirmation, inquiry is not yet created
+            self.assertIsNone(db.execute("SELECT * FROM inquiries").fetchone())
+
+            # Confirm
+            handler(db, 0, {
+                'update_id': 202,
+                'callback_query': {
+                    'id': 'cb_confirm',
+                    'from': {'id': 42},
+                    'data': f'i:{token}:confirm_contact',
+                    'message': {'message_id': 52, 'chat': {'id': 42, 'type': 'private'}}
+                }
+            }, self.now)
+
             # Verify inquiry created
             inquiry = db.execute("SELECT * FROM inquiries ORDER BY id DESC LIMIT 1").fetchone()
             self.assertIsNotNone(inquiry)
@@ -355,6 +411,238 @@ class VisitTests(unittest.TestCase):
             self.assertIn("Комментарий: Хотим пихту в чан", admin_msg["text"])
             self.assertIn("Клиент: Ольга (+79111234567)", admin_msg["text"])
             self.assertIn("Расчёт является предварительным", admin_msg["text"])
+
+    def test_contact_confirmation_happy_path(self):
+        """Happy Path: Comment/Skip -> Name + Phone -> Bot asks confirmation -> Click [✅ Да, всё верно] -> inquiry created & job queued."""
+        self.request('R', nonce='Hp')
+        self.request('S', nonce='Hp')
+        with self.repo.write() as db:
+            handler = QuoteHandlers(self.quotes, self.widget, self.inquiries)
+            # Skip comment
+            token = db.execute("SELECT token FROM inquiry_prompts WHERE kind='client_comment'").fetchone()[0]
+            handler(db, 0, {
+                'update_id': 500,
+                'callback_query': {
+                    'id': 'cb_skip_hp', 'from': {'id': 42},
+                    'data': f'i:{token}:skip_comment',
+                    'message': {'message_id': 150, 'chat': {'id': 42, 'type': 'private'}}
+                }
+            }, self.now)
+
+            # Send Name and Phone
+            handler(db, 0, {
+                'update_id': 501,
+                'message': {
+                    'message_id': 151, 'chat': {'id': 42, 'type': 'private'},
+                    'from': {'id': 42}, 'text': 'Дмитрий +79123456789'
+                }
+            }, self.now)
+
+            # Bot asks confirmation
+            confirm_job = db.execute("SELECT payload FROM delivery_jobs WHERE method='sendMessage' ORDER BY id DESC LIMIT 1").fetchone()
+            payload = json.loads(confirm_job[0])
+            self.assertIn("Проверьте, пожалуйста, всё ли верно указано:\nИмя: Дмитрий\nТелефон: +79123456789", payload["text"])
+            self.assertEqual(payload["reply_markup"]["inline_keyboard"][0][0]["text"], "✅ Да, всё верно")
+            self.assertEqual(payload["reply_markup"]["inline_keyboard"][1][0]["text"], "✏️ Изменить данные")
+
+            # Prior to clicking confirmation, NO inquiry exists
+            self.assertEqual(db.execute("SELECT count(*) FROM inquiries").fetchone()[0], 0)
+
+            # Click [✅ Да, всё верно]
+            cb_data = payload["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+            handler(db, 0, {
+                'update_id': 502,
+                'callback_query': {
+                    'id': 'cb_ok_hp', 'from': {'id': 42},
+                    'data': cb_data,
+                    'message': {'message_id': 152, 'chat': {'id': 42, 'type': 'private'}}
+                }
+            }, self.now)
+
+            # Inquiry is finalized and card / appendSheetRow queued
+            inquiry = db.execute("SELECT * FROM inquiries ORDER BY id DESC LIMIT 1").fetchone()
+            self.assertIsNotNone(inquiry)
+            snapshot = json.loads(inquiry["snapshot"])
+            self.assertEqual(snapshot["client_name"], "Дмитрий")
+            self.assertEqual(snapshot["client_phone"], "+79123456789")
+
+    def test_contact_confirmation_edit_path(self):
+        """Edit Path: Name + Phone (wrong) -> [✏️ Изменить данные] -> corrected Name + Phone -> text override -> [✅ Да, всё верно]."""
+        self.request('R', nonce='Ed')
+        self.request('S', nonce='Ed')
+        with self.repo.write() as db:
+            handler = QuoteHandlers(self.quotes, self.widget, self.inquiries)
+            # Skip comment
+            token = db.execute("SELECT token FROM inquiry_prompts WHERE kind='client_comment'").fetchone()[0]
+            handler(db, 0, {
+                'update_id': 600,
+                'callback_query': {
+                    'id': 'cb_skip_ed', 'from': {'id': 42},
+                    'data': f'i:{token}:skip_comment',
+                    'message': {'message_id': 160, 'chat': {'id': 42, 'type': 'private'}}
+                }
+            }, self.now)
+
+            # Send wrong phone
+            handler(db, 0, {
+                'update_id': 601,
+                'message': {
+                    'message_id': 161, 'chat': {'id': 42, 'type': 'private'},
+                    'from': {'id': 42}, 'text': 'Алексей +79000000000'
+                }
+            }, self.now)
+
+            confirm_job = db.execute("SELECT payload FROM delivery_jobs WHERE method='sendMessage' ORDER BY id DESC LIMIT 1").fetchone()
+            payload = json.loads(confirm_job[0])
+            self.assertIn("+79000000000", payload["text"])
+
+            # Click [✏️ Изменить данные]
+            edit_cb = payload["reply_markup"]["inline_keyboard"][1][0]["callback_data"]
+            handler(db, 0, {
+                'update_id': 602,
+                'callback_query': {
+                    'id': 'cb_edit', 'from': {'id': 42},
+                    'data': edit_cb,
+                    'message': {'message_id': 162, 'chat': {'id': 42, 'type': 'private'}}
+                }
+            }, self.now)
+
+            # Check prompt to re-enter
+            reprompt = db.execute("SELECT payload FROM delivery_jobs WHERE method='sendMessage' ORDER BY id DESC LIMIT 1").fetchone()
+            self.assertIn("Напишите одним сообщением ваше имя и номер телефона", json.loads(reprompt[0])["text"])
+
+            # Send corrected phone
+            handler(db, 0, {
+                'update_id': 603,
+                'message': {
+                    'message_id': 163, 'chat': {'id': 42, 'type': 'private'},
+                    'from': {'id': 42}, 'text': 'Алексей +79112223344'
+                }
+            }, self.now)
+
+            updated_job = db.execute("SELECT payload FROM delivery_jobs WHERE method='sendMessage' ORDER BY id DESC LIMIT 1").fetchone()
+            updated_payload = json.loads(updated_job[0])
+            self.assertIn("+79112223344", updated_payload["text"])
+
+            # Test direct text override without clicking edit button
+            handler(db, 0, {
+                'update_id': 604,
+                'message': {
+                    'message_id': 164, 'chat': {'id': 42, 'type': 'private'},
+                    'from': {'id': 42}, 'text': 'Алексей Николаевич +79998887766'
+                }
+            }, self.now)
+
+            override_job = db.execute("SELECT payload FROM delivery_jobs WHERE method='sendMessage' ORDER BY id DESC LIMIT 1").fetchone()
+            override_payload = json.loads(override_job[0])
+            self.assertIn("Имя: Алексей Николаевич\nТелефон: +79998887766", override_payload["text"])
+
+            # No inquiry created yet
+            self.assertEqual(db.execute("SELECT count(*) FROM inquiries").fetchone()[0], 0)
+
+            # Confirm with the overridden phone
+            confirm_cb = override_payload["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+            handler(db, 0, {
+                'update_id': 605,
+                'callback_query': {
+                    'id': 'cb_ok_ed', 'from': {'id': 42},
+                    'data': confirm_cb,
+                    'message': {'message_id': 165, 'chat': {'id': 42, 'type': 'private'}}
+                }
+            }, self.now)
+
+            inquiry = db.execute("SELECT * FROM inquiries ORDER BY id DESC LIMIT 1").fetchone()
+            self.assertIsNotNone(inquiry)
+            snapshot = json.loads(inquiry["snapshot"])
+            self.assertEqual(snapshot["client_name"], "Алексей Николаевич")
+            self.assertEqual(snapshot["client_phone"], "+79998887766")
+
+    def test_screen_restoration_share_and_rules(self):
+        """Screen restoration: caller screen (page 1 and page 2) is restored upon returning from Share and Rules."""
+        handler = QuoteHandlers(self.quotes, self.widget, self.inquiries)
+
+        # 1. Test "Правила бани" from Screen 1 (Add-ons, page=1)
+        draft = self.draft.copy()
+        draft[4] = 2  # custom tub
+        draft[5] = 1  # classic steaming
+        draft[6] = 2  # participants
+        bits_p1 = draft[0] | draft[10] << 2 | draft[11] << 5 | draft[12] << 7 | (draft[13] - 3) << 8 | (1 << 11)
+        tail_p1 = f"RulesP1|0|{draft[1]}|{draft[2]}|{draft[3]}|{draft[4]}|{draft[5]}|{draft[6]}|{draft[7]}|{draft[8]}|{draft[9]}|{bits_p1}"
+
+        with self.repo.write() as db:
+            result = json.loads(self.widget.handle(db, 0, 700, {
+                'id': 'qr_rules', 'from': {'id': 42}, 'chat': {'id': 42, 'type': 'private'},
+                'message_id': 1, 'type': {'type': 'data'}, 'data': 'b5P' + tail_p1
+            }, self.now))
+            self.assertEqual(result["ok"], 1)
+
+            # Check that return button in the rules message has nonce
+            rules_msg = db.execute("SELECT payload FROM delivery_jobs WHERE method='sendMessage' ORDER BY id DESC LIMIT 1").fetchone()
+            payload = json.loads(rules_msg[0])
+            self.assertEqual(payload["reply_markup"]["inline_keyboard"][0][0]["text"], "Вернуться к виджету")
+            cb_data = payload["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+            self.assertIn("return_widget:RulesP1", cb_data)
+
+            # Click "Вернуться к виджету"
+            handler(db, 0, {
+                'update_id': 701,
+                'callback_query': {
+                    'id': 'cb_ret_rules', 'from': {'id': 42},
+                    'data': cb_data,
+                    'message': {'message_id': 1, 'chat': {'id': 42, 'type': 'private'}}
+                }
+            }, self.now)
+
+            # Assert returned widget has page=1 and options are intact
+            widget_job = db.execute("SELECT payload FROM delivery_jobs WHERE method='sendWidget' ORDER BY id DESC LIMIT 1").fetchone()
+            widget_payload = json.loads(widget_job[0])
+            chat_data = json.loads(widget_payload["chat_data"])
+            self.assertEqual(chat_data.get("p"), 1)
+            self.assertEqual(chat_data["d"][4], 2)
+            self.assertEqual(chat_data["d"][5], 1)
+            self.assertEqual(chat_data["d"][6], 2)
+
+        # 2. Test "Расчёт друзьям" from Screen 2 (Review, page=2)
+        # First save draft so operation 'C' succeeds
+        self.request('D', draft)
+        with self.repo.connect() as db:
+            rev = db.execute("SELECT state_revision FROM widget_sessions").fetchone()[0]
+        bits_p2 = draft[0] | draft[10] << 2 | draft[11] << 5 | draft[12] << 7 | (draft[13] - 3) << 8 | (2 << 11)
+        tail_p2 = f"ShareP2|{rev}|{draft[1]}|{draft[2]}|{draft[3]}|{draft[4]}|{draft[5]}|{draft[6]}|{draft[7]}|{draft[8]}|{draft[9]}|{bits_p2}"
+
+        with self.repo.write() as db:
+            result = json.loads(self.widget.handle(db, 0, 800, {
+                'id': 'qr_share', 'from': {'id': 42}, 'chat': {'id': 42, 'type': 'private'},
+                'message_id': 1, 'type': {'type': 'data'}, 'data': 'b5C' + tail_p2
+            }, self.now))
+            self.assertEqual(result["ok"], 1)
+            # Response state immediately carries caller page 2
+            self.assertEqual(result["state"].get("p"), 2)
+
+            share_msg = db.execute("SELECT payload FROM delivery_jobs WHERE method='sendMessage' ORDER BY id DESC LIMIT 1").fetchone()
+            payload = json.loads(share_msg[0])
+            self.assertEqual(payload["reply_markup"]["inline_keyboard"][0][0]["text"], "Вернуться к виджету")
+            cb_data = payload["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+            self.assertIn("return_widget:ShareP2", cb_data)
+
+            # Click "Вернуться к виджету"
+            handler(db, 0, {
+                'update_id': 801,
+                'callback_query': {
+                    'id': 'cb_ret_share', 'from': {'id': 42},
+                    'data': cb_data,
+                    'message': {'message_id': 1, 'chat': {'id': 42, 'type': 'private'}}
+                }
+            }, self.now)
+
+            # Assert returned widget has page=2 and options are intact
+            widget_job = db.execute("SELECT payload FROM delivery_jobs WHERE method='sendWidget' ORDER BY id DESC LIMIT 1").fetchone()
+            widget_payload = json.loads(widget_job[0])
+            chat_data = json.loads(widget_payload["chat_data"])
+            self.assertEqual(chat_data.get("p"), 2)
+            self.assertEqual(chat_data["d"][4], 2)
+            self.assertEqual(chat_data["d"][5], 1)
+            self.assertEqual(chat_data["d"][6], 2)
 
 
 if __name__ == '__main__':

@@ -136,6 +136,18 @@ class SheetsCRMTests(unittest.TestCase):
                 }})
                 while worker.send_one():
                     pass
+                confirm_token = next(
+                    b["callback_data"] for method, payload in reversed(telegram)
+                    if method == "sendMessage" and payload.get("reply_markup")
+                    for row in payload["reply_markup"].get("inline_keyboard", [])
+                    for b in row if "confirm_contact" in b.get("callback_data", "")
+                )
+                poller.process(0, {"update_id": 14 + index * 10, "callback_query": {
+                    "id": f"confirm{index}", "from": actor, "data": confirm_token,
+                    "message": {"message_id": 201, "chat": chat},
+                }})
+                while worker.send_one():
+                    pass
                 if index == 0:
                     self.assertEqual(len(crm.rows), 1)
                     self.assertFalse(any("уже получил" in payload.get("text", "") for _, payload in telegram))

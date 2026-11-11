@@ -140,6 +140,12 @@ class ChatWidgetTests(unittest.TestCase):
                         "from": {"id": 42},
                         "text": f"Иван {index + 1} +7999123456{index + 1}",
                     }))
+                    token = db.execute("SELECT token FROM inquiry_prompts WHERE kind='contact_confirm' AND result_id IS NULL").fetchone()[0]
+                    widget.inquiries.callback(db, (0, update + 2, now), {
+                        "from": {"id": 42},
+                        "data": f"i:{token}:confirm_contact",
+                        "message": {"message_id": update + 2, "chat": {"id": 42}},
+                    })
                     self.assertEqual(db.execute("SELECT count(*) FROM inquiries").fetchone()[0], index + 1)
                     cards = [row for row in db.execute("SELECT payload FROM delivery_jobs WHERE method='sendMessage' ORDER BY id").fetchall() if json.loads(row[0])["chat_id"] == -100]
                     payload = json.loads(cards[-1]["payload"])

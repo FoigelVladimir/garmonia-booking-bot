@@ -37,7 +37,7 @@ def unpack_visit(fields):
     # discount (2), long stay (1), hours minus three (3).
     *values, bits = fields
     return (bits & 3, *values, (bits >> 2) & 7, (bits >> 5) & 3,
-            (bits >> 7) & 1, (bits >> 8) + 3)
+            (bits >> 7) & 1, ((bits >> 8) & 7) + 3)
 
 
 def queue(db, epoch, update_id, method, payload, quote_id, token=None):
@@ -99,7 +99,7 @@ class WidgetAdapter:
     def chat_data(self, state):
         return encode(widget_chat_state(state, self.quotes.catalog))
 
-    def send(self, db, epoch, update_id, source, now, *, draft=None):
+    def send(self, db, epoch, update_id, source, now, *, draft=None, page=None):
         chat, quote_id, revision = source["chat_id"], source["quote_id"], source["observed_revision"]
         selection = json.loads(source["selection"])
         token = self.quotes.create_session(db, chat, quote_id, revision, selection)
@@ -110,9 +110,11 @@ class WidgetAdapter:
         state = self.state(db, quote_id, revision, selection, 0, now)
         if draft is not None and state["d"] != draft:
             state.update(d=draft, full=False)
+        if page is not None:
+            state["p"] = page
         queue(db, epoch, update_id, "sendWidget", {
             "chat_id": chat, "html": self.html, "height": 0, "allow_queries": True,
-            "chat_data": self.chat_data(state), "public_data": encode(widget_public_data(self.quotes.catalog)), "caption": "Спланируйте визит в «Гармонию»",
+            "chat_data": self.chat_data(state), "public_data": encode(widget_public_data(self.quotes.catalog)),
         }, quote_id, token)
 
     def handle(self, db, epoch, update_id, query, now):
@@ -324,6 +326,7 @@ class WidgetAdapter:
                 return self.error("invalid")
             review = json.loads(prepared["answer"])
         fields = tuple(int(value) if value is not None else None for value in fields)
+        caller_page = ((fields[-1] >> 11) & 3) if raw.startswith("b5") and fields and fields[-1] is not None else 0
         if raw.startswith("b5"):
             fields = unpack_visit(fields)
         if len(fields) == 14 and fields[-1] is None:
@@ -336,7 +339,7 @@ class WidgetAdapter:
                     "reply_markup": {"inline_keyboard": [[{"text": "Вернуться к виджету",
                         "callback_data": f"q:{token}:return_widget:{nonce}"}]]},
                 }, row["quote_id"])
-                self.remember(db, token, key, raw, encode({"ok": 1, "draft": draft}))
+                self.remember(db, token, key, raw, encode({"ok": 1, "draft": draft, "page": caller_page}))
                 return encode({"ok": 1})
             if complete and operation in ("C", "H", "N"):
                 quote_id = row["quote_id"]
@@ -347,8 +350,14 @@ class WidgetAdapter:
                         return self.error("unsaved")
                     queue(db, ctx[0], ctx[1], "sendMessage", {
                         "chat_id": actor, "text": self.quotes.share(db, quote_id, revision),
-                        "reply_markup": {"inline_keyboard": [[{"text": "Вернуться к виджету", "callback_data": f"q:{token}:return_widget"}]]},
+                        "reply_markup": {"inline_keyboard": [[{"text": "Вернуться к виджету", "callback_data": f"q:{token}:return_widget:{nonce}"}]]},
                     }, quote_id)
+                    selection = json.loads(row["selection"]) if revision else [0, 5, 0, 0, 0]
+                    state = self.state(db, quote_id, revision, selection, number, ctx[2])
+                    state["p"] = caller_page
+                    answer = encode({"ok": 1, "state": state})
+                    self.remember(db, token, key, raw, encode({"ok": 1, "draft": draft, "page": caller_page}))
+                    return answer
                 if operation == "H":
                     self.inquiries.customer_list(db, ctx, actor)
                 if operation == "N":

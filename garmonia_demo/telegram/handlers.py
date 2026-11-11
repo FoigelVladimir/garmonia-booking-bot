@@ -50,18 +50,31 @@ class QuoteHandlers:
                     if session and self.widget:
                         quote_id = session["quote_id"]
                         draft = None
+                        page = None
                         if len(parts) == 4:
                             saved = db.execute(
-                                "SELECT answer FROM widget_operations WHERE token=? AND nonce=?",
-                                (token, "P:" + parts[3]),
+                                "SELECT answer FROM widget_operations WHERE token=? AND nonce IN (?,?)",
+                                (token, "P:" + parts[3], "C:" + parts[3]),
                             ).fetchone()
                             if not saved:
                                 return callback_id, "Откройте /start."
-                            draft = json.loads(saved["answer"]).get("draft")
+                            saved_answer = json.loads(saved["answer"])
+                            draft = saved_answer.get("draft")
+                            page = saved_answer.get("page")
+                        else:
+                            saved = db.execute(
+                                "SELECT answer FROM widget_operations WHERE token=? AND (nonce LIKE 'P:%' OR nonce LIKE 'C:%') "
+                                "ORDER BY rowid DESC LIMIT 1",
+                                (token,),
+                            ).fetchone()
+                            if saved:
+                                saved_answer = json.loads(saved["answer"])
+                                draft = saved_answer.get("draft")
+                                page = saved_answer.get("page")
                         quote = db.execute("SELECT * FROM quotes WHERE id=?", (quote_id,)).fetchone()
                         _, fresh_token = self.quotes.current_screen(db, quote, now)
                         source = db.execute("SELECT * FROM sessions WHERE token=?", (fresh_token,)).fetchone()
-                        self.widget.send(db, epoch, update["update_id"], source, now, draft=draft)
+                        self.widget.send(db, epoch, update["update_id"], source, now, draft=draft, page=page)
                         db.execute("DELETE FROM sessions WHERE token=?", (fresh_token,))
                         if session["message_id"]:
                             queue(db, epoch, update["update_id"], "deleteMessage", {

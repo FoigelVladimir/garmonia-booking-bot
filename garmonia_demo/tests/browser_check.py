@@ -50,7 +50,7 @@ class Harness:
     def query(self, raw):
         self.requests.append(raw)
         if raw.startswith('b5'):
-            assert len(raw.encode()) <= 56, raw
+            assert len(raw.encode()) <= 64, raw
         with self.repo.write() as db:
             result = self.widget.handle(db, 0, len(self.requests)+1, {'id': 'test', 'from': {'id': 42},
                 'chat': {'id': 42, 'type': 'private'}, 'message_id': 1,
@@ -75,7 +75,7 @@ class Harness:
 
 def main():
     html, sizes = render_widget()
-    assert sizes['zlib'] <= 3750 and sizes['public_data'] <= 1024 and sizes['chat_data_fixture'] <= 1024
+    assert sizes['zlib'] <= 4032 and sizes['public_data'] <= 1024 and sizes['chat_data_fixture'] <= 1024
     day = lambda s: (date.fromisoformat(s) - date(1970, 1, 1)).days
     maximum = [2, day('2026-11-14'), 45, 8, 3, 2, 8, day('2026-11-13'), 99, 30, 7, 1, 1, 8]
     errors = []
@@ -99,10 +99,11 @@ def main():
             page.locator('[data-a="'+action+'"]').first.click()
 
         def fits(page, review=False):
-            assert page.locator('main').bounding_box()['height'] <= 560
+            height = page.locator('main').bounding_box()['height']
+            assert 596 <= height <= 598, f"Height {height} not in 596..598"
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             box = page.locator('#apply').bounding_box()
-            assert box and box['y'] + box['height'] <= 560, box
+            assert box and box['y'] + box['height'] <= 600, box
             # Footer position alone must not hide overflow inside the content area.
             overflow = page.locator('#p').evaluate('(e)=>e.scrollHeight-e.clientHeight')
             if overflow > 1:

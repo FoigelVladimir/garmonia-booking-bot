@@ -218,7 +218,7 @@ class Quotes:
         if row["visit_draft"]:
             from garmonia_demo.application.inquiries import Inquiries
             saved = json.loads(row["visit_draft"])
-            return (f"Гармония · смета №{quote_id}, версия {revision}\n"
+            return (f"Гармония · расчёт №{quote_id}, версия {revision}\n"
                     + Inquiries.visit_summary(saved["snapshot"])
                     + f"\n{self.catalog['label']}")
         price = json.loads(row["breakdown"])

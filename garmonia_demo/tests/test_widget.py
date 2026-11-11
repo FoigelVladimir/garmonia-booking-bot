@@ -33,7 +33,7 @@ class WidgetTests(unittest.TestCase):
 
     def test_widget_state_and_formatting(self):
         source = Path(__file__).resolve().parent.parent.joinpath("widget/skeleton.html").read_text(encoding="utf-8")
-        self.assertIn("#p nav{margin-bottom:7px}", source)
+        self.assertIn("#p nav{margin-bottom:8px}", source)
         self.assertIn('id=rulesBtn', source)
         self.assertIn("grid-template-columns:minmax(0,1fr) 28px 96px 28px", source)
         node_script = """
