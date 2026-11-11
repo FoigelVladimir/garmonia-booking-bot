@@ -48,6 +48,7 @@ def widget_chat_state(state, catalog):
     keys = ("u", "qr", "d", "full", "day",
             "horizon", "slots", "sent", "can_date")
     result = {key: state[key] for key in keys}
+    result["ac"] = state.get("ac", 0)
     if "p" in state and state["p"] is not None:
         result["p"] = state["p"]
     return {**result, "l": "|".join(catalog["widget_labels"])}
@@ -83,14 +84,14 @@ def render_widget(template_name="widget/skeleton.html"):
     selection = [2, 8, 3, 2, 8]
     state = {
         "s": 99, "v": 999999999, "u": 999999999, "qid": "9223372036854775807",
-        "qr": 999999999, "sel": selection, "exp": 9999999999, "status": "saved",
+        "qr": 999999999, "ac": 999999999, "p": 14, "sel": selection, "exp": 9999999999, "status": "saved",
         "d": [2,99999,47,8,3,2,8,99999,99,30,7,2,1,8], "full": True, "sent": 9223372036854775807,
         "slots": "3" * (defaults["date_horizon_days"] + 1), "day": 99999, "horizon": defaults["date_horizon_days"],
         "price": "reprice_required", "can_date": False, "offer": 999999999,
         **calculate(terms, selection),
     }
     requests = {
-        f"b5{operation}": len(f"b5{operation}ZZZZZZZZ|999999999|99999|47|8|3|2|8|99999|99|30|1502".encode())
+        f"b5{operation}": len(f"b5{operation}ZZZZZZZZ|999999999|99999|47|8|3|2|8|99999|99|30|30174".encode())
         for operation in "RSDCHNP"
     }
     requests.update({

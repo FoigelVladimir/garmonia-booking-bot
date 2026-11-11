@@ -11,7 +11,7 @@ from garmonia_demo.application.quotes import Quotes
 from garmonia_demo.delivery.worker import Worker
 from garmonia_demo.storage.repository import Repository
 from garmonia_demo.storage.sheets_crm import (
-    CHECK, HEADERS, MOSCOW, NEW, MemoryCRM, SheetsCRM, build_sheet_row,
+    CHECK, CONFIRMED, HEADERS, IN_PROGRESS, MOSCOW, NEW, MemoryCRM, SheetsCRM, build_sheet_row,
 )
 from garmonia_demo.telegram.handlers import QuoteHandlers
 from garmonia_demo.telegram.polling import Poller
@@ -56,7 +56,7 @@ class SheetsCRMTests(unittest.TestCase):
         new = SimpleNamespace(row=4)
         sheet.findall.side_effect = [[diagnostic], [new], [diagnostic, earlier]]
         sheet.cell.side_effect = [SimpleNamespace(value=CHECK), SimpleNamespace(value=CHECK),
-                                  SimpleNamespace(value=NEW)]
+                                  SimpleNamespace(value=NEW), SimpleNamespace(value=IN_PROGRESS)]
         sheet.append_row.return_value = {"updates": {"updatedRange": "'Заявки'!A4:S4"}}
         row = [1, "", NEW] + [""] * 16
         self.assertEqual(exporter.append(row), 4)
@@ -69,7 +69,9 @@ class SheetsCRMTests(unittest.TestCase):
         self.assertTrue(sheet.format.call_args.args[1]["textFormat"]["bold"])
         sheet.append_row.assert_called_once()
         self.assertEqual(sheet.append_row.call_args.kwargs["value_input_option"], "USER_ENTERED")
-        sheet.update_cell.assert_called_once_with(3, 3, "Заменена новой заявкой №2")
+        sheet.add_validation.assert_called_once()
+        self.assertIn(CONFIRMED, sheet.add_validation.call_args.args[2])
+        sheet.update_cell.assert_called_once_with(3, 3, IN_PROGRESS + " -> Заменена новой заявкой №2")
 
     def test_contact_exports_through_sqlite_and_retries_without_admin_telegram(self):
         class FlakyCRM(MemoryCRM):
@@ -87,10 +89,10 @@ class SheetsCRMTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             repo = Repository(Path(folder) / "crm.sqlite3")
             quotes = Quotes()
-            inquiries = Inquiries(quotes, admin_chat=-100, admin_ids={77}, bot_id=123)
+            crm = FlakyCRM()
+            inquiries = Inquiries(quotes, admin_chat=-100, admin_ids={77}, bot_id=123, crm=crm)
             widget = WidgetAdapter(quotes, "<html>", inquiries)
             clock = [int(datetime(2026, 11, 11, 11, 0, tzinfo=MOSCOW).timestamp())]
-            crm = FlakyCRM()
             telegram = []
 
             def call(method, payload, timeout):
@@ -107,7 +109,7 @@ class SheetsCRMTests(unittest.TestCase):
             state = next(json.loads(payload["chat_data"]) for method, payload in telegram if method == "sendWidget")
             for index in range(2):
                 with repo.connect() as db:
-                    revision = db.execute("SELECT state_revision FROM widget_sessions").fetchone()[0]
+                    revision = db.execute("SELECT state_revision FROM widget_sessions JOIN sessions USING(token) WHERE message_id=?", (message_id,)).fetchone()[0]
                 draft = state["d"].copy()
                 draft[4] = index
                 bits = draft[0] | draft[10] << 2 | draft[11] << 5 | draft[12] << 7 | (draft[13] - 3) << 8
@@ -136,12 +138,15 @@ class SheetsCRMTests(unittest.TestCase):
                 }})
                 while worker.send_one():
                     pass
-                confirm_token = next(
-                    b["callback_data"] for method, payload in reversed(telegram)
-                    if method == "sendMessage" and payload.get("reply_markup")
-                    for row in payload["reply_markup"].get("inline_keyboard", [])
-                    for b in row if "confirm_contact" in b.get("callback_data", "")
-                )
+                prompt = telegram[-1][1]
+                self.assertIn("Вы уверены", prompt["text"])
+                with repo.connect() as db:
+                    self.assertEqual(db.execute("SELECT count(*) FROM inquiries").fetchone()[0], index)
+                    self.assertEqual(db.execute("SELECT count(*) FROM delivery_jobs WHERE method='appendSheetRow'").fetchone()[0], index)
+                if index:
+                    self.assertIn("активная заявка №1", prompt["text"])
+                    self.assertEqual(prompt["reply_markup"]["inline_keyboard"][2][0]["text"], "📋 Мои заявки (1)")
+                confirm_token = prompt["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
                 poller.process(0, {"update_id": 14 + index * 10, "callback_query": {
                     "id": f"confirm{index}", "from": actor, "data": confirm_token,
                     "message": {"message_id": 201, "chat": chat},
@@ -157,8 +162,59 @@ class SheetsCRMTests(unittest.TestCase):
                     worker = Worker(repo, call, lambda: clock[0], crm=crm, telegram_admin=False)
                     while worker.send_one():
                         pass
+                    def view_requests(update_id):
+                        poller.process(0, {"update_id": update_id, "callback_query": {
+                            "id": str(update_id), "data": "my_requests", "from": actor,
+                            "message": {"message_id": 201, "chat": chat},
+                        }})
+                        while worker.send_one():
+                            pass
+                        return telegram[-1][1]
+
+                    for update_id, status, badge in (
+                        (100, NEW, "Доставлена администратору"),
+                        (101, IN_PROGRESS, "Администратор связался с вами"),
+                        (102, CONFIRMED, "Бронь подтверждена администратором"),
+                    ):
+                        crm.rows[0][2] = status
+                        current = view_requests(update_id)
+                        self.assertIn(badge, current["text"])
+                        self.assertIn("+79991234567", current["text"])
+                    with patch.object(crm, "fetch_sheet_statuses", side_effect=TimeoutError):
+                        self.assertIn("Бронь подтверждена", view_requests(103)["text"])
+
+                    # Open the same tracker from a non-initial widget tab and restore the complete draft.
+                    with repo.connect() as db:
+                        rev = db.execute("SELECT state_revision FROM widget_sessions").fetchone()[0]
+                    screen = 9
+                    query = "b5H" + "|".join(map(str, ["List", rev, *draft[1:10], bits | screen << 11]))
+                    poller.process(0, {"update_id": 104, "widget_query": {
+                        "id": "history", "chat": chat, "from": actor, "message_id": message_id,
+                        "type": {"type": "data"}, "data": query,
+                    }})
+                    while worker.send_one():
+                        pass
+                    back = telegram[-1][1]["reply_markup"]["inline_keyboard"][-1][0]["callback_data"]
+                    poller.process(0, {"update_id": 105, "callback_query": {
+                        "id": "back", "data": back, "from": actor, "message": {"message_id": 202, "chat": chat},
+                    }})
+                    while worker.send_one():
+                        pass
+                    message_id, restored = next(
+                        (i + 101, json.loads(payload["chat_data"]))
+                        for i, (method, payload) in reversed(list(enumerate(telegram))) if method == "sendWidget"
+                    )
+                    self.assertEqual((restored["p"], restored["ac"], restored["d"]), (screen, 1, draft))
+                    poller.process(0, {"update_id": 107, "message": {"chat": chat, "from": actor, "text": "/new"}})
+                    while worker.send_one():
+                        pass
+                    message_id, state = next(
+                        (i + 101, json.loads(payload["chat_data"]))
+                        for i, (method, payload) in reversed(list(enumerate(telegram))) if method == "sendWidget"
+                    )
+                    self.assertEqual(state["ac"], 1)
             self.assertEqual([row[0] for row in crm.rows], [1, 2])
-            self.assertEqual(crm.rows[0][2], "Заменена новой заявкой №2")
+            self.assertEqual(crm.rows[0][2], CONFIRMED + " -> Заменена новой заявкой №2")
             self.assertEqual(crm.rows[1][2], NEW)
             self.assertEqual(crm.rows[0][18], "Нет комментария")
             self.assertTrue(all(payload.get("chat_id", 42) == 42 for _, payload in telegram))
@@ -166,4 +222,11 @@ class SheetsCRMTests(unittest.TestCase):
                 self.assertEqual([tuple(row) for row in db.execute(
                     "SELECT status,remote_message_id FROM delivery_jobs WHERE method='appendSheetRow' ORDER BY id"
                 )], [("sent", 2), ("sent", 3)])
-            self.assertEqual(sum("уже получил" in payload.get("text", "") for _, payload in telegram), 2)
+            finals = [payload for _, payload in telegram if "уже получил" in payload.get("text", "")]
+            self.assertEqual(len(finals), 2)
+            self.assertIn("Мои заявки (1)", finals[-1]["reply_markup"]["inline_keyboard"][0][0]["text"])
+            crm.rows[1][2] = "Отменена"
+            self.assertIn("Заявка отменена", view_requests(106)["text"])
+            with repo.connect() as db:
+                self.assertEqual(inquiries.active_count(db, 42, clock[0]), 0)
+                self.assertEqual(db.execute("SELECT status FROM inquiries WHERE id=2").fetchone()[0], "cancelled")

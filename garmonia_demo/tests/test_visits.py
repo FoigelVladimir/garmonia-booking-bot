@@ -413,7 +413,7 @@ class VisitTests(unittest.TestCase):
             self.assertIn("Расчёт является предварительным", admin_msg["text"])
 
     def test_contact_confirmation_happy_path(self):
-        """Happy Path: Comment/Skip -> Name + Phone -> Bot asks confirmation -> Click [✅ Да, всё верно] -> inquiry created & job queued."""
+        """Happy Path: Comment/Skip -> Name + Phone -> Bot asks confirmation -> Click [✅ Да, отправить заявку] -> inquiry created & job queued."""
         self.request('R', nonce='Hp')
         self.request('S', nonce='Hp')
         with self.repo.write() as db:
@@ -442,13 +442,13 @@ class VisitTests(unittest.TestCase):
             confirm_job = db.execute("SELECT payload FROM delivery_jobs WHERE method='sendMessage' ORDER BY id DESC LIMIT 1").fetchone()
             payload = json.loads(confirm_job[0])
             self.assertIn("Проверьте, пожалуйста, всё ли верно указано:\nИмя: Дмитрий\nТелефон: +79123456789", payload["text"])
-            self.assertEqual(payload["reply_markup"]["inline_keyboard"][0][0]["text"], "✅ Да, всё верно")
-            self.assertEqual(payload["reply_markup"]["inline_keyboard"][1][0]["text"], "✏️ Изменить данные")
+            self.assertEqual(payload["reply_markup"]["inline_keyboard"][0][0]["text"], "✅ Да, отправить заявку")
+            self.assertEqual(payload["reply_markup"]["inline_keyboard"][1][0]["text"], "✏️ Изменить имя/телефон")
 
             # Prior to clicking confirmation, NO inquiry exists
             self.assertEqual(db.execute("SELECT count(*) FROM inquiries").fetchone()[0], 0)
 
-            # Click [✅ Да, всё верно]
+            # Click [✅ Да, отправить заявку]
             cb_data = payload["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
             handler(db, 0, {
                 'update_id': 502,
@@ -467,7 +467,7 @@ class VisitTests(unittest.TestCase):
             self.assertEqual(snapshot["client_phone"], "+79123456789")
 
     def test_contact_confirmation_edit_path(self):
-        """Edit Path: Name + Phone (wrong) -> [✏️ Изменить данные] -> corrected Name + Phone -> text override -> [✅ Да, всё верно]."""
+        """Edit Path: Name + Phone (wrong) -> [✏️ Изменить имя/телефон] -> corrected Name + Phone -> text override -> [✅ Да, отправить заявку]."""
         self.request('R', nonce='Ed')
         self.request('S', nonce='Ed')
         with self.repo.write() as db:
@@ -496,7 +496,7 @@ class VisitTests(unittest.TestCase):
             payload = json.loads(confirm_job[0])
             self.assertIn("+79000000000", payload["text"])
 
-            # Click [✏️ Изменить данные]
+            # Click [✏️ Изменить имя/телефон]
             edit_cb = payload["reply_markup"]["inline_keyboard"][1][0]["callback_data"]
             handler(db, 0, {
                 'update_id': 602,
@@ -540,6 +540,13 @@ class VisitTests(unittest.TestCase):
             # No inquiry created yet
             self.assertEqual(db.execute("SELECT count(*) FROM inquiries").fetchone()[0], 0)
 
+            old_button = updated_payload["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+            _, expired = handler(db, 0, {"update_id": 608, "callback_query": {
+                "id": "old-confirm", "from": {"id": 42}, "data": old_button,
+                "message": {"message_id": 163, "chat": {"id": 42, "type": "private"}},
+            }}, self.now)
+            self.assertIn("устарело", expired)
+            self.assertEqual(db.execute("SELECT count(*) FROM inquiries").fetchone()[0], 0)
             # Confirm with the overridden phone
             confirm_cb = override_payload["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
             handler(db, 0, {
@@ -566,7 +573,7 @@ class VisitTests(unittest.TestCase):
         draft[4] = 2  # custom tub
         draft[5] = 1  # classic steaming
         draft[6] = 2  # participants
-        bits_p1 = draft[0] | draft[10] << 2 | draft[11] << 5 | draft[12] << 7 | (draft[13] - 3) << 8 | (1 << 11)
+        bits_p1 = draft[0] | draft[10] << 2 | draft[11] << 5 | draft[12] << 7 | (draft[13] - 3) << 8 | (9 << 11)
         tail_p1 = f"RulesP1|0|{draft[1]}|{draft[2]}|{draft[3]}|{draft[4]}|{draft[5]}|{draft[6]}|{draft[7]}|{draft[8]}|{draft[9]}|{bits_p1}"
 
         with self.repo.write() as db:
@@ -597,7 +604,7 @@ class VisitTests(unittest.TestCase):
             widget_job = db.execute("SELECT payload FROM delivery_jobs WHERE method='sendWidget' ORDER BY id DESC LIMIT 1").fetchone()
             widget_payload = json.loads(widget_job[0])
             chat_data = json.loads(widget_payload["chat_data"])
-            self.assertEqual(chat_data.get("p"), 1)
+            self.assertEqual(chat_data.get("p"), 9)
             self.assertEqual(chat_data["d"][4], 2)
             self.assertEqual(chat_data["d"][5], 1)
             self.assertEqual(chat_data["d"][6], 2)

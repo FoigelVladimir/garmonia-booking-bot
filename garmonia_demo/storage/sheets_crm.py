@@ -20,6 +20,33 @@ HEADERS = [
 ]
 NEW = "Новая (позвонить клиенту)"
 CHECK = "Проверка подключения таблицы"
+IN_PROGRESS = "В работе (связались с клиентом)"
+CONFIRMED = "Бронь подтверждена"
+CANCELLED = "Отменена"
+CANCELLED_BY_CLIENT = "Отменена клиентом"
+REPLACED = "Заменена новой заявкой №"
+STATUSES = [NEW, IN_PROGRESS, CONFIRMED, CANCELLED, CANCELLED_BY_CLIENT]
+
+
+def replacement_status(current, replacement):
+    original = (current or "").split(" -> ", 1)[0]
+    if original in (IN_PROGRESS, CONFIRMED):
+        return f"{original} -> {replacement}"
+    return replacement
+
+
+def status_badge(status):
+    text = (status or "").casefold()
+    if "заменена новой заявкой" in text:
+        return "Заявка заменена новой"
+    if text.startswith("отменена"):
+        return "❌ Заявка отменена"
+    if text.startswith("в работе") or "связались" in text:
+        return "📞 Администратор связался с вами (в обработке)"
+    if text.startswith("бронь подтверждена") or "подтвержден" in text:
+        return "✅ Бронь подтверждена администратором"
+    return "🟢 Доставлена администратору (ожидает звонка)"
+
 MOSCOW = ZoneInfo("Europe/Moscow")
 TUBS = ("Без чана", "База", "Гармония", "Бодрость")
 TREATMENTS = ("Без парения", "Классика", "Детокс")
@@ -90,6 +117,7 @@ class SheetsCRM:
         self.credentials_file = credentials_file
         self.worksheet_name = worksheet_name
         self.worksheet = None
+        self.status_sheet = None
 
     def ensure_sheet_initialized(self):
         if self.worksheet is not None:
@@ -111,6 +139,8 @@ class SheetsCRM:
             sheet.update(values=[HEADERS], range_name="A1:S1", value_input_option="RAW")
         elif header != HEADERS:
             raise ValueError("Заголовки таблицы отличаются от ожидаемых")
+        sheet.add_validation("C2:C", gspread.utils.ValidationConditionType.one_of_list,
+                             STATUSES, strict=False, showCustomUi=True)
         self.worksheet = sheet
         return sheet
 
@@ -124,8 +154,28 @@ class SheetsCRM:
     def set_status(self, inquiry_id, status):
         index = self.find_row(inquiry_id)
         if index is not None:
+            if status.startswith(REPLACED):
+                status = replacement_status(self.worksheet.cell(index, 3).value, status)
             self.worksheet.update_cell(index, 3, status)
         return index
+
+    def fetch_sheet_statuses(self, inquiry_ids):
+        if not inquiry_ids:
+            return {}
+        if self.status_sheet is None:
+            import gspread
+
+            client = gspread.service_account(filename=self.credentials_file)
+            client.set_timeout((1, 2))
+            self.status_sheet = client.open_by_key(self.spreadsheet_id).worksheet(self.worksheet_name)
+        ids = {str(value) for value in inquiry_ids}
+        rows = self.status_sheet.get("A2:C", value_render_option="UNFORMATTED_VALUE")
+        return {int(row[0]): row[2] for row in rows
+                if len(row) >= 3 and str(row[0]) in ids and row[2] != CHECK}
+
+    def fetch_sheet_status(self, inquiry_id, row_number=None):
+        # Resolve by application number because staff can move or sort rows.
+        return self.fetch_sheet_statuses([inquiry_id]).get(inquiry_id)
 
     def append(self, row, replaces=None, *, diagnostic=False):
         sheet = self.ensure_sheet_initialized()
@@ -141,7 +191,7 @@ class SheetsCRM:
             if index is None:
                 raise RuntimeError("Таблица не вернула номер строки")
         if replaces:
-            self.set_status(replaces, f"Заменена новой заявкой №{row[0]}")
+            self.set_status(replaces, f"{REPLACED}{row[0]}")
         return index
 
 
@@ -154,9 +204,15 @@ class MemoryCRM:
     def set_status(self, inquiry_id, status):
         for index, row in enumerate(self.rows, 2):
             if row[0] == inquiry_id:
-                row[2] = status
+                row[2] = replacement_status(row[2], status) if status.startswith(REPLACED) else status
                 return index
         return None
+
+    def fetch_sheet_statuses(self, inquiry_ids):
+        return {row[0]: row[2] for row in self.rows if row[0] in inquiry_ids}
+
+    def fetch_sheet_status(self, inquiry_id, row_number=None):
+        return self.fetch_sheet_statuses([inquiry_id]).get(inquiry_id)
 
     def append(self, row, replaces=None):
         index = next((i for i, existing in enumerate(self.rows, 2) if existing[0] == row[0]), None)
@@ -164,7 +220,7 @@ class MemoryCRM:
             self.rows.append(list(row))
             index = len(self.rows) + 1
         if replaces:
-            self.set_status(replaces, f"Заменена новой заявкой №{row[0]}")
+            self.set_status(replaces, f"{REPLACED}{row[0]}")
         return index
 
 

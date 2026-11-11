@@ -28,7 +28,7 @@ VISIT = re.compile(r"b4([RSDCHNP])([A-Za-z0-9]{1,8})\|([0-9]{1,9})\|([0-2])"
 PACKED_VISIT = re.compile(
     r"b5([RSDCHNP])([A-Za-z0-9]{1,8})\|([0-9]{1,9})"
     r"\|([0-9]{1,5})\|([0-9]{1,2})\|([2-8])\|([0-3])\|([0-2])\|([0-8])"
-    r"\|([0-9]{1,5})\|([0-9]{1,2})\|([0-9]{1,2})\|([0-9]{1,4})", re.ASCII,
+    r"\|([0-9]{1,5})\|([0-9]{1,2})\|([0-9]{1,2})\|([0-9]{1,5})", re.ASCII,
 )
 
 
@@ -88,11 +88,13 @@ class WidgetAdapter:
         horizon = self.quotes.catalog["proposed_design_defaults"]["date_horizon_days"]
         inquiry = db.execute("SELECT id FROM inquiries WHERE quote_id=? AND quote_revision=? AND status NOT IN ('cancelled','declined','superseded') ORDER BY id DESC LIMIT 1",
                              (quote_id, revision)).fetchone() if revision else None
+        owner = db.execute("SELECT owner_id FROM quotes WHERE id=?", (quote_id,)).fetchone()[0]
         return {
             "s": schema, "v": version, "u": number, "qid": str(quote_id), "qr": revision,
             "sel": selection, "exp": expiry, "status": "saved" if revision else "draft",
             "day": (today - date(1970, 1, 1)).days, "horizon": horizon, "slots": cottage_calendar(today, horizon),
             "d": draft, "full": full, "sent": inquiry["id"] if inquiry else None,
+            "ac": self.inquiries.active_count(db, int(owner), now) if self.inquiries else 0,
             "price": freshness, "can_date": self.inquiries is not None, **breakdown,
         }
 
@@ -292,12 +294,12 @@ class WidgetAdapter:
         if existing:
             if existing["request"] != raw:
                 return self.error("conflict")
-            if operation in ("R", "P"):
+            if operation in ("R", "P", "C", "H"):
                 saved = json.loads(existing["answer"])
                 if operation == "R" and "review" in saved:
                     return encode(self.public_review(saved))
-                if operation == "P" and "draft" in saved:
-                    return encode({"ok": 1})
+                if operation in ("P", "C", "H") and "draft" in saved:
+                    return encode({key: saved[key] for key in ("ok", "ac") if key in saved})
             return existing["answer"]
         if not self.inquiries and operation not in ("D", "C", "N", "P"):
             return self.error("unavailable")
@@ -310,7 +312,7 @@ class WidgetAdapter:
             answer = self.error("catalog_changed")
             self.remember(db, token, key, raw, answer)
             return answer
-        if operation != "P" and (int(expected) != row["state_revision"] or revision != row["observed_revision"]):
+        if operation not in ("P", "H") and (int(expected) != row["state_revision"] or revision != row["observed_revision"]):
             source = db.execute("SELECT selection FROM quote_revisions WHERE quote_id=? AND revision=?", (row["quote_id"], revision)).fetchone()
             selection = json.loads(source["selection"]) if source else [0, 5, 0, 0, 0]
             number = row["state_revision"] + 1
@@ -326,8 +328,10 @@ class WidgetAdapter:
                 return self.error("invalid")
             review = json.loads(prepared["answer"])
         fields = tuple(int(value) if value is not None else None for value in fields)
-        caller_page = ((fields[-1] >> 11) & 3) if raw.startswith("b5") and fields and fields[-1] is not None else 0
+        caller_page = ((fields[-1] >> 11) & 15) if raw.startswith("b5") and fields and fields[-1] is not None else 0
         if raw.startswith("b5"):
+            if fields[-1] > 32767 or caller_page & 3 == 3:
+                return self.error("invalid")
             fields = unpack_visit(fields)
         if len(fields) == 14 and fields[-1] is None:
             fields = fields[:-1]
@@ -359,7 +363,13 @@ class WidgetAdapter:
                     self.remember(db, token, key, raw, encode({"ok": 1, "draft": draft, "page": caller_page}))
                     return answer
                 if operation == "H":
-                    self.inquiries.customer_list(db, ctx, actor)
+                    back = f"q:{token}:return_widget:{nonce}"
+                    self.inquiries.customer_list(db, ctx, actor, return_to=back)
+                    count = self.inquiries.active_count(db, actor, ctx[2])
+                    self.remember(db, token, key, raw, encode({
+                        "ok": 1, "draft": draft, "page": caller_page, "ac": count,
+                    }))
+                    return encode({"ok": 1, "ac": count})
                 if operation == "N":
                     quote_id = self.quotes.create(db, actor, ctx[2])
                     revision = None

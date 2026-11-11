@@ -1,5 +1,6 @@
 import json
 
+from garmonia_demo.application.inquiries import Inquiries, my_requests_markup
 from garmonia_demo.storage.sheets_crm import MemoryCRM
 from garmonia_demo.telegram.transport import TelegramError
 from garmonia_demo.telegram.widget_adapter import queue
@@ -128,7 +129,9 @@ class Worker:
                     text = (f"Заявка №{inquiry_id} принята! Администратор уже получил ваш расчёт "
                             f"и свяжется с вами по номеру {phone} для подтверждения бронирования.")
                     notice = queue(db, job["epoch"], job["update_id"], "sendMessage",
-                                   {"chat_id": job["owner_id"], "text": text}, None)
+                                   {"chat_id": job["owner_id"], "text": text,
+                                    "reply_markup": my_requests_markup(
+                                        Inquiries.active_count(db, job["owner_id"], int(self.clock())))}, None)
                     db.execute("UPDATE delivery_jobs SET released=1 WHERE id=?", (notice,))
 
     def recover_expired(self, db, now):

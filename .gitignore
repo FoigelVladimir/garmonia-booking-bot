@@ -8,3 +8,4 @@ __pycache__/
 node_modules/
 service_account*.json
 *credentials*.json
+/Материалы по нише/

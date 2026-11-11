@@ -34,6 +34,16 @@ class QuoteHandlers:
             parts = (callback.get("data") or "").split(":")
             if self.inquiries and parts[0] in ("i", "adm"):
                 return callback_id, self.inquiries.callback(db, ctx, callback)
+            if (parts in (["my_requests"], ["start_widget"]) and chat.get("type") == "private"
+                    and callback["from"]["id"] == chat["id"]):
+                if parts == ["my_requests"] and self.inquiries:
+                    self.inquiries.customer_list(db, ctx, chat["id"])
+                elif parts == ["start_widget"] and self.widget:
+                    _, token = self.quotes.open(db, chat["id"], now)
+                    source = db.execute("SELECT * FROM sessions WHERE token=?", (token,)).fetchone()
+                    self.widget.send(db, epoch, update["update_id"], source, now)
+                    db.execute("DELETE FROM sessions WHERE token=?", (token,))
+                return callback_id, ""
             if (parts == ["buttons"] and chat.get("type") == "private"
                     and callback["from"]["id"] == chat["id"]):
                 outbound = self.quotes.open(db, chat["id"], now)
@@ -53,8 +63,8 @@ class QuoteHandlers:
                         page = None
                         if len(parts) == 4:
                             saved = db.execute(
-                                "SELECT answer FROM widget_operations WHERE token=? AND nonce IN (?,?)",
-                                (token, "P:" + parts[3], "C:" + parts[3]),
+                                "SELECT answer FROM widget_operations WHERE token=? AND nonce IN (?,?,?) ORDER BY rowid DESC",
+                                (token, "P:" + parts[3], "C:" + parts[3], "H:" + parts[3]),
                             ).fetchone()
                             if not saved:
                                 return callback_id, "Откройте /start."
@@ -63,7 +73,7 @@ class QuoteHandlers:
                             page = saved_answer.get("page")
                         else:
                             saved = db.execute(
-                                "SELECT answer FROM widget_operations WHERE token=? AND (nonce LIKE 'P:%' OR nonce LIKE 'C:%') "
+                                "SELECT answer FROM widget_operations WHERE token=? AND (nonce LIKE 'P:%' OR nonce LIKE 'C:%' OR nonce LIKE 'H:%') "
                                 "ORDER BY rowid DESC LIMIT 1",
                                 (token,),
                             ).fetchone()

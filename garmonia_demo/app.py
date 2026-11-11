@@ -56,7 +56,7 @@ def main():
     me = call("getMe")
     crm = exporter_from_settings(settings)
     sheets_enabled = not isinstance(crm, MemoryCRM)
-    inquiries = Inquiries(quotes, bot_id=me["id"])
+    inquiries = Inquiries(quotes, bot_id=me["id"], crm=crm)
     widget = WidgetAdapter(quotes, html, inquiries)
     poller = Poller(repository, call, QuoteHandlers(quotes, widget, inquiries), time.time)
     telegram_worker = Worker(repository, call, time.time, sheets_enabled=False, telegram_admin=False)
