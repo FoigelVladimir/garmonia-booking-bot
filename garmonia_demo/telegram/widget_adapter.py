@@ -93,7 +93,6 @@ class WidgetAdapter:
         queue(db, epoch, update_id, "sendWidget", {
             "chat_id": chat, "html": self.html, "height": 0, "allow_queries": True,
             "chat_data": encode(state), "public_data": encode(widget_public_data(self.quotes.catalog)), "caption": "Спланируйте визит в «Гармонию»",
-            "reply_markup": None,
         }, quote_id, token)
 
     def handle(self, db, epoch, update_id, query, now):

@@ -26,9 +26,10 @@ def telegram_client():
         raise TelegramError("Invalid BOT_TOKEN")
 
     def call(method, payload=None, timeout=5):
+        clean_payload = {k: v for k, v in (payload or {}).items() if v is not None}
         request = urllib.request.Request(
             f"https://api.telegram.org/bot{token}/{method}",
-            data=json.dumps(payload or {}).encode(),
+            data=json.dumps(clean_payload).encode(),
             headers={"Content-Type": "application/json"},
         )
         try:
