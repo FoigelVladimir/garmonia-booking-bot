@@ -400,7 +400,7 @@ class Inquiries:
                           {"revision": data["revision"], "details": data["snapshot"]["note"]})
         return ""
 
-    def widget_visit(self, db, ctx, chat, quote_id, revision, fields, review=None):
+    def widget_visit(self, db, ctx, chat, quote_id, revision, fields, review=None, *, draft=None, save_only=False):
         (bath_day, slot, guests, tub, treatment, recipients, cottage_day, party, nights,
          flags, bath_discount, cottage_discount) = fields
         if bath_discount is None:
@@ -432,6 +432,8 @@ class Inquiries:
                        "dog_deposit": terms["dog_deposit"], "deposit": terms["deposit"],
                        "advance_percent": terms["advance_percent"],
                        "rent": cottage_rate(terms, day, nights, party)}
+            if bath_discount == 2 and not day <= requested_day(bath_day) <= day + timedelta(days=nights):
+                raise ValueError("Скидка на баню действует только в даты проживания в коттедже.")
         elif party or nights or flags:
             raise ValueError("Добавьте дату заезда в коттедж.")
         if bath_day:
@@ -449,6 +451,8 @@ class Inquiries:
             raise ValueError("Выберите баню или коттедж.")
         if cottage:
             snapshot["cottage"] = cottage
+        if draft is not None:
+            snapshot["mode"] = draft[0]
         snapshot["discounts"] = {}
         if bath_discount:
             base = snapshot["price"]["lines"][0]
@@ -462,17 +466,23 @@ class Inquiries:
             snapshot["discounts"]["cottage"] = {
                 "label": "Коттедж от 3 суток", "amount": None, "status": "pending",
             }
+        if save_only:
+            revision = self.quotes.save(db, quote_id, revision, snapshot["selection"], now,
+                                        snapshot["price"], visit_start=snapshot["start"],
+                                        visit_draft=draft, visit_snapshot=snapshot)
+            return {"ok": 1, "saved": revision}
         previous = db.execute(
             "SELECT id,version,status,snapshot FROM inquiries WHERE quote_id=? ORDER BY id DESC LIMIT 1",
             (quote_id,),
         ).fetchone() if bath_day else None
         prior = [previous["id"], previous["version"], previous["status"] in ACTIVE] if previous else None
         if review is None:
-            summary = self.visit_summary(snapshot, compact=True)
+            summary = self.review_summary(snapshot) if draft is not None else self.visit_summary(snapshot, compact=True)
             if prior and prior[2]:
                 summary += f"\nЗаменит заявку №{prior[0]}."
             return {"ok": 1, "review": summary, "prior": prior}
-        if review.get("review") != (self.visit_summary(snapshot, compact=True)
+        summary = self.review_summary(snapshot) if draft is not None else self.visit_summary(snapshot, compact=True)
+        if review.get("review") != (summary
                                     + (f"\nЗаменит заявку №{prior[0]}." if prior and prior[2] else "")):
             raise ValueError("Расчёт обновился. Проверьте заявку ещё раз.")
         if review["prior"] != prior:
@@ -482,14 +492,39 @@ class Inquiries:
             existing.pop("product", None)
             if existing == snapshot:
                 return {"ok": 1, "sent": previous["id"]}
-        if not bath_day:
+        if not bath_day and draft is None:
             quote_id, revision = self.quotes.open_cottage(db, chat, now)
         revision = self.quotes.save(db, quote_id, revision, snapshot["selection"], now,
-                                    snapshot["price"], visit_start=snapshot["start"])
+                                    snapshot["price"], visit_start=snapshot["start"],
+                                    visit_draft=draft, visit_snapshot=snapshot)
         return self.customer_action(db, ctx, {
             "chat_id": chat, "quote_id": quote_id, "result_id": None, "token": None, "kind": "submit",
             "data": encode({"revision": revision, "snapshot": snapshot, "previous": prior}),
         }, widget=True)
+
+    @staticmethod
+    def review_summary(snapshot):
+        """A bounded replacement screen, not a second full editable invoice."""
+        lines = []
+        if "cottage" not in snapshot["price"]["reasons"]:
+            start = datetime.fromisoformat(snapshot["start"])
+            _, guests, tub, treatment, recipients = snapshot["selection"]
+            lines.append(f"Баня {start:%d.%m %H:%M} · {guests} чел.")
+            if tub or treatment:
+                lines.append(f"{TUBS[tub]} · {TREATMENTS[treatment]} × {recipients}" if treatment else f"Чан: {TUBS[tub]}")
+        if cottage := snapshot.get("cottage"):
+            day = date.fromisoformat(cottage["day"])
+            lines.append(f"Коттедж {day:%d.%m} · {cottage['guests']} чел. · {cottage['nights']} ноч.")
+            if cottage["flags"]:
+                lines.append("Опции: " + ", ".join(label for flag, label in ((1, "собака"), (2, "ранний заезд"), (4, "поздний выезд")) if cottage["flags"] & flag))
+        known, partial = visit_totals(snapshot)
+        lines.append(("Учтено: " if partial else "Предварительно: ") + rubles(known))
+        if partial:
+            lines.append("Часть цен уточнит менеджер.")
+        if snapshot.get("discounts"):
+            lines.append("Скидки — после согласования.")
+        lines.append("Доступность не подтверждена.")
+        return "\n".join(lines)
 
     @staticmethod
     def visit_summary(snapshot, *, compact=False):
@@ -549,7 +584,7 @@ class Inquiries:
             return "Расчёт изменился. Откройте /start."
         snapshot = data["snapshot"]
         start = datetime.fromisoformat(snapshot["start"])
-        date_only = widget and source["product"] == "cottage"
+        date_only = widget and (source["product"] == "cottage" or snapshot.get("mode") == 1)
         local_day = datetime.fromtimestamp(ctx[2], self.quotes.timezone).date()
         if start.date() < local_day or (not date_only and start.timestamp() <= ctx[2]):
             return "Желаемое время уже прошло. Выберите другую дату."
@@ -577,7 +612,8 @@ class Inquiries:
                 return f"Запрос №{previous['id']} уже сохранён."
             self.transition(db, ctx, previous, chat, "superseded")
         kind = "manual" if snapshot["price"]["tot"] is None else "priced"
-        snapshot = {**snapshot, "product": source["product"]}
+        product = {0: "bath", 1: "cottage", 2: "combo"}.get(snapshot.get("mode"), source["product"])
+        snapshot = {**snapshot, "product": product}
         revision = source["revision"]
         if source["visit_start"] != snapshot["start"]:
             revision = self.quotes.save(db, quote_id, revision, snapshot["selection"], ctx[2],
@@ -645,7 +681,7 @@ class Inquiries:
     def request_line(row):
         snapshot = json.loads(row["snapshot"])
         product = ("Коттедж" if snapshot.get("product") == "cottage" else
-                   "Баня и коттедж" if snapshot.get("cottage") or "discounts" in snapshot else "Баня")
+                   "Баня и коттедж" if snapshot.get("cottage") else "Баня")
         return f"№{row['id']} · {product} · {date_label(snapshot)}\n{request_status(row)}"
 
     def customer_list(self, db, ctx, chat):
@@ -675,8 +711,8 @@ class Inquiries:
     def show_request(self, db, ctx, row, chat):
         snapshot = json.loads(row["snapshot"])
         product = ("Коттедж" if snapshot.get("product") == "cottage" else
-                   "Баня и коттедж" if snapshot.get("cottage") or "discounts" in snapshot else "Баня")
-        summary = (self.visit_summary(snapshot) if snapshot.get("cottage") or "discounts" in snapshot else
+                   "Баня и коттедж" if snapshot.get("cottage") else "Баня")
+        summary = (self.visit_summary(snapshot) if snapshot.get("cottage") else
                    f"{product}\n{date_label(snapshot)}\n{amount(snapshot['price'])}")
         text = f"Запрос №{row['id']}\n{summary}\n\n{request_status(row)}."
         if row["status"] in ("proposal_ready", "in_review"):
@@ -769,7 +805,7 @@ class Inquiries:
             snapshot = json.loads(row["snapshot"])
             product = "Коттедж" if snapshot.get("product") == "cottage" else package_label(snapshot["selection"])
             note = f"\nПожелание: {snapshot['note']}" if snapshot["note"] else ""
-            summary = (self.visit_summary(snapshot) if snapshot.get("cottage") or "discounts" in snapshot else
+            summary = (self.visit_summary(snapshot) if snapshot.get("cottage") else
                        f"{date_label(snapshot)}\n{product}\n{amount(snapshot['price'])}{note}")
             self.prompt(db, ctx, chat_id, actor, row["quote_id"], "resend",
                         {"id": inquiry_id, "version": version, "generation": row["generation"]},

@@ -121,7 +121,7 @@ def visit_totals(snapshot):
         known += (cottage.get("rent") or 0) + (cottage["dog_fee"] if cottage["flags"] & 1 else 0)
         partial = partial or cottage.get("rent") is None or bool(cottage["flags"] & 6)
     for discount in snapshot.get("discounts", {}).values():
-        if discount["status"] != "declined":
+        if discount["status"] == "confirmed":
             known -= discount.get("amount") or 0
             partial = partial or discount.get("amount") is None
     return known, partial

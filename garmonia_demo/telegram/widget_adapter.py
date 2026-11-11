@@ -4,12 +4,13 @@ from datetime import date, datetime
 
 from garmonia_demo.build_widget import widget_public_data, widget_terms
 from garmonia_demo.domain.pricing import calculate, cottage_calendar
+from garmonia_demo.domain.visit import VisitDraft
 from garmonia_demo.storage.repository import encode
 
 
 REQUEST = re.compile(
     r"s([1-9][0-9]?)\|v(0|[1-9][0-9]{0,8})\|p([0-2])\|g([2-8])"
-    r"\|t([0-3])\|r([0-2])\|q([0-8])\|a([0-7])\|e(0|[1-9][0-9]{0,8})"
+    r"\|t([0-3])\|r([0-2])\|q([0-8])\|a([0-8])\|e(0|[1-9][0-9]{0,8})"
     r"\|n([A-Za-z0-9]{1,8})", re.ASCII,
 )
 
@@ -19,6 +20,9 @@ BOOKING = re.compile(
     r"([0-9]{1,5})\|([0-9]{1,2})\|([2-8])\|([0-3])\|([0-2])\|([0-8])\|"
     r"([0-9]{1,5})\|([0-9]{1,2})\|([0-9]{1,2})\|([0-7])(?:\|([0-2])\|([01]))?", re.ASCII,
 )
+VISIT = re.compile(r"b4([RSDCHN])([A-Za-z0-9]{1,8})\|([0-9]{1,9})\|([0-2])"
+                   r"\|([0-9]{1,5})\|([0-9]{1,2})\|([2-8])\|([0-3])\|([0-2])\|([0-8])"
+                   r"\|([0-9]{1,5})\|([0-9]{1,2})\|([0-9]{1,2})\|([0-7])\|([0-2])\|([01])", re.ASCII)
 
 
 def queue(db, epoch, update_id, method, payload, quote_id, token=None):
@@ -39,14 +43,23 @@ class WidgetAdapter:
         expiry = None
         breakdown = calculate(self.quotes.terms, selection)
         freshness = "current"
+        draft = VisitDraft.initial(now, self.quotes.timezone, selection).vector()
+        full = False
         if revision is not None:
             saved = db.execute(
-                "SELECT expires_at,breakdown,schema_version,price_version FROM quote_revisions "
+                "SELECT expires_at,breakdown,schema_version,price_version,visit_draft,visit_start FROM quote_revisions "
                 "WHERE quote_id=? AND revision=?",
                 (quote_id, revision),
             ).fetchone()
             expiry = saved["expires_at"]
             breakdown = json.loads(saved["breakdown"])
+            if saved["visit_draft"]:
+                draft = json.loads(saved["visit_draft"])["d"]
+                full = True
+            elif saved["visit_start"]:
+                start = datetime.fromisoformat(saved["visit_start"])
+                draft[1] = (start.date() - date(1970, 1, 1)).days
+                draft[2] = start.hour * 2 + start.minute // 30
             if (saved["schema_version"], saved["price_version"]) != self.quotes.version:
                 freshness = "reprice_required"
             elif breakdown["tot"] is None:
@@ -56,11 +69,14 @@ class WidgetAdapter:
         schema, version = self.quotes.version
         today = datetime.fromtimestamp(now, self.quotes.timezone).date()
         horizon = self.quotes.catalog["proposed_design_defaults"]["date_horizon_days"]
+        inquiry = db.execute("SELECT id FROM inquiries WHERE quote_id=? AND quote_revision=? AND status NOT IN ('cancelled','declined','superseded') ORDER BY id DESC LIMIT 1",
+                             (quote_id, revision)).fetchone() if revision else None
         return {
             "s": schema, "v": version, "u": number, "qid": str(quote_id), "qr": revision,
             "sel": selection, "exp": expiry, "status": "saved" if revision else "draft",
             "day": (today - date(1970, 1, 1)).days, "horizon": horizon, "slots": cottage_calendar(today, horizon),
-            "terms": widget_terms(self.quotes.catalog), "price": freshness, "can_date": self.inquiries is not None, **breakdown,
+            "d": draft, "full": full, "sent": inquiry["id"] if inquiry else None,
+            "price": freshness, "can_date": self.inquiries is not None, **breakdown,
         }
 
     def send(self, db, epoch, update_id, source, now):
@@ -74,7 +90,8 @@ class WidgetAdapter:
         state = self.state(db, quote_id, revision, selection, 0, now)
         queue(db, epoch, update_id, "sendWidget", {
             "chat_id": chat, "html": self.html, "height": 0, "allow_queries": True,
-            "chat_data": encode(state), "public_data": encode(widget_public_data()), "caption": "Спланируйте визит в «Гармонию»",
+            "chat_data": encode(state), "public_data": encode(widget_public_data(self.quotes.catalog)), "caption": "Спланируйте визит в «Гармонию»",
+            "reply_markup": {"inline_keyboard": [[{"text": "Запись без виджета", "callback_data": "buttons"}]]},
         }, quote_id, token)
 
     def handle(self, db, epoch, update_id, query, now):
@@ -93,6 +110,9 @@ class WidgetAdapter:
         raw = query.get("data")
         if not isinstance(raw, str) or len(raw.encode()) > 64 or (query.get("type") or {}).get("type") != "data":
             return self.error("invalid")
+        visit = VISIT.fullmatch(raw)
+        if visit:
+            return self.booking(db, (epoch, update_id, now), row, actor, raw, visit, complete=True)
         booking = BOOKING.fullmatch(raw)
         if booking and (raw[1] == "2") == (booking.groups()[-1] is None):
             return self.booking(db, (epoch, update_id, now), row, actor, raw, booking)
@@ -170,6 +190,14 @@ class WidgetAdapter:
                 queue(db, epoch, update_id, "sendMessage", {
                     "chat_id": actor, "text": self.quotes.share(db, quote_id, current),
                 }, quote_id)
+            if action == 8:
+                quote_id = self.quotes.create(db, actor, now)
+                selection = [0, 5, 0, 0, 0]
+                db.execute("DELETE FROM widget_operations WHERE token=?", (token,))
+                db.execute("DELETE FROM widget_price_offers WHERE token=?", (token,))
+                db.execute("UPDATE sessions SET quote_id=?,observed_revision=NULL WHERE token=?", (quote_id, token))
+                self.advance(db, token, None, selection, number + 1)
+                saved = self.state(db, quote_id, None, selection, number + 1, now)
             answer = encode({"ok": 1, "state": saved, "next": "chat"})
             self.remember(db, token, nonce, raw, answer)
             return answer
@@ -230,7 +258,7 @@ class WidgetAdapter:
         }, quote_id)
         return answer
 
-    def booking(self, db, ctx, row, actor, raw, match):
+    def booking(self, db, ctx, row, actor, raw, match, *, complete=False):
         operation, nonce, expected, *fields = match.groups()
         token, revision = row["token"], row["current_revision"]
         key = operation + ":" + nonce
@@ -243,11 +271,24 @@ class WidgetAdapter:
             if operation == "R":
                 return encode(self.public_review(json.loads(existing["answer"])))
             return existing["answer"]
-        if not self.inquiries:
+        if not self.inquiries and operation not in ("D", "C", "N"):
             return self.error("unavailable")
+        if (row["schema_version"], row["price_version"]) != self.quotes.version:
+            quote = db.execute("SELECT * FROM quotes WHERE id=?", (row["quote_id"],)).fetchone()
+            _, replacement = self.quotes.current_screen(db, quote, ctx[2])
+            source = db.execute("SELECT * FROM sessions WHERE token=?", (replacement,)).fetchone()
+            self.send(db, ctx[0], ctx[1], source, ctx[2])
+            db.execute("DELETE FROM sessions WHERE token=?", (replacement,))
+            answer = self.error("catalog_changed")
+            self.remember(db, token, key, raw, answer)
+            return answer
         if (int(expected) != row["state_revision"] or revision != row["observed_revision"]
                 or (row["schema_version"], row["price_version"]) != self.quotes.version):
-            return self.error("stale")
+            source = db.execute("SELECT selection FROM quote_revisions WHERE quote_id=? AND revision=?", (row["quote_id"], revision)).fetchone()
+            selection = json.loads(source["selection"]) if source else [0, 5, 0, 0, 0]
+            number = row["state_revision"] + 1
+            self.advance(db, token, revision, selection, number)
+            return self.error("stale", self.state(db, row["quote_id"], revision, selection, number, ctx[2]))
         review = None
         if operation == "S":
             prepared = db.execute(
@@ -259,14 +300,46 @@ class WidgetAdapter:
             review = json.loads(prepared["answer"])
         fields = tuple(int(value) if value is not None else None for value in fields)
         try:
-            result = self.inquiries.widget_visit(
+            draft = VisitDraft.parse(fields).vector() if complete else None
+            if complete and operation in ("C", "H", "N"):
+                quote_id = row["quote_id"]
+                number = row["state_revision"]
+                if operation == "C":
+                    saved = db.execute("SELECT visit_draft FROM quote_revisions WHERE quote_id=? AND revision=?", (quote_id, revision)).fetchone()
+                    if not saved or not saved[0] or json.loads(saved[0])["d"] != draft:
+                        return self.error("unsaved")
+                    queue(db, ctx[0], ctx[1], "sendMessage", {"chat_id": actor, "text": self.quotes.share(db, quote_id, revision)}, quote_id)
+                if operation == "H":
+                    self.inquiries.customer_list(db, ctx, actor)
+                if operation == "N":
+                    quote_id = self.quotes.create(db, actor, ctx[2])
+                    revision = None
+                    db.execute("DELETE FROM widget_operations WHERE token=?", (token,))
+                    db.execute("DELETE FROM widget_price_offers WHERE token=?", (token,))
+                    db.execute("UPDATE sessions SET quote_id=?,observed_revision=NULL WHERE token=?", (quote_id, token))
+                    number += 1
+                    self.advance(db, token, None, [0, 5, 0, 0, 0], number)
+                selection = json.loads(row["selection"]) if revision else [0, 5, 0, 0, 0]
+                answer = encode({"ok": 1, "state": self.state(db, quote_id, revision, selection, number, ctx[2])})
+                self.remember(db, token, key, raw, answer)
+                if operation == "N":
+                    queue(db, ctx[0], ctx[1], "editMessageWidgetData", {"chat_id": actor,"message_id": row["message_id"],"chat_data": encode(json.loads(answer)["state"])}, quote_id)
+                return answer
+            if complete:
+                fields = VisitDraft.parse(fields).booking_fields()
+            handler = self.inquiries
+            if handler is None:
+                from garmonia_demo.application.inquiries import Inquiries
+                handler = Inquiries(self.quotes, 0, set(), 0)
+            result = handler.widget_visit(
                 db, ctx, actor, row["quote_id"], revision, fields, review,
+                draft=draft, save_only=operation == "D",
             )
         except ValueError as error:
             return encode({"ok": 0, "message": str(error)})
         if isinstance(result, str):
             return encode({"ok": 0, "message": result})
-        if operation == "S" and fields[0]:
+        if operation == "D" or operation == "S" and (fields[0] or complete):
             quote_id = row["quote_id"]
             head = db.execute("SELECT current_revision FROM quotes WHERE id=?", (quote_id,)).fetchone()[0]
             source = self.inquiries.source(db, quote_id, head)

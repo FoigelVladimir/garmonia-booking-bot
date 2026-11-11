@@ -11,33 +11,27 @@
   const bridge = data => `<script>
     window.TelegramWidget = {
       publicData: ${JSON.stringify(JSON.stringify(data.copy))},
-      chatData: JSON.stringify({s:1,v:2,u:0,qr:null,sel:[0,5,0,0,0],can_date:true,
-        terms:${JSON.stringify(data.terms)}, slots:${JSON.stringify(data.slots)},
+      chatData: JSON.stringify({s:${data.s},v:${data.v},u:0,qr:null,full:false,d:${JSON.stringify(data.d)},sel:[0,5,0,0,0],can_date:true,
+        slots:${JSON.stringify(data.slots)},
         day:${data.day}, horizon:${data.horizon}}),
       onEvent(name, handler) { this.updateState = handler; },
       ready() {},
       request(data) {
         const parts = data.split('|');
-        if (data.startsWith('b')) return Promise.resolve({
-          result: JSON.stringify(data.startsWith('b3S') ? {ok:1,sent:1} :
-            {ok:1,review:'Проверьте выбранные услуги и даты.'}),
-        });
         const next = JSON.parse(this.chatData);
-        next.u += 1;
-        const action = Number(parts[7].slice(1));
-        if (action === 7) return Promise.resolve({result: '{"ok":1,"history":""}'});
-        if (action !== 2 && action < 4) {
-          next.qr = (next.qr || 0) + 1;
-          next.sel = parts.slice(2, 7).map(item => Number(item.slice(1)));
-          next.exp = Math.floor(Date.now() / 1000) + 900;
-          next.price = 'current';
+        if (data.startsWith('b4R')) return Promise.resolve({result:JSON.stringify({ok:1,review:'Локальный предпросмотр.\\nПроверьте услуги и даты.\\nРеальные заявки не отправляются.'})});
+        if (data.startsWith('b4D') || data.startsWith('b4S')) {
+          next.d=parts.slice(2).map(Number);next.full=true;next.qr=(next.qr||0)+1;
+          if(data.startsWith('b4S'))next.sent=1;
         }
+        if(data.startsWith('b4N')){next.d=${JSON.stringify(data.d)};next.full=false;next.qr=null;next.sent=null;}
+        next.u += 1;
         setTimeout(() => {
           this.chatData = JSON.stringify(next);
           this.updateState();
         }, 100);
         return Promise.resolve({
-          result: JSON.stringify({ok:true,state:next,next:action === 2 || action >= 4 ? 'chat' : 'none'}),
+          result: JSON.stringify({ok:true,state:next,sent:next.sent}),
         });
       },
     };

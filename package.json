@@ -1,0 +1,6 @@
+{
+  "name": "garmonia-widget-build",
+  "private": true,
+  "engines": {"node": ">=24"},
+  "devDependencies": {"terser": "5.46.0"}
+}

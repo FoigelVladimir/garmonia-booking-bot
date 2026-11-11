@@ -2,13 +2,17 @@
 
 import json
 import zlib
+import shutil
+import subprocess
+import re
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 from pathlib import Path
 
-from rjsmin import jsmin
+from minify_html import minify
 
 from garmonia_demo.domain.pricing import COTTAGE_PACKAGES, calculate, cottage_calendar, load_catalog, price_terms
+from garmonia_demo.domain.visit import VisitDraft
 
 
 HERE = Path(__file__).resolve().parent
@@ -26,19 +30,16 @@ def widget_terms(catalog):
     return terms
 
 
-def widget_public_data():
-    return [
-        "Именинник предъявляет документ. Проверку согласует менеджер. Скидка только на аренду бани.",
-        "Заезд с 16:00. Выезд до 12:00. Ранний заезд и поздний выезд согласует менеджер.",
-        "Скидка за проживание снята при удалении коттеджа.",
-        "Здравствуйте! Выберите услуги и желаемое время. Менеджер подтвердит стоимость и доступность.",
-        "за гостя по прайсу, начисление уточняется",
-        "Заезд или выезд вне стандартных часов",
-        "Предоплата за коттедж",
-        "Скидка от 3 суток снята: нужно не менее трёх ночей.",
-        "Известная стоимость", "Предварительный итог", "уточнит менеджер",
-        "Предоплата за баню",
-    ]
+def widget_public_data(catalog=None):
+    catalog = load_catalog() if catalog is None else catalog
+    p = widget_terms(catalog)
+    # Positional, versioned immutable data: no verbose keys or repeated prose.
+    cottage = p["cottage"]
+    # Schema 2 tuple: base, included, tubs, treatments, cottage, boundaries, discounts.
+    # Cottage tuple: seasonal rates, dog fee, dog deposit, refundable deposit.
+    packed = [p[k] for k in ("base", "included", "tub", "treatment")]
+    packed += [[cottage[k] for k in ("rates", "dog_fee", "dog_deposit", "deposit")], p["boundaries"], p["discounts"]]
+    return {"p": packed, **catalog["widget_copy"]}
 
 
 def render_widget(template_name="widget/skeleton.html"):
@@ -49,8 +50,18 @@ def render_widget(template_name="widget/skeleton.html"):
     html = "\n".join(line.strip() for line in html.splitlines() if line.strip())
     head, script = html.split("<script>", 1)
     script, tail = script.split("</script>", 1)
-    html = head + "<script>" + jsmin(script) + "</script>" + tail
+    node = shutil.which("node")
+    minifier = HERE.parent / "node_modules/terser/bin/terser"
+    if not node or not minifier.exists():
+        raise RuntimeError("Build needs Node.js 24 and npm ci in the repository root")
+    compiled = subprocess.run([node, str(minifier), "--compress", "passes=5,toplevel=true", "--mangle", "toplevel", "--format", "ascii_only=false"],
+                              input=script, capture_output=True, text=True, encoding="utf-8", check=True).stdout.strip()
+    html = minify(head + "<script>" + compiled + "</script>" + tail, minify_css=True)
     raw = html.encode("utf-8")
+    if re.search(r'\b(?:fetch|XMLHttpRequest|WebSocket|EventSource)\b|https?://|<(?:input|textarea|select|iframe)\b', html, re.I):
+        raise ValueError("Widget contains a network resource or unsupported control")
+    if '\0' in html:
+        raise ValueError("Widget contains NUL")
 
     # Largest identifiers and representative payloads for the widget protocol.
     defaults = catalog["proposed_design_defaults"]
@@ -58,7 +69,8 @@ def render_widget(template_name="widget/skeleton.html"):
     state = {
         "s": 99, "v": 999999999, "u": 999999999, "qid": "9223372036854775807",
         "qr": 999999999, "sel": selection, "exp": 9999999999, "status": "saved",
-        "terms": widget_terms(catalog), "slots": "3" * (defaults["date_horizon_days"] + 1), "day": 99999, "horizon": defaults["date_horizon_days"],
+        "d": [2,99999,47,8,3,2,8,99999,99,30,7,2,1], "full": True, "sent": 9223372036854775807,
+        "slots": "3" * (defaults["date_horizon_days"] + 1), "day": 99999, "horizon": defaults["date_horizon_days"],
         "price": "reprice_required", "can_date": False, "offer": 999999999,
         **calculate(terms, selection),
     }
@@ -68,15 +80,16 @@ def render_widget(template_name="widget/skeleton.html"):
         "request_fixture": max(len(request.encode()) for request in (
             defaults["maximum_client_request_example"],
             "b2SZZZZZZZZ|999999999|99999|47|8|3|2|8|99999|99|30|7|2|1",
+            "b4SZZZZZZZZ|999999999|2|99999|47|8|3|2|8|99999|99|30|7|2|1",
         )),
         "answer_fixture": max(len(compact(reply).encode()) for reply in (
             {"ok": 1, "state": state, "sent": 9223372036854775807},
             {"ok": 0, "code": "conflict", "state": state},
         )),
         "chat_data_fixture": len(compact(state).encode()),
-        "public_data": len(compact(widget_public_data()).encode()),
+        "public_data": len(compact(widget_public_data(catalog)).encode()),
     }
-    limits = (32768, 4096, 64, 1024, 1024, 1024)
+    limits = (32768, 3500, 64, 1024, 750, 700)
     for (name, size), limit in zip(sizes.items(), limits, strict=True):
         if size > limit:
             raise ValueError(f"{name} exceeds {limit} bytes: {size}")
@@ -89,9 +102,13 @@ def main():
     output.mkdir(exist_ok=True)
     (output / "widget.html").write_text(html, encoding="utf-8", newline="\n")
     catalog = load_catalog()
-    today = datetime.now(ZoneInfo(catalog["timezone"])).date()
+    zone = ZoneInfo(catalog["timezone"])
+    now = datetime.now(zone)
+    today = now.date()
     horizon = catalog["proposed_design_defaults"]["date_horizon_days"]
-    data = {"copy": widget_public_data(), "terms": widget_terms(catalog), "horizon": horizon,
+    data = {"copy": widget_public_data(catalog), "terms": widget_terms(catalog), "horizon": horizon,
+            "s": catalog["schema_version"], "v": catalog["price_version"],
+            "d": VisitDraft.initial(now.timestamp(), zone).vector(),
             "day": (today - date(1970, 1, 1)).days, "slots": cottage_calendar(today, horizon)}
     (output / "widget-data.json").write_text(compact(data), encoding="utf-8")
     report = json.dumps(sizes, indent=2)

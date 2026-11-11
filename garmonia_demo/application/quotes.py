@@ -113,9 +113,20 @@ class Quotes:
         ]
         if revision is not None:
             rows.append([("Текст для друзей", "share")])
+            if self.has_full_visit(db, quote_id, revision):
+                # Never edit a rich visit through a five-field legacy form and lose dates/options.
+                text = self.share(db, quote_id, revision)
+                rows = [[("Текст для друзей", "share")], [("Новый расчёт на кнопках", "new_buttons")]]
         keyboard = [[{"text": label, "callback_data": f"q:{token}:{action}"}
                      for label, action in row] for row in rows]
         return {"chat_id": chat, "text": text, "reply_markup": {"inline_keyboard": keyboard}}, token
+
+    @staticmethod
+    def has_full_visit(db, quote_id, revision):
+        if revision is None:
+            return False
+        row = db.execute("SELECT visit_draft FROM quote_revisions WHERE quote_id=? AND revision=?", (quote_id, revision)).fetchone()
+        return bool(row and row[0])
 
     def create_session(self, db, chat, quote_id, revision, selection):
         token = secrets.token_urlsafe(12)
@@ -125,7 +136,7 @@ class Quotes:
         )
         return token
 
-    def save(self, db, quote_id, revision, selection, now, breakdown=None, *, visit_start=None):
+    def save(self, db, quote_id, revision, selection, now, breakdown=None, *, visit_start=None, visit_draft=None, visit_snapshot=None):
         next_revision = (revision or 0) + 1
         db.execute(
             "INSERT OR IGNORE INTO catalog_versions VALUES(?,?,?)",
@@ -133,10 +144,11 @@ class Quotes:
         )
         db.execute(
             "INSERT INTO quote_revisions(quote_id,revision,schema_version,price_version,"
-            "selection,breakdown,created_at,expires_at,visit_start) VALUES(?,?,?,?,?,?,?,?,?)",
+            "selection,breakdown,created_at,expires_at,visit_start,visit_draft) VALUES(?,?,?,?,?,?,?,?,?,?)",
             (quote_id, next_revision, *self.version, encode(selection),
              encode(breakdown if breakdown is not None else calculate(self.terms, selection)), now,
-             now + self.catalog["price_confirmation"]["quote_ttl_seconds"], visit_start),
+             now + self.catalog["price_confirmation"]["quote_ttl_seconds"], visit_start,
+             encode({"d": visit_draft, "snapshot": visit_snapshot}) if visit_draft is not None else None),
         )
         changed = db.execute(
             "UPDATE quotes SET current_revision=? WHERE id=? AND current_revision IS ?",
@@ -165,6 +177,10 @@ class Quotes:
         if action == "open":
             quote = db.execute("SELECT * FROM quotes WHERE id=?", (quote_id,)).fetchone()
             return "", self.current_screen(db, quote, now)
+        if action == "new_buttons":
+            outbound = self.open(db, chat, now, new=True)
+            db.execute("INSERT INTO operations VALUES(?,?,?)", (token, action, encode("Новый расчёт уже открыт.")))
+            return "", outbound
         if action == "share" and revision is not None:
             return "", ({"chat_id": chat, "text": self.share(db, quote_id, revision)}, None)
         if revision != session["current_revision"]:
@@ -196,6 +212,12 @@ class Quotes:
             "SELECT * FROM quote_revisions WHERE quote_id=? AND revision=?", (quote_id, revision),
         ).fetchone()
         profile, guests, tub, treatment, recipients = json.loads(row["selection"])
+        if row["visit_draft"]:
+            from garmonia_demo.application.inquiries import Inquiries
+            saved = json.loads(row["visit_draft"])
+            return (f"Гармония · смета №{quote_id}, версия {revision}\n"
+                    + Inquiries.visit_summary(saved["snapshot"])
+                    + f"\n{self.catalog['label']}")
         price = json.loads(row["breakdown"])
         timestamp = datetime.fromtimestamp(row["created_at"], self.timezone)
         created_label = local_time_label(timestamp, "%d.%m.%Y %H:%M")

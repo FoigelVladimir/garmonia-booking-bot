@@ -24,6 +24,7 @@ class WidgetTests(unittest.TestCase):
             ["node", str(runner)],
             input=json.dumps({"html": html, "fixtures": fixtures, "invalid": INVALID_SELECTIONS,
                               "public": widget_public_data(), "terms": widget_terms(load_catalog()),
+                              "source": runner.parent.parent.joinpath("widget/skeleton.html").read_text(encoding="utf-8"),
                               "calculator": runner.parent.parent.joinpath("widget/pricing.js").read_text(encoding="utf-8")}),
             capture_output=True, text=True, encoding="utf-8", timeout=15,
         )

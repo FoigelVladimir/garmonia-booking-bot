@@ -1,0 +1,190 @@
+import json
+import tempfile
+import unittest
+from datetime import date, datetime
+from pathlib import Path
+
+from garmonia_demo.application.inquiries import Inquiries
+from garmonia_demo.application.quotes import Quotes
+from garmonia_demo.domain.pricing import visit_totals
+from garmonia_demo.storage.repository import Repository
+from garmonia_demo.telegram.widget_adapter import WidgetAdapter
+from garmonia_demo.telegram.handlers import QuoteHandlers
+from garmonia_demo.delivery.worker import Worker
+from garmonia_demo.telegram.transport import TelegramError
+
+
+class VisitTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.repo = Repository(Path(folder.name) / 'demo.sqlite3')
+        self.quotes = Quotes()
+        self.now = int(datetime(2026, 11, 11, 11, tzinfo=self.quotes.timezone).timestamp())
+        self.inquiries = Inquiries(self.quotes, -100, {77}, 123)
+        self.widget = WidgetAdapter(self.quotes, '<html>', self.inquiries)
+        self.day = lambda value: (date.fromisoformat(value) - date(1970, 1, 1)).days
+        self.draft = [2, self.day('2026-11-14'), 38, 5, 2, 1, 1,
+                      self.day('2026-11-13'), 10, 2, 0, 2, 0]
+        self.open(1)
+
+    def open(self, message):
+        with self.repo.write() as db:
+            _, token = self.quotes.open(db, 42, self.now)
+            source = db.execute('SELECT * FROM sessions WHERE token=?', (token,)).fetchone()
+            self.widget.send(db, 0, message, source, self.now)
+            db.execute('DELETE FROM sessions WHERE token=?', (token,))
+            pending = db.execute('SELECT token FROM sessions WHERE message_id IS NULL ORDER BY rowid DESC LIMIT 1').fetchone()[0]
+            db.execute('UPDATE sessions SET message_id=? WHERE token=?', (message, pending))
+
+    def request(self, op, draft=None, *, expected=0, nonce='Test', message=1):
+        raw = 'b4' + op + '|'.join(map(str, [nonce, expected, *(draft or self.draft)]))
+        with self.repo.write() as db:
+            result = self.widget.handle(db, 0, 1, {'id': nonce, 'from': {'id': 42},
+                'chat': {'id': 42, 'type': 'private'}, 'message_id': message,
+                'type': {'type': 'data'}, 'data': raw}, self.now)
+        return json.loads(result)
+
+    def test_initial_state_has_clean_noon_and_small_transport(self):
+        with self.repo.connect() as db:
+            qid = db.execute('SELECT quote_id FROM sessions WHERE message_id=1').fetchone()[0]
+            state = self.widget.state(db, qid, None, [0, 5, 0, 0, 0], 0, self.now)
+        self.assertEqual(state['d'][2], 24)
+        self.assertEqual(state['tot'], 900000)
+        self.assertNotIn('terms', state)
+        self.assertLessEqual(len(json.dumps(state).encode()), 600)
+
+    def test_full_visit_save_reopen_and_share(self):
+        saved = self.request('D')
+        self.assertEqual(saved['state']['d'], self.draft)
+        self.assertTrue(saved['state']['full'])
+        self.open(2)
+        with self.repo.connect() as db:
+            qid = db.execute('SELECT quote_id FROM sessions WHERE message_id=2').fetchone()[0]
+            selection = json.loads(db.execute('SELECT selection FROM sessions WHERE message_id=2').fetchone()[0])
+            state = self.widget.state(db, qid, 1, selection, 0, self.now)
+            text = self.quotes.share(db, qid, 1)
+            self.assertEqual(db.execute('SELECT count(*) FROM inquiries').fetchone()[0], 0)
+        self.assertEqual(state['d'], self.draft)
+        self.assertIn('14.11.2026', text)
+        self.assertIn('13.11.2026', text)
+        self.assertIn('78 500', text)
+
+    def test_save_replay_does_not_create_revision(self):
+        first = self.request('D')
+        self.assertEqual(first, self.request('D'))
+        with self.repo.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM quote_revisions').fetchone()[0], 1)
+
+    def test_share_rejects_unsaved_date_change(self):
+        self.request('D')
+        changed = self.draft.copy()
+        changed[1] += 1
+        result = self.request('C', changed, expected=1)
+        self.assertEqual(result['code'], 'unsaved')
+        self.assertTrue(self.request('C', expected=1)['ok'])
+
+    def test_other_message_does_not_overwrite_fresh_visit(self):
+        self.open(2)
+        self.request('D')
+        changed = self.draft.copy()
+        changed[4] = 3
+        stale = self.request('D', changed, message=2)
+        self.assertEqual(stale['code'], 'stale')
+        self.assertEqual(stale['state']['d'], self.draft)
+
+    def test_discount_dates_are_inclusive_and_mismatched_month_rejected(self):
+        mismatch = self.draft.copy()
+        mismatch[7] = self.day('2026-12-11')
+        self.assertIn('даты проживания', self.request('R', mismatch)['message'])
+        for offset in (0, 2):
+            draft = self.draft.copy()
+            draft[1] = draft[7] + offset
+            self.assertTrue(self.request('R', draft, nonce='Day'+str(offset))['ok'])
+
+    def test_pending_discount_never_reduces_main_total(self):
+        self.request('D')
+        with self.repo.connect() as db:
+            snapshot = json.loads(db.execute('SELECT visit_draft FROM quote_revisions').fetchone()[0])['snapshot']
+        self.assertEqual(visit_totals(snapshot)[0], 7850000)
+        snapshot['discounts']['bath']['status'] = 'confirmed'
+        self.assertEqual(visit_totals(snapshot)[0], 7647500)
+        snapshot['discounts']['bath']['status'] = 'declined'
+        self.assertEqual(visit_totals(snapshot)[0], 7850000)
+
+    def test_sent_state_survives_reopening(self):
+        self.request('R')
+        result = self.request('S')
+        self.assertEqual(result['sent'], 1)
+        self.assertEqual(result['state']['sent'], 1)
+        self.assertEqual(self.request('S'), result)
+        self.open(2)
+        with self.repo.connect() as db:
+            qid = db.execute('SELECT quote_id FROM sessions WHERE message_id=2').fetchone()[0]
+            row = db.execute('SELECT current_revision FROM quotes WHERE id=?', (qid,)).fetchone()
+            selection = json.loads(db.execute('SELECT selection FROM sessions WHERE message_id=2').fetchone()[0])
+            self.assertEqual(self.widget.state(db, qid, row[0], selection, 0, self.now)['sent'], 1)
+
+    def test_cottage_only_has_correct_product_and_complete_snapshot(self):
+        draft = self.draft.copy()
+        draft[0], draft[11] = 1, 0
+        self.assertTrue(self.request('D', draft)['ok'])
+        self.assertTrue(self.request('R', draft, expected=1, nonce='Only')['ok'])
+        self.assertTrue(self.request('S', draft, expected=1, nonce='Only')['sent'])
+        with self.repo.connect() as db:
+            snapshot = json.loads(db.execute('SELECT snapshot FROM inquiries').fetchone()[0])
+            self.assertEqual(snapshot['product'], 'cottage')
+            row = db.execute('SELECT visit_draft FROM quote_revisions ORDER BY revision DESC LIMIT 1').fetchone()
+            self.assertEqual(json.loads(row[0])['d'], draft)
+
+    def test_new_calculation_does_not_erase_previous_inquiry(self):
+        self.request('R')
+        sent = self.request('S')
+        fresh = self.request('N', expected=1, nonce='New')
+        self.assertIsNone(fresh['state']['sent'])
+        self.assertIsNone(fresh['state']['qr'])
+        self.assertNotEqual(fresh['state']['qid'], sent['state']['qid'])
+        self.assertEqual(fresh['state']['d'][2], 24)
+        self.assertEqual(self.request('S')['code'], 'stale')
+        with self.repo.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM inquiries').fetchone()[0], 1)
+
+    def test_fallback_does_not_reduce_full_visit_to_basic_bath(self):
+        draft = self.draft.copy()
+        draft[0], draft[11] = 1, 0
+        self.request('D', draft)
+        with self.repo.write() as db:
+            screen, token = self.quotes.open(db, 42, self.now)
+            db.execute('UPDATE sessions SET message_id=3 WHERE token=?', (token,))
+            self.assertIn('Коттедж', screen['text'])
+            labels = [b['text'] for row in screen['reply_markup']['inline_keyboard'] for b in row]
+            self.assertNotIn('Тариф', labels)
+            self.assertIn('Новый расчёт на кнопках', labels)
+            _, outbound = self.quotes.action(db, 42, 3, token, 'new_buttons', self.now)
+            self.assertIn('Баня на 3 часа', outbound[0]['text'])
+            replay, repeated = self.quotes.action(db, 42, 3, token, 'new_buttons', self.now)
+            self.assertIsNone(repeated)
+            self.assertIn('уже открыт', replay)
+
+    def test_widget_rejection_keeps_a_real_fallback_button(self):
+        calls = []
+        def call(method, payload, timeout):
+            calls.append((method, payload))
+            if method == 'sendWidget':
+                raise TelegramError('unsupported', definite=True)
+            return {'message_id': 99}
+        with self.repo.write() as db:
+            db.execute('UPDATE delivery_jobs SET released=1')
+        worker = Worker(self.repo, call, lambda: self.now)
+        self.assertTrue(worker.send_one())
+        self.assertTrue(worker.send_one())
+        self.assertEqual(calls[-1][1]['reply_markup']['inline_keyboard'][0][0]['text'], 'Запись без виджета')
+        with self.repo.write() as db:
+            QuoteHandlers(self.quotes, self.widget, self.inquiries)(db, 0, {'update_id': 3,
+                'callback_query': {'id': 'fallback', 'from': {'id': 42}, 'data': 'buttons',
+                'message': {'message_id': 99, 'chat': {'id': 42, 'type': 'private'}}}}, self.now)
+            self.assertTrue(db.execute("SELECT count(*) FROM delivery_jobs WHERE method='sendMessage'").fetchone()[0])
+
+
+if __name__ == '__main__':
+    unittest.main()

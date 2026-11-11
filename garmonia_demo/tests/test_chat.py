@@ -40,7 +40,7 @@ class ChatWidgetTests(unittest.TestCase):
             self.assertTrue(worker.send_one())
             self.assertEqual([method for method, _ in calls], ["sendWidget"])
             query = {"id": "test-widget", "from": actor, "chat": chat, "message_id": 1,
-                     "type": {"type": "data"}, "data": "s1|v2|p2|g5|t2|r0|q0|a1|e0|nTest"}
+                     "type": {"type": "data"}, "data": "s2|v3|p2|g5|t2|r0|q0|a1|e0|nTest"}
             poller.process(0, {"update_id": 101, "widget_query": query})
             method, payload = calls[-1]
             self.assertEqual(method, "answerWidgetQuery")
@@ -72,7 +72,7 @@ class ChatWidgetTests(unittest.TestCase):
                 self.assertEqual(state[key], saved["state"][key])
             poller.process(0, {"update_id": 106, "widget_query": {
                 **query, "id": "share-widget", "message_id": len(calls),
-                "data": "s1|v2|p2|g5|t2|r0|q0|a6|e0|nSend",
+                "data": "s2|v3|p2|g5|t2|r0|q0|a6|e0|nSend",
             }})
             self.assertEqual(calls[-1][0], "answerWidgetQuery")
             self.assertTrue(worker.send_one())
@@ -110,7 +110,7 @@ class ChatWidgetTests(unittest.TestCase):
                 forged = f"b2SX|0|{sunday}|30|5|0|0|0|0|0|0|0"
                 self.assertEqual(query(3, forged)["code"], "invalid")
                 forms = (
-                    (f"A|0|{sunday}|30|5|0|0|0|0|0|0|0|1|0", "11 475", "Баня"),
+                    (f"A|0|{sunday}|30|5|0|0|0|0|0|0|0|1|0", "13 500", "Баня"),
                     (f"B|1|0|30|5|0|0|0|{sunday-1}|4|2|1|0|0", "4 чел. · 2 ноч.", "Коттедж"),
                     (f"C|1|{monday}|28|6|3|1|3|{sunday}|4|3|7|2|1", "границе тарифов", "участников: 3"),
                 )

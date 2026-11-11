@@ -1,0 +1,177 @@
+"""Real browser + real isolated backend. Never uses a Telegram token/network.
+
+Run: python -m garmonia_demo.tests.browser_check
+Requires playwright and a locally installed Chromium.
+"""
+import json
+import tempfile
+from datetime import date, datetime
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from playwright.sync_api import sync_playwright, expect
+
+from garmonia_demo.application.inquiries import Inquiries
+from garmonia_demo.application.quotes import Quotes
+from garmonia_demo.build_widget import render_widget, widget_public_data
+from garmonia_demo.storage.repository import Repository
+from garmonia_demo.telegram.widget_adapter import WidgetAdapter
+
+
+class Harness:
+    def __init__(self, directory, draft=None):
+        self.repo = Repository(Path(directory) / 'browser.sqlite3')
+        self.quotes = Quotes()
+        self.now = int(datetime(2026, 11, 11, 11, tzinfo=self.quotes.timezone).timestamp())
+        self.widget = WidgetAdapter(self.quotes, '<html>', Inquiries(self.quotes, -100, {77}, 123))
+        with self.repo.write() as db:
+            _, token = self.quotes.open(db, 42, self.now)
+            row = db.execute('SELECT * FROM sessions WHERE token=?', (token,)).fetchone()
+            self.widget.send(db, 0, 1, row, self.now)
+            db.execute('DELETE FROM sessions WHERE token=?', (token,))
+            token = db.execute('SELECT token FROM widget_sessions').fetchone()[0]
+            db.execute('UPDATE sessions SET message_id=1 WHERE token=?', (token,))
+            self.token = token
+        if draft is not None:
+            result = self.query('b4DSeed|0|' + '|'.join(map(str, draft)))
+            assert result['ok'], result
+
+    def state(self):
+        with self.repo.connect() as db:
+            row = db.execute('SELECT * FROM sessions JOIN widget_sessions USING(token) WHERE token=?', (self.token,)).fetchone()
+            return self.widget.state(db, row['quote_id'], row['observed_revision'],
+                                     json.loads(row['selection']), row['state_revision'], self.now)
+
+    def query(self, raw):
+        with self.repo.write() as db:
+            result = self.widget.handle(db, 0, 2, {'id': 'test', 'from': {'id': 42},
+                'chat': {'id': 42, 'type': 'private'}, 'message_id': 1,
+                'type': {'type': 'data'}, 'data': raw}, self.now)
+        assert len(result.encode()) <= 1024
+        return json.loads(result)
+
+
+def main():
+    html, sizes = render_widget()
+    assert sizes['zlib'] <= 3500 and sizes['public_data'] <= 700 and sizes['chat_data_fixture'] <= 750
+    day = lambda s: (date.fromisoformat(s) - date(1970, 1, 1)).days
+    maximum = [2, day('2026-11-14'), 45, 8, 3, 2, 8, day('2026-11-13'), 99, 30, 7, 1, 1]
+    errors = []
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+
+        def page_for(harness, width=320, theme='light'):
+            page = browser.new_page(viewport={'width': width, 'height': 600}, color_scheme=theme)
+            page.on('pageerror', lambda error: errors.append(str(error)))
+            page.expose_function('testBridge', harness.query)
+            bridge = '''window.TelegramWidget={publicData:PUBLIC,chatData:STATE,
+              onEvent(n,f){this.changed=f},ready(){},
+              async request(raw){return {result:JSON.stringify(await window.testBridge(raw))}}};'''
+            bridge = bridge.replace('PUBLIC', json.dumps(json.dumps(widget_public_data(), ensure_ascii=False)))
+            bridge = bridge.replace('STATE', json.dumps(json.dumps(harness.state(), ensure_ascii=False)))
+            page.set_content(html.replace('<script>', '<script>'+bridge+'</script><script>', 1))
+            return page
+
+        def click(page, action):
+            page.locator('[data-a="'+action+'"]').click()
+
+        def fits(page, review=False):
+            box = page.locator('#g').bounding_box()
+            assert box and box['y'] + box['height'] < (540 if review else 580), box
+            # Footer position alone must not hide overflow inside the content area.
+            overflow = page.locator('#p').evaluate('(e)=>e.scrollHeight-e.clientHeight')
+            if overflow > 1:
+                print('CLIPPED CONTENT:', page.locator('#p').inner_text())
+            assert overflow <= 1, f'Panel clipped by {overflow}px'
+
+        for width in (320, 430):
+            for theme in ('light', 'dark'):
+                for mode in (0, 1, 2):
+                    with tempfile.TemporaryDirectory() as td:
+                        draft = maximum.copy()
+                        draft[0] = mode
+                        draft[11] = 0 if mode == 1 else 1
+                        draft[12] = 0 if mode == 0 else 1
+                        h = Harness(td, draft)
+                        page = page_for(h, width, theme)
+                        for step in (0, 1, 2):
+                            click(page, 'p'+str(step)); fits(page)
+                            if mode == 2 and step < 2:
+                                click(page, 'c1'); fits(page); click(page, 'c0'); fits(page)
+                        click(page, 'p2'); click(page, 'save')
+                        expect(page.locator('[data-a=share]')).to_be_enabled()
+                        click(page, 'p0'); click(page, 'v7:1' if mode == 1 else 'v1:1'); click(page, 'p2')
+                        expect(page.locator('[data-a=share]')).to_be_disabled()
+                        click(page, 'p0'); click(page, 'v7:-1' if mode == 1 else 'v1:-1'); click(page, 'p2')
+                        page.locator('#g').click()
+                        expect(page.locator('[data-a=back]')).to_be_visible()
+                        fits(page, review=True)
+                        if width == 320 and theme == 'light' and mode == 2:
+                            screenshot = Path(__file__).resolve().parents[1] / 'var' / 'ux-review.png'
+                            screenshot.parent.mkdir(exist_ok=True)
+                            page.screenshot(path=str(screenshot))
+                        click(page, 'p0'); click(page, 'p2')
+                        expect(page.locator('[data-a=back]')).to_be_visible()
+                        page.locator('#g').click()
+                        expect(page.locator('#p')).to_contain_text('Заявка №')
+                        click(page, 'p0'); click(page, 'p2')
+                        expect(page.locator('#p')).to_contain_text('Заявка №')
+                        fits(page)
+                        page.close()
+                    print(f'PASS: {width}px {theme}: mode {mode}, review, sent state, date dirty check')
+        with tempfile.TemporaryDirectory() as td:
+            h = Harness(td)
+            page = page_for(h)
+            expect(page.locator('#t')).to_have_text('9 000 ₽')
+            expect(page.locator('#i')).to_contain_text('1800')
+            click(page, 'p1'); click(page, 't2')
+            # A server push of a different draft must not destroy the local tub choice.
+            push = h.state(); push['u'] += 1
+            page.evaluate('(n)=>{TelegramWidget.chatData=JSON.stringify(n);TelegramWidget.changed()}', push)
+            expect(page.locator('[data-a=t2]')).to_have_class('h')
+            expect(page.locator('[data-a=keep]')).to_be_visible()
+            click(page, 'keep'); click(page, 'p2')
+            fits(page)
+            page.close()
+        with tempfile.TemporaryDirectory() as td:
+            draft = maximum.copy()
+            draft[11] = 2
+            h = Harness(td, draft)
+            page = page_for(h)
+            click(page, 'c1')
+            for _ in range(5):
+                click(page, 'v7:1')
+            click(page, 'p2')
+            page.locator('#g').click()
+            expect(page.locator('#n')).to_contain_text('даты проживания')
+            fits(page)
+            page.close()
+        print('PASS: mismatched stay dates rejected visibly, without clipping checkout')
+        # The shipped static emulator must boot too; intercept all URLs locally.
+        root = Path(__file__).resolve().parents[1]
+        page = browser.new_page(viewport={'width': 800, 'height': 700})
+        page.on('pageerror', lambda error: errors.append(str(error)))
+        def serve_local(route):
+            path = root / urlsplit(route.request.url).path.lstrip('/')
+            if path.is_file():
+                route.fulfill(path=str(path))
+            else:
+                route.fulfill(status=404, body='not found')
+        page.route('**/*', serve_local)
+        page.goto('http://audit.local/widget/emulator.html')
+        frame = page.frame_locator('#widget')
+        expect(frame.locator('#m')).to_contain_text('Вместе')
+        frame.locator('[data-a=p2]').click()
+        frame.locator('#g').click()
+        expect(frame.locator('[data-a=back]')).to_be_visible()
+        frame.locator('#g').click()
+        expect(frame.locator('#p')).to_contain_text('Заявка №')
+        page.close()
+        print('PASS: shipped static emulator, review and send transitions')
+        assert not errors, errors
+        browser.close()
+    print('PASS: clean noon default and unsaved draft protected from push; no browser JS errors')
+
+
+if __name__ == '__main__':
+    main()

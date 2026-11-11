@@ -1,266 +1,55 @@
-<!doctype html>
-<html lang=ru>
-<style>
-html{color-scheme:light dark;background:light-dark(#fcf7f2,#313131);color:light-dark(#2f2d2a,#fcf7f2)}
-.row{display:flex;align-items:center;gap:4px;margin:8px 0;flex-wrap:wrap}
-button{padding:8px;border:0;border-radius:8px;background:light-dark(#f7efe7,#272727);color:inherit;font:inherit}
-button:disabled{opacity:.5}
-.row button{flex:1}
-.on{outline:2px solid}
-.main{background:#f1c395;color:#2f2d2a}
-.lines{white-space:pre-wrap}
-small{display:block}
-[hidden]{display:none}
-</style>
-<nav class=row>
-<button id=t0>Баня</button><button id=t1>Чан</button><button id=t2>Парение</button><button id=t3>Коттедж</button><button id=t4>Запросы</button><button id=t5>Скидки</button><button id=t6>Итог</button>
-</nav>
-<section id=p0>
-
-<p id=hello></p>
-<div id=d0 class=row></div><div id=d1 class=row></div><div id=d2 class=row></div>
-<p id=bathPrice class=lines></p>
-</section>
-<section id=p1 hidden><div id=tubs class=row></div><p id=tubPrice></p></section>
-<section id=p2 hidden>
-<div id=steam class=row></div><div id=d3 class=row></div>
-<p id=program></p>
-</section>
-<section id=p3 hidden>
-
-<div id=d4 class=row></div><div id=d5 class=row></div><div id=d6 class=row></div>
-
-<div id=options class=row></div>
-<p id=cottagePrice class=lines></p>
-<div class=row><button id=attach></button><button id=only>Только коттедж</button></div>
-</section>
-<section id=p4 hidden><p id=history class=lines></p></section>
-<section id=p5 hidden>
-<div id=discounts class=row></div>
-<small id=discountHelp></small>
-<button id=longStay>Скидка от 3 суток</button>
-</section>
-<section id=p6 hidden>
-<p id=price class=lines></p>
-<div class=row><button id=save>Сохранить расчёт бани</button><button id=share>Текст для друзей</button></div>
-</section>
-<p id=review class=lines ></p>
-<div class=row><button id=apply class=main>Проверить заявку</button></div>
-<script>
-const widget = window.TelegramWidget;
-const copy = JSON.parse(widget.publicData);
-let prices;
-const get = id => document.getElementById(id);
-get('hello').textContent = copy[3];
-const money = n => (n<0 ? '−' : '')+String(Math.abs(n) / 100).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' ₽';
-const nonce = () => Math.random().toString(36).slice(2, 10) || '0';
-const day = n => new Date(n * 86400000);
-const dayLabel = n => day(n).toISOString().slice(0,10);
-const time = n => String(n >> 1).padStart(2, '0') + (n % 2 ? ':30' : ':00');
-const tubs = ['Без чана','База','Гармония','Бодрость'];
-const steam = ['Без парения','Классика','Детокс'];
-const choices = ['С собакой','Ранний заезд','Поздний выезд'];
-let state, selected, dates, page = 0, flags = 0, attached = false, cottageOnly = false;
-let busy = false, reviewed, sent, discount = 0, longStay = false;
-const offers = ['Без скидки','Имениннику 15%','Коттедж + баня 15%'];
-const summer = n => [5,6,7].includes(day(n).getUTCMonth());
-
-function controls(id, labels, prefix) {
-  get(id).innerHTML = labels.map((label, i) => `<button id=${prefix}${i}>${label}</button>`).join('');
-}
-const rows = ['Дата бани','Время','Гости','Участники','Заезд','Гости','Ночи'];
-rows.forEach((label, i) => {
-  get('d' + i).innerHTML = `<button id=l${i} title="${label} −">−</button><b id=v${i}></b><button id=j${i} title="${label} +">+</button>`;
-});
-controls('tubs', tubs, 'c');
-controls('steam', steam, 'r');
-controls('options', choices, 'o');
-controls('discounts', offers, 'f');
-
-function adopt(next) {
-  if (!next || state && state.u >= next.u) return;
-  if (!dates) dates = [next.day + 1,30,next.day + 1,2,2];
-  state = next;
-  prices = next.terms;
-  selected = next.sel.slice();
-}
-function read() { adopt(JSON.parse(widget.chatData)); render(); }
-function reset() {
-  reviewed = sent = false;
-  get('review').textContent = '';
-  render();
-}
-function render() {
-  if (!state) return;
-  const [bath, slot, cottage, party, nights] = dates;
-  const weekend = [0,6].includes(day(bath).getUTCDay());
-  const [morning, evening, end] = prices.boundaries;
-  selected[0] = weekend ? 2 : Number(slot >= evening);
-  const boundary = !weekend && slot + 6 > (selected[0] ? end : evening);
-  const [, guests, tub, treatment, participants] = selected;
-
-
-  const values = [bath,slot,guests,participants,cottage,party,nights];
-  const labels = [dayLabel(bath),time(slot),'Гостей: '+guests,'Участников: '+participants,
-    dayLabel(cottage),'Гостей: '+party,'Ночей: '+nights];
-  const low = [state.day,weekend ? 0 : morning,prices.minGuests,1,state.day,1,summer(cottage) ? 2 : 1];
-  const high = [state.day+state.horizon,weekend ? 47 : end-1,prices.maxGuests,guests,state.day+state.horizon,99,30];
-  rows.forEach((_, i) => {
-    get('v'+i).textContent = labels[i];
-    [0,1].forEach(step => {
-      const button = get((step ? 'j':'l')+i);
-      button.disabled = busy || (step ? values[i] >= high[i] : values[i] <= low[i]);
-      button.onclick = () => {
-        const change = step ? 1 : -1;
-        if (i === 2 || i === 3) {
-          selected[i === 2 ? 1 : 4] += change;
-          selected[4] = Math.min(selected[4],selected[1]);
-        } else {
-          dates[[0,1,0,0,2,3,4][i]] += change;
-          if (summer(dates[2])) dates[4] = Math.max(2,dates[4]);
-          if (![0,6].includes(day(dates[0]).getUTCDay()))
-            dates[1] = Math.max(morning,Math.min(end-1,dates[1]));
-        }
-        const removed = longStay && dates[4] < 3;
-        reset();
-        if (removed) get('review').textContent = copy[7];
-      };
-    });
-  });
-  for (let i=0;i<7;i++) {
-    get('p'+i).hidden = page !== i;
-    const tab = get('t'+i);
-    tab.className = page === i ? 'on' : '';
-    tab.disabled = busy;
-    tab.onclick = () => {
-      page = i;
-      reset();
-      if (i===4 && state.can_date) action(7);
-    };
-  }
-  get('d3').hidden = !treatment;
-  const useCottage = attached || cottageOnly;
-  if ((discount && cottageOnly) || (discount === 2 && !attached)) discount = 0;
-  if (!useCottage || nights < 3) longStay = false;
-  renderPrices(boundary, useCottage);
-
-  get('save').hidden = boundary || useCottage || !!discount;
-  get('share').hidden = get('save').hidden || !state.qr || selected.join() !== state.sel.join();
-  get('share').disabled = get('save').disabled = busy;
-  get('attach').textContent = attached ? 'Убрать коттедж' : 'Добавить к бане';
-  get('attach').disabled = get('only').disabled = busy;
-  get('only').className = cottageOnly ? 'on' : '';
-  get('apply').hidden = page !== 6 || !state.can_date;
-  get('apply').disabled = busy || sent;
-  get('apply').textContent = reviewed ? 'Отправить' : 'Проверить заявку';
-  get('discountHelp').textContent = copy[0];
-  get('longStay').disabled = busy || !useCottage || nights < 3;
-  get('longStay').className = longStay ? 'on' : '';
-  options(offers,'f',discount,i => discount = i);
-  get('f1').disabled = busy || cottageOnly;
-  get('f2').disabled = busy || !attached || cottageOnly;
-  options(tubs,'c',tub,i => selected[2]=i);
-  options(steam,'r',treatment,i => { selected[3]=i; selected[4]=i ? 1 : 0; });
-  options(choices,'o',null,i => flags ^= 1 << i);
-}
-function cottagePrice(date,nights,party) {
-  const code = Number(state.slots[date-state.day]);
-  if (!code || nights !== (code === 1 ? 1 : 2)) return null;
-  const [base,extra] = prices.cottage.rates[code-1];
-  return base+Math.max(0,party-10)*extra*nights;
-}
-function renderPrices(boundary,useCottage) {
-  const [,,date,party,nights] = dates;
-  const [profile,guests,tub,treatment,participants] = selected;
-  const base = boundary ? null : prices.base[profile];
-  const rent = cottagePrice(date,nights,party);
-  const dog = flags & 1 ? prices.cottage.dog_fee : 0;
-  const bath = [['Баня · '+prices.labels[profile]+' · 3 ч · '+guests+' чел.',base]];
-  const extra = guests-prices.included;
-  if (extra>0) bath.push(['Доплата · '+extra+' чел. · '+money(prices.extra)+' '+copy[4],null]);
-  const tubRow = [tubs[tub]+' · 3 ч',prices.tub[tub]];
-  const steamRow = [steam[treatment]+' · '+participants+' чел. · '+prices.minutes[treatment]+' мин',participants === 1 ? prices.treatment[treatment] : null];
-  const stay = [['Коттедж · '+nights+' ноч. · '+party+' чел.',rent]];
-  if (dog) stay.push(['Собака',dog]);
-  if (flags & 6) stay.push([copy[5],null]);
-  const write = (id,rows) => get(id).textContent = rows.map(([label,value]) =>
-    value === undefined ? label : label+': '+(value === null ? copy[10] : money(value))).join('\n');
-  write('bathPrice',extra>0 ? bath : [...bath,['До 5 гостей включено']]);
-  write('tubPrice',tub ? [tubRow] : [[tubs[0]]]);
-  write('program',treatment ? participants === 1 ? [steamRow] : [steamRow,[money(prices.treatment[treatment])]] : []);
-  write('cottagePrice',[...stay,[copy[1]]]);
-  const rows = cottageOnly ? [] : bath.slice();
-  if (!cottageOnly && tub) rows.push(tubRow);
-  if (!cottageOnly && treatment) rows.push(steamRow);
-  if (discount) rows.push([offers[discount],base === null ? null : -Math.floor(base*prices.discounts[discount]/100)]);
-  if (useCottage) rows.push(...stay);
-  if (longStay) rows.push(['Скидка от 3 суток',null]);
-  const known = rows.reduce((sum,row) => sum+(row[1] || 0),0);
-  rows.push([rows.some(row => row[1] === null) ? copy[8] : copy[9],known]);
-  if (!cottageOnly) rows.push([copy[11],prices.advance]);
-  if (useCottage) rows.push([copy[6]+' 30%'],['Возвратный залог',prices.cottage.deposit+(dog ? prices.cottage.dog_deposit : 0)]);
-  write('price',rows);
-}
-function options(labels, prefix, current, choose) {
-  labels.forEach((_, i) => {
-    const button = get(prefix+i);
-    button.className = (current === null ? flags & 1<<i : current === i) ? 'on' : '';
-    button.disabled = busy;
-    button.onclick = () => { choose(i); reset(); };
-  });
-}
-async function ask(data, accept) {
-  busy = true;
-  render();
-  try {
-    const reply = JSON.parse((await widget.request(data)).result);
-    if (reply.ok) accept(reply);
-    else {
-      reviewed = null;
-      adopt(reply.state);
-      get('review').textContent = reply.message || 'Откройте /start.';
-    }
-  } catch (_) {
-    get('review').textContent = 'Повторите попытку.';
-  } finally {
-    busy = false;
-    render();
-  }
-}
-function action(code) {
-  const fields = [state.s,state.v,...selected,code,state.u].map((n,i) => 'svpgtrqae'[i]+n).join('|');
-  ask(fields+'|n'+nonce(), reply => {
-    adopt(reply.state);
-    if (code===7) get('history').textContent = reply.history || 'Заявок нет.';
-
-  });
-}
-get('save').onclick = () => { reviewed = null; action(1); };
-get('share').onclick = () => action(6);
-get('attach').onclick = () => {
-  const removed = attached && (discount === 2 || longStay);
-  attached = !attached;
-  cottageOnly = false;
-  reset();
-  if (removed) get('review').textContent = copy[2];
-};
-get('only').onclick = () => { attached = false; cottageOnly = !cottageOnly; page = 6; reset(); };
-get('longStay').onclick = () => { longStay = !longStay; reset(); };
-get('apply').onclick = () => {
-  const [bath,slot,cottage,party,nights] = dates;
-  const key = [nonce(),state.u,cottageOnly ? 0 : bath,slot,...selected.slice(1),
-    ...(attached || cottageOnly ? [cottage,party,nights,flags] : [0,0,0,0]),discount,Number(longStay)].join('|');
-  ask(reviewed ? 'b3S'+reviewed : 'b3R'+key, reply => {
-    reviewed = reply.review ? key : null;
-    sent = !!reply.sent;
-    get('review').textContent = reply.review || 'Заявка сохранена';
-    adopt(reply.state);
-  });
-};
-if (widget) {
-  widget.onEvent('chatDataChanged',read);
-  read();
-  widget.ready();
-}
-</script>
-</html>
+<!doctype html><html lang=ru><style>
+*{box-sizing:border-box}html{color-scheme:light dark}body{margin:0;overflow:hidden;font:14px/20px system-ui}
+main{height:540px;padding:12px;display:flex;flex-direction:column;gap:8px;overflow:hidden}.a,header,.b,nav{display:flex;align-items:center;gap:8px}small{font-size:12px;line-height:16px;display:block;opacity:.8}button{font:inherit;color:inherit;padding:8px;border:1px solid transparent;border-radius:8px;background:light-dark(#f7efe7,#272727)}button:disabled{opacity:.4}.h{border-color:currentColor}.g{background:#f1c395;color:#2f2d2a}nav button{flex:1;padding:6px 2px}#p{flex:1;min-height:0}.b{margin:4px 0}.b>span{flex:1}.b b{text-align:center}.c{display:grid;grid-template-columns:1fr 1fr;gap:8px}.c button{text-align:left}.e{display:flex;justify-content:space-between;gap:8px}.e b{white-space:nowrap}#t{font-size:24px;line-height:32px}.f{white-space:pre-line;margin:0}.a button{flex:1}#g{width:100%}[hidden]{display:none}
+</style><main>
+<header><b>Гармония · демо</b></header>
+<nav id=m></nav><nav id=s></nav>
+<div id=h><b id=t></b><small id=i></small></div>
+<section id=p></section><small id=n></small>
+<div id=e class=a></div><button id=g class=g></button>
+</main><script>
+const W=window.TelegramWidget,C=JSON.parse(W.publicData),$=id=>document.getElementById(id),P=C.p;
+let state,d,remote,page=0,part=0,busy=false,reviewed='',review='',sent=0,note='';
+const json=JSON.stringify,stamp=()=>json(d),dirty=()=>!state.full||stamp()!==json(state.d),nonce=()=>Math.random().toString(36).slice(2,10)||'0',money=n=>n===null?'Уточнение':(n/100).toLocaleString('ru-RU')+' ₽';
+const date=n=>new Date(n*86400000).toISOString().slice(0,10),time=n=>String(n>>1).padStart(2,'0')+(n%2?':30':':00');
+function button(label,a,on=false,off=false){return '<button data-a="'+a+'"'+(on?' class=h':'')+(off||busy?' disabled':'')+'>'+label+'</button>';}
+function choose(names,prefix,value){return names.map((name,i)=>button(name,prefix+i,i===value)).join('');}
+function row(label,value,i,low,high){return '<div class=b><span>'+label+'</span>'+button('−','v'+i+':-1',false,d[i]<=low)+'<b>'+value+'</b>'+button('+','v'+i+':1',false,d[i]>=high)+'</div>';}
+function edit(){if(d[0]!==2&&d[11]===2||d[0]===1)d[11]=0;if(!d[0]||d[9]<3)d[12]=0;reviewed=review='';sent=0;note='';render();}
+function adopt(n,force=false){if(!n||state&&n.u<=state.u)return;if(state&&dirty()&&json(n.d)!==stamp()&&!force){remote=n;note=C.x[0];return;}state=n;d=n.d.slice();sent=n.sent||0;remote=null;reviewed=review='';}
+function estimate(){
+const weekend=[0,6].includes(new Date(d[1]*86400000).getUTCDay()),profile=weekend?2:Number(d[2]>=P[5][1]);
+let lines=[],partial=false;const add=(name,value)=>{lines.push([name,value]);if(value===null)partial=true;};
+if(d[0]!==1){add('Баня · 3 ч',!weekend&&d[2]+6>(profile?P[5][2]:P[5][1])?null:P[0][profile]);if(d[3]>P[1])add('Доп. гости',null);if(d[4])add(C.t[d[4]][0],P[2][d[4]]);if(d[5])add(C.r[d[5]][0]+' × '+d[6],d[6]===1?P[3][d[5]]:null);}
+if(d[0]){const code=Number(state.slots[d[7]-state.day]),rate=P[4][0][code-1];add('Коттедж · '+d[9]+' ноч.',code&&d[9]===(code===1?1:2)?rate[0]+Math.max(0,d[8]-10)*rate[1]*d[9]:null);if(d[10]&1)add('Собака',P[4][1]);if(d[10]&6)add('Особое время',null);}
+return {lines,partial,total:lines.reduce((s,x)=>s+(x[1]||0),0)||null};}
+function render(){if(!state)return;
+$('m').innerHTML=choose(['Баня','Коттедж','Вместе'],'m',d[0]);$('s').innerHTML=choose(['1. Визит','2. Дополнения','3. Расчёт'],'p',page);
+const price=estimate(),hasBath=d[0]!==1,hasStay=!!d[0],focus=page===2&&(review||sent);$('h').hidden=!!focus;
+$('t').textContent=money(price.total);$('i').textContent=price.partial?'Учтено · часть цен уточняется':hasBath&&!hasStay?'≈ '+Math.ceil(price.total/(d[3]*100))+' ₽ с гостя':'Предварительно за компанию';
+let body='',extra='';if(d[0]===2&&page<2)body='<nav>'+choose(['Баня','Коттедж'],'c',part)+'</nav>';
+const stay=d[0]===1||d[0]===2&&part===1;
+if(page===0){const i=stay?7:1;body+=row(stay?'Заезд':'Дата бани',date(d[i]),i,state.day,state.day+state.horizon);if(stay)body+=row('Ночей',d[9],9,1,30)+row('Гостей',d[8],8,1,99)+'<small>Заезд 16:00 · выезд 12:00</small>';else body+=row('Время · 3 ч',time(d[2]),2,20,45)+row('Взрослых',d[3],3,2,8);}
+if(page===0){if(!stay)body+='<div class=b>'+choose(['Без скидки','Именинник','Проживание'].slice(0,d[0]===2?3:2),'z',d[11])+'</div>';if(stay)body+=button('Скидка от 3 ночей','long',!!d[12],d[9]<3);}
+if(page===1){if(stay){body+='<div class=c>'+['С собакой','Ранний заезд','Поздний выезд'].map((s,i)=>button(s,'f'+i,!!(d[10]&(1<<i)))).join('')+'</div>';}else{body+='<div class=c>'+C.t.map((x,i)=>button('<b>'+x[0]+'</b><small>'+money(P[2][i])+' '+x[1]+'</small>','t'+i,d[4]===i)).join('')+'</div><div class=b>'+choose(C.r.map(x=>x[0]),'r',d[5])+'</div>';if(d[5])body+='<small>'+C.r[d[5]][1]+' / '+money(P[3][d[5]])+'</small>'+row('Получателей',d[6],6,1,d[3]);}}
+if(page===2){if(sent){body='<h2>Заявка №'+sent+'</h2><p>Запрос сохранён.<br>Доставку и решение смотрите в чате.</p>';extra=button('Статус в чате','status');}
+else if(review){body='<p class=f></p>';extra=button('← Изменить','back');}
+else{body=price.lines.map(x=>'<div class=e><span>'+x[0]+'</span><b>'+money(x[1])+'</b></div>').join('');if(d[11])body+='<small>Баня 15%: '+money(price.lines[0][1]===null?null:-Math.floor(price.lines[0][1]*P[6][d[11]]/100))+C.x[2]+'</small>';if(d[12])body+='<small>Скидка от 3 ночей — на согласовании</small>';body+='<small>'+(hasBath?'Предоплата бани 3 000 ₽. ':'')+(hasStay?'Коттедж: аванс 30%, залог '+money(P[4][3]+(d[10]&1?P[4][2]:0))+'.':'')+'</small>';extra=button('Сохранить','save')+button('Для друзей','share',false,dirty());}}
+$('p').innerHTML=body;if(focus&&!sent)$('p').querySelector('.f').textContent=review;
+if(remote)extra=button('Загрузить','reload')+button('Мой вариант','keep');$('e').innerHTML=extra;
+$('n').textContent=note||((dirty()&&state.qr)?C.x[3]:'');
+$('g').textContent=busy?'Проверяем…':page<2?'Далее →':sent?'Новый расчёт':review?'Отправить заявку':'Проверить заявку';$('g').disabled=busy||!!remote||page===2&&!sent&&!state.can_date;
+document.querySelectorAll('[data-a]').forEach(b=>{b.onclick=()=>run(b.dataset.a);});}
+async function ask(raw,done){busy=true;render();try{const a=JSON.parse((await W.request(raw)).result);if(a.ok)done(a);else{if(a.state)adopt(a.state);note=a.message||'Откройте /start.';}}catch(e){note=C.x[1];}busy=false;render();}
+function visit(op){const key=reviewed||[nonce(),state.u,...d].join('|');ask('b4'+op+key,a=>{if(op==='R'){reviewed=key;review=a.review;}else{adopt(a.state,true);note=op==='D'?'Сохранено.':'';}});}
+function run(a){if(busy)return;
+if(a[0]==='p'){page=+a[1];render();return;}if(a[0]==='c'){part=+a[1];render();return;}
+if(a==='back'){review='';render();return;}if(a==='reload'||a==='keep'){const local=d;adopt(remote,true);if(a==='keep')d=local,sent=0;note='';render();return;}
+if(a==='save'){visit('D');return;}if(a==='share'){visit('C');return;}if(a==='status'){visit('H');return;}
+const before=stamp();if(a[0]==='m')d[0]=+a[1];else if(a[0]==='v'){const [i,n]=a.slice(1).split(':').map(Number);d[i]+=n;}
+else if(a[0]==='t')d[4]=+a[1];else if(a[0]==='r'&&d[5]!==+a[1]){d[5]=+a[1];d[6]=d[5]?1:0;}
+else if(a[0]==='f')d[10]^=1<<+a[1];else if(a[0]==='z')d[11]=+a[1];else if(a==='long')d[12]^=1;
+if(before!==stamp())edit();}
+$('g').onclick=()=>{if(page<2){page++;render();}else if(sent)visit('N');else visit(review?'S':'R');};
+W.onEvent('chatDataChanged',()=>{adopt(JSON.parse(W.chatData));render();});adopt(JSON.parse(W.chatData));render();W.ready();
+</script></html>

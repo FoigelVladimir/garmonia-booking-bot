@@ -64,6 +64,12 @@ class Worker:
                 )
             if cursor.rowcount and job["inquiry_id"] and status != "ready":
                 self.notify(db, job, status)
+            if cursor.rowcount and job["method"] == "sendWidget" and status == "failed":
+                fallback = queue(db, job["epoch"], job["update_id"], "sendMessage", {
+                    "chat_id": job["owner_id"], "text": "Продолжите расчёт обычными кнопками.",
+                    "reply_markup": {"inline_keyboard": [[{"text": "Запись без виджета", "callback_data": "buttons"}]]},
+                }, job["quote_id"])
+                db.execute("UPDATE delivery_jobs SET released=1 WHERE id=?", (fallback,))
         return True
 
     def recover_expired(self, db, now):

@@ -27,6 +27,8 @@ class Repository:
             columns = {row["name"] for row in db.execute("PRAGMA table_info(quote_revisions)")}
             if "visit_start" not in columns:
                 db.execute("ALTER TABLE quote_revisions ADD COLUMN visit_start TEXT")
+            if "visit_draft" not in columns:
+                db.execute("ALTER TABLE quote_revisions ADD COLUMN visit_draft TEXT")
             columns = {row["name"] for row in db.execute("PRAGMA table_info(inquiry_cards)")}
             if "action_key" not in columns:
                 db.execute("ALTER TABLE inquiry_cards ADD COLUMN action_key TEXT")

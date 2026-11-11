@@ -1,9 +1,14 @@
 {
-  "document_status": "design_only_not_implemented",
-  "document_revision": "0.3",
+  "document_status": "implemented_demo",
+  "document_revision": "0.4",
+  "widget_copy": {
+    "t": [["Без чана", ""], ["База", "Вода"], ["Гармония", "Пихта/мята"], ["Бодрость", "Цитрус/хвоя"]],
+    "r": [["Без парения", ""], ["Классика", "Дуб, 15 мин"], ["Детокс", "Мёд, 20 мин"]],
+    "x": ["Выберите версию сметы", "Нет ответа. Проверьте запрос.", " после согласования", "Не сохранено"]
+  },
   "detailed_foundation": "Основа для спецификации демо.md",
-  "schema_version": 1,
-  "price_version": 2,
+  "schema_version": 2,
+  "price_version": 3,
   "widget_index_catalog": {
     "profiles": [
       "demo_wood_weekday_morning",
@@ -65,7 +70,7 @@
   },
   "scope": {
     "bath": "priced_demo",
-    "cottage": "information_and_manual_inquiry_only",
+    "cottage": "supported_seasonal_packages_with_manual_fallback",
     "calendar": "unknown_manual_confirmation",
     "external_booking": "link_only_no_prefill_no_api",
     "payments": "not_collected",

@@ -25,7 +25,10 @@ class QuoteHandlers:
             parts = (callback.get("data") or "").split(":")
             if self.inquiries and parts[0] in ("i", "adm"):
                 return callback_id, self.inquiries.callback(db, ctx, callback)
-            if (len(parts) == 3 and parts[0] == "q" and chat.get("type") == "private"
+            if (parts == ["buttons"] and chat.get("type") == "private"
+                    and callback["from"]["id"] == chat["id"]):
+                outbound = self.quotes.open(db, chat["id"], now)
+            elif (len(parts) == 3 and parts[0] == "q" and chat.get("type") == "private"
                     and callback["from"]["id"] == chat["id"]):
                 if self.inquiries and parts[2] in ("date", "special"):
                     return callback_id, self.inquiries.begin(
@@ -74,7 +77,8 @@ class QuoteHandlers:
             if token:
                 session = db.execute("SELECT * FROM sessions WHERE token=?", (token,)).fetchone()
                 quote_id = session["quote_id"]
-                if self.inquiries and session["observed_revision"] is not None:
+                if (self.inquiries and session["observed_revision"] is not None
+                        and not self.quotes.has_full_visit(db, session["quote_id"], session["observed_revision"])):
                     payload["reply_markup"]["inline_keyboard"].append([{
                         "text": "Уточнить дату и время", "callback_data": f"q:{token}:date",
                     }])
