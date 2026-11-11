@@ -73,11 +73,13 @@ def main():
             return page
 
         def click(page, action):
-            page.locator('[data-a="'+action+'"]').click()
+            page.locator('[data-a="'+action+'"]').first.click()
 
         def fits(page, review=False):
+            assert page.locator('main').bounding_box()['height'] < 600
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             box = page.locator('#g').bounding_box()
-            assert box and box['y'] + box['height'] < (540 if review else 580), box
+            assert box and box['y'] + box['height'] < 600, box
             # Footer position alone must not hide overflow inside the content area.
             overflow = page.locator('#p').evaluate('(e)=>e.scrollHeight-e.clientHeight')
             if overflow > 1:
@@ -96,6 +98,11 @@ def main():
                         page = page_for(h, width, theme)
                         for step in (0, 1, 2):
                             click(page, 'p'+str(step)); fits(page)
+                            if step == 0:
+                                controls = page.locator('.j .b').evaluate_all('rows=>rows.map(r=>[...r.children].slice(1).map(e=>e.getBoundingClientRect().x))')
+                                assert all(row == controls[0] for row in controls), controls
+                            if step == 1 and mode != 1:
+                                click(page, 'k1'); fits(page); click(page, 'k0'); fits(page)
                             if mode == 2 and step < 2:
                                 click(page, 'c1'); fits(page); click(page, 'c0'); fits(page)
                         click(page, 'p2'); click(page, 'save')
@@ -113,17 +120,17 @@ def main():
                         click(page, 'p0'); click(page, 'p2')
                         expect(page.locator('[data-a=back]')).to_be_visible()
                         page.locator('#g').click()
-                        expect(page.locator('#p')).to_contain_text('Заявка №')
+                        expect(page.locator('#p')).to_contain_text('Ответьте на вопросы')
                         click(page, 'p0'); click(page, 'p2')
-                        expect(page.locator('#p')).to_contain_text('Заявка №')
+                        expect(page.locator('#p')).to_contain_text('Ответьте на вопросы')
                         fits(page)
                         page.close()
-                    print(f'PASS: {width}px {theme}: mode {mode}, review, sent state, date dirty check')
+                    print(f'PASS: {width}px {theme}: mode {mode}, review, contact prompt, date dirty check, aligned controls')
         with tempfile.TemporaryDirectory() as td:
             h = Harness(td)
             page = page_for(h)
             expect(page.locator('#t')).to_have_text('9 000 ₽')
-            expect(page.locator('#i')).to_contain_text('1800')
+            assert '1800' in ''.join(page.locator('#i').inner_text().split())
             click(page, 'p1'); click(page, 't2')
             # A server push of a different draft must not destroy the local tub choice.
             push = h.state(); push['u'] += 1

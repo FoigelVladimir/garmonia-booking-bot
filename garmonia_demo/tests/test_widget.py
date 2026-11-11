@@ -36,7 +36,7 @@ class WidgetTests(unittest.TestCase):
         self.assertIn("#p nav{margin-bottom:8px}", source)
         self.assertIn('id=rulesBtn', source)
         self.assertIn("Правила бани", source)
-        self.assertIn("#rulesBtn{padding:4px 10px;font-size:12px;flex:0 0 auto}", source)
+        self.assertIn("grid-template-columns:minmax(0,1fr) 28px 96px 28px", source)
         node_script = """
         const fs = require('fs');
         const vm = require('vm');
