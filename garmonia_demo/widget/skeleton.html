@@ -1,6 +1,6 @@
 <!doctype html><html lang=ru><style>
 *{box-sizing:border-box}html{color-scheme:light dark}body{margin:0;overflow:hidden;font:14px/20px system-ui}
-main{height:540px;padding:12px;display:flex;flex-direction:column;gap:8px;overflow:hidden}.a,header,.b,nav{display:flex;align-items:center;gap:8px}small{font-size:12px;line-height:16px;display:block;opacity:.8}button{font:inherit;color:inherit;padding:8px;border:1px solid transparent;border-radius:8px;background:light-dark(#f7efe7,#272727)}button:disabled{opacity:.4}.h{border-color:currentColor}.g{background:#f1c395;color:#2f2d2a}nav button{flex:1;padding:6px 2px}#p{flex:1;min-height:0}.b{margin:4px 0}.b>span{flex:1}.b b{text-align:center}.c{display:grid;grid-template-columns:1fr 1fr;gap:8px}.c button{text-align:left}.e{display:flex;justify-content:space-between;gap:8px}.e b{white-space:nowrap}#t{font-size:24px;line-height:32px}.f{white-space:pre-line;margin:0}.a button{flex:1}#g{width:100%}[hidden]{display:none}
+main{height:540px;padding:12px;display:flex;flex-direction:column;gap:8px;overflow:hidden}.a,header,.b,nav{display:flex;align-items:center;gap:8px}small{font-size:12px;line-height:16px;display:block;opacity:.8}button{font:inherit;color:inherit;padding:8px;border:1px solid #0000;border-radius:8px;background:light-dark(#f7efe7,#272727)}button:disabled{opacity:.4}.h{border-color:currentColor}.g{background:#f1c395;color:#2f2d2a}nav button{flex:1;padding:6px 2px}#p{flex:1;min-height:0}.b{margin:4px 0}.b span{flex:1}.b b{text-align:center}.c{display:grid;grid-template-columns:1fr 1fr;gap:8px}.c button{text-align:left}.e{display:flex;justify-content:space-between;gap:8px}.e b{white-space:nowrap}#t{font-size:24px;line-height:32px}.f{white-space:pre-line;margin:0}.a button{flex:1}#g{width:100%}[hidden]{display:none}
 </style><main>
 <header><b>Гармония · демо</b></header>
 <nav id=m></nav><nav id=s></nav>
@@ -10,45 +10,55 @@ main{height:540px;padding:12px;display:flex;flex-direction:column;gap:8px;overfl
 </main><script>
 const W=window.TelegramWidget,C=JSON.parse(W.publicData),$=id=>document.getElementById(id),P=C.p;
 let state,d,remote,page=0,part=0,busy=false,reviewed='',review='',sent=0,note='';
-const json=JSON.stringify,stamp=()=>json(d),dirty=()=>!state.full||stamp()!==json(state.d),nonce=()=>Math.random().toString(36).slice(2,10)||'0',money=n=>n===null?'Уточнение':(n/100).toLocaleString('ru-RU')+' ₽';
+const json=JSON.stringify,stamp=()=>json(d),dirty=()=>!state.full||stamp()!==json(state.d),nonce=()=>Math.random().toString(36).slice(2,10)||'0',money=n=>(n/100).toLocaleString('ru-RU')+' ₽';
 const date=n=>new Date(n*86400000).toISOString().slice(0,10),time=n=>String(n>>1).padStart(2,'0')+(n%2?':30':':00');
-function button(label,a,on=false,off=false){return '<button data-a="'+a+'"'+(on?' class=h':'')+(off||busy?' disabled':'')+'>'+label+'</button>';}
-function choose(names,prefix,value){return names.map((name,i)=>button(name,prefix+i,i===value)).join('');}
-function row(label,value,i,low,high){return '<div class=b><span>'+label+'</span>'+button('−','v'+i+':-1',false,d[i]<=low)+'<b>'+value+'</b>'+button('+','v'+i+':1',false,d[i]>=high)+'</div>';}
-function edit(){if(d[0]!==2&&d[11]===2||d[0]===1)d[11]=0;if(!d[0]||d[9]<3)d[12]=0;reviewed=review='';sent=0;note='';render();}
-function adopt(n,force=false){if(!n||state&&n.u<=state.u)return;if(state&&dirty()&&json(n.d)!==stamp()&&!force){remote=n;note=C.x[0];return;}state=n;d=n.d.slice();sent=n.sent||0;remote=null;reviewed=review='';}
+const button=(t,a,on=0,off=0)=>'<button data-a="'+a+'"'+(on?' class=h':'')+(off||busy?' disabled':'')+'>'+t+'</button>';
+const choose=(names,p,v)=>names.map((n,i)=>button(n,p+i,i===v)).join('');
+const row=(l,v,i,low,high)=>'<div class=b><span>'+l+'</span>'+button('−','v'+i+':-1',0,d[i]<=low)+'<b>'+v+'</b>'+button('+','v'+i+':1',0,d[i]>=high)+'</div>';
+function edit(){if(d[0]===1)d[11]=0;d[12]=+(d[0]&&d[9]>=3);part=+(d[0]===1);reviewed=review='';sent=note='';render();}
+function adopt(n,force=false){if(!n||state&&n.u<=state.u)return;if(state&&dirty()&&json(n.d)!==stamp()&&!force){remote=n;note=C.x[0];return;}state=n;d=[...n.d,3].slice(0,14);sent=n.sent||0;remote=reviewed=review='';}
 function estimate(){
-const weekend=[0,6].includes(new Date(d[1]*86400000).getUTCDay()),profile=weekend?2:Number(d[2]>=P[5][1]);
-let lines=[];const add=(name,value)=>{if(value)lines.push([name,value]);};
-if(d[0]!==1){add('Баня · 3 ч',P[0][profile]);if(d[3]>P[1])add('Доп. гости',(d[3]-P[1])*50000);if(d[4])add(C.t[d[4]][0],P[2][d[4]]);if(d[5])add(C.r[d[5]][0]+' × '+d[6],d[6]*P[3][d[5]]);}
-if(d[0]){const code=Number(state.slots[d[7]-state.day])||1,rate=P[4][0][code-1];const base=code===1?rate[0]:Math.floor(rate[0]/2);add('Коттедж · '+d[9]+' ноч.',base*d[9]+Math.max(0,d[8]-10)*rate[1]*d[9]);if(d[10]&1)add('Собака',P[4][1]);}
-return {lines,partial:false,total:lines.reduce((s,x)=>s+(x[1]||0),0)||null};}
+const weekend=[0,6].includes(new Date(d[1]*86400000).getUTCDay()),profile=weekend?2:+(d[2]>=P[5][1]),hours=d[13]||3;
+let lines=[];const add=(n,v)=>{if(v)lines.push([n,v]);};
+let bath=d[0]===1?0:(P[0][profile]/3)*hours,rent=0;
+if(bath){add('Баня · '+hours+' ч',bath);if(d[3]>P[1])add('Доп. гости',(d[3]-P[1])*50000);if(d[4])add(C.t[d[4]][0],P[2][d[4]]);if(d[5])add(C.r[d[5]][0]+' × '+d[6],d[6]*P[3][d[5]]);}
+if(d[0]){const c=+state.slots[d[7]-state.day]||1,r=P[4][0][c-1];rent=(c===1?r[0]:r[0]/2|0)*d[9]+Math.max(0,d[8]-10)*r[1]*d[9];add('Коттедж · '+d[9]+' ноч.',rent);if(d[10]&1)add('Собака',P[4][1]);}
+if(bath){if(hours>=5)add('От 5 ч 10%',-bath*.1|0);if(d[0]===2&&d[7]<=d[1]&&d[1]<=d[7]+d[9])add('Коттедж + баня 15%',-bath*.15|0);if(d[11]===1)add('Именинник 15%',-bath*.15|0);}
+if(rent&&d[9]>=3)add('От 3 ночей 10%',-rent*.1|0);
+const total=lines.reduce((s,x)=>s+(x[1]||0),0);
+return {lines,partial:false,total:Math.max(0,total)||null};}
 function render(){if(!state)return;
-$('m').innerHTML=choose(['Баня','Коттедж','Вместе'],'m',d[0]);$('s').innerHTML=choose(['1. Визит','2. Дополнения','3. Расчёт'],'p',page);
-const price=estimate(),hasBath=d[0]!==1,hasStay=!!d[0],focus=page===2&&(review||sent);$('h').hidden=!!focus;
+const hasBath=d[0]!==1,hasStay=!!d[0],focus=page===2&&(review||sent);$('h').hidden=!!focus;
+$('m').innerHTML=button((hasBath?'✓ ':'')+'Баня','m0',hasBath)+button((hasStay?'✓ ':'')+'Коттедж','m1',hasStay);
+$('s').innerHTML=choose(['1. Визит','2. Дополнения','3. Расчёт'],'p',page);
+const price=estimate();
 $('t').textContent=money(price.total);$('i').textContent=hasBath&&!hasStay?'≈ '+Math.ceil(price.total/(d[3]*100))+' ₽ с гостя':'Предварительно за компанию';
 let body='',extra='';if(d[0]===2&&page<2)body='<nav>'+choose(['Баня','Коттедж'],'c',part)+'</nav>';
 const stay=d[0]===1||d[0]===2&&part===1;
-if(page===0){const i=stay?7:1;body+=row(stay?'Заезд':'Дата бани',date(d[i]),i,state.day,state.day+state.horizon);if(stay)body+=row('Ночей',d[9],9,1,30)+row('Гостей',d[8],8,1,99)+'<small>Заезд 16:00 · выезд 12:00</small>';else body+=row('Время · 3 ч',time(d[2]),2,20,45)+row('Взрослых',d[3],3,2,8);}
-if(page===0){if(!stay)body+='<div class=b>'+choose(['Без скидки','Именинник','Проживание'].slice(0,d[0]===2?3:2),'z',d[11])+'</div>';if(stay)body+=button('Скидка от 3 ночей','long',!!d[12],d[9]<3);}
-if(page===1){if(stay){body+='<div class=c>'+['С собакой','Ранний заезд','Поздний выезд'].map((s,i)=>button(s,'f'+i,!!(d[10]&(1<<i)))).join('')+'</div>';}else{body+='<div class=c>'+C.t.map((x,i)=>button('<b>'+x[0]+'</b><small>'+money(P[2][i])+' '+x[1]+'</small>','t'+i,d[4]===i)).join('')+'</div><div class=b>'+choose(C.r.map(x=>x[0]),'r',d[5])+'</div>';if(d[5])body+='<small>'+C.r[d[5]][1]+' / '+money(P[3][d[5]])+'</small>'+row('Получателей',d[6],6,1,d[3]);}}
-if(page===2){if(sent){body='<h2>Заявка №'+sent+'</h2><p>Запрос сохранён.<br>Доставку и решение смотрите в чате.</p>';extra=button('Статус в чате','status');}
+if(page===0){if(stay)body+=row('Заезд',date(d[7]),7,state.day,state.day+state.horizon)+row('Ночей',d[9],9,1,30)+row('Гостей',d[8],8,1,99)+'<small>Заезд 16:00 · выезд 12:00</small>';
+else body+=row('Дата бани',date(d[1]),1,state.day,state.day+state.horizon)+row('Часов',(d[13]||3)+' ч',13,3,8)+row('Время старта',time(d[2]),2,20,45)+row('Взрослых',d[3],3,2,8)+button('🎂 Именинник −15%','z1',d[11]===1);}
+if(page===1){if(stay)body+='<div class=c>'+['С собакой','Ранний заезд','Поздний выезд'].map((s,i)=>button(s,'f'+i,d[10]>>i&1)).join('')+'</div>';
+else{body+='<div class=c>'+C.t.map((x,i)=>button('<b>'+x[0]+'</b><small>'+money(P[2][i])+' '+x[1]+'</small>','t'+i,d[4]===i)).join('')+'</div><div class=b>'+choose(C.r.map(x=>x[0]),'r',d[5])+'</div>';if(d[5])body+='<small>'+C.r[d[5]][1]+' / '+money(P[3][d[5]])+'</small>'+row('Получателей',d[6],6,1,d[3]);}}
+if(page===2){if(sent){body='<h2>Заявка №'+sent+'</h2><p>Запрос сохранён.</p>';extra=button('Статус в чате','status');}
 else if(review){body='<p class=f></p>';extra=button('← Изменить','back');}
-else{body=price.lines.map(x=>'<div class=e><span>'+x[0]+'</span><b>'+money(x[1])+'</b></div>').join('');if(d[11])body+='<small>Баня 15%: -'+money(Math.floor(price.lines[0][1]*P[6][d[11]]/100))+'</small>';if(d[12])body+='<small>Скидка от 3 ночей — на согласовании</small>';body+='<small>'+(hasBath?'Предоплата бани 3 000 ₽. ':'')+(hasStay?'Коттедж: аванс 30%, залог '+money(P[4][3]+(d[10]&1?P[4][2]:0))+'.':'')+'</small>';body+='<small>Расчёт является предварительным. После отправки заявка будет дополнительно уточняться у менеджера.</small>';extra=button('Сохранить','save')+button('Для друзей','share',false,dirty());}}
+else{body='<div class=a>'+button('✏️ Визит','p0')+button('✏️ Допы','p1')+'</div>'+price.lines.map(x=>'<div class=e><span>'+x[0]+'</span><b>'+money(x[1])+'</b></div>').join('')+'<div class="e b"><span>Итог</span><b>'+money(price.total)+'</b></div><small>'+(hasBath?'Аванс 3 000 ₽. ':'')+(hasStay?'Залог '+money(P[4][3]+(d[10]&1&&P[4][2])):'')+'</small><small>Расчёт является предварительным. После отправки заявка будет дополнительно уточняться у менеджера.</small>';extra=button('Сохранить','save')+button('Для друзей','share',0,dirty());}}
 $('p').innerHTML=body;if(focus&&!sent)$('p').querySelector('.f').textContent=review;
 if(remote)extra=button('Загрузить','reload')+button('Мой вариант','keep');$('e').innerHTML=extra;
 $('n').textContent=note||((dirty()&&state.qr)?C.x[3]:'');
-$('g').textContent=busy?'Проверяем…':page<2?'Далее →':sent?'Новый расчёт':review?'Отправить заявку':'Проверить заявку';$('g').disabled=busy||!!remote||page===2&&!sent&&!state.can_date;
+$('g').textContent=busy?'Проверяем…':page<2?'Далее →':sent?'Новый расчёт':review?'Отправить менеджеру':'Проверить заявку';$('g').disabled=busy||!!remote||page===2&&!sent&&!state.can_date;
 document.querySelectorAll('[data-a]').forEach(b=>{b.onclick=()=>run(b.dataset.a);});}
 async function ask(raw,done){busy=true;render();try{const a=JSON.parse((await W.request(raw)).result);if(a.ok)done(a);else{if(a.state)adopt(a.state);note=a.message||'Откройте /start.';}}catch(e){note=C.x[1];}busy=false;render();}
-function visit(op){const key=reviewed||[nonce(),state.u,...d].join('|');ask('b4'+op+key,a=>{if(op==='R'){reviewed=key;review=a.review;}else if(op==='S'&&a.review){review=a.review;}else{adopt(a.state,true);note=op==='D'?'Сохранено.':'';}});}
+function visit(op){const key=reviewed||[nonce(),state.u,...d].join('|');ask('b4'+op+key,a=>{if(a.review){if(op==='R')reviewed=key;review=a.review;}else{adopt(a.state,true);note=op==='D'?'Сохранено.':'';}});}
 function run(a){if(busy)return;
 if(a[0]==='p'){page=+a[1];render();return;}if(a[0]==='c'){part=+a[1];render();return;}
 if(a==='back'){review='';render();return;}if(a==='reload'||a==='keep'){const local=d;adopt(remote,true);if(a==='keep')d=local,sent=0;note='';render();return;}
 if(a==='save'){visit('D');return;}if(a==='share'){visit('C');return;}if(a==='status'){visit('H');return;}
-const before=stamp();if(a[0]==='m')d[0]=+a[1];else if(a[0]==='v'){const [i,n]=a.slice(1).split(':').map(Number);d[i]+=n;}
+const before=stamp(),hasBath=d[0]!==1,hasStay=!!d[0];
+if(a==='m0')d[0]=hasBath?(hasStay?1:0):2;
+else if(a==='m1')d[0]=hasStay?(hasBath?0:1):2;
+else if(a[0]==='v'){const [i,n]=a.slice(1).split(':').map(Number);d[i]+=n;}
 else if(a[0]==='t')d[4]=+a[1];else if(a[0]==='r'&&d[5]!==+a[1]){d[5]=+a[1];d[6]=d[5]?1:0;}
-else if(a[0]==='f')d[10]^=1<<+a[1];else if(a[0]==='z')d[11]=+a[1];else if(a==='long')d[12]^=1;
+else if(a[0]==='f')d[10]^=1<<+a[1];else if(a==='z1')d[11]=d[11]===1?0:1;
 if(before!==stamp())edit();}
 $('g').onclick=()=>{if(page<2){page++;render();}else if(sent)visit('N');else visit(review?'S':'R');};
 W.onEvent('chatDataChanged',()=>{adopt(JSON.parse(W.chatData));render();});adopt(JSON.parse(W.chatData));render();W.ready();

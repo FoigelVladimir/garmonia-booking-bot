@@ -51,7 +51,7 @@ def parse_day(text, today, horizon):
     return day
 
 
-def estimate_date(quotes, text, selection, now, *, product="bath", details=""):
+def estimate_date(quotes, text, selection, now, *, product="bath", details="", hours=3):
     match = re.fullmatch(rf"({DATE}|сегодня|завтра)\s+(\d{{1,2}}[:.]\d{{2}})(?:\s+(.{{1,250}}))?",
                          text.strip(), re.IGNORECASE)
     if not match:
@@ -81,7 +81,7 @@ def estimate_date(quotes, text, selection, now, *, product="bath", details=""):
         if not morning <= minute < end:
             raise ValueError("Выберите желаемое время с 10:00 до 23:00 в будний день.")
         selected[0] = int(minute >= afternoon)
-    price = calculate(quotes.terms, selected)
+    price = calculate(quotes.terms, selected, hours=hours)
     if note:
         price = manual_estimate([None, *price["lines"][1:]], ["special_conditions", *price["reasons"]])
     return {"start": start.isoformat(), "note": note, "selection": selected, "price": price,
@@ -494,8 +494,13 @@ class Inquiries:
         return ""
 
     def widget_visit(self, db, ctx, chat, quote_id, revision, fields, review=None, *, draft=None, save_only=False):
-        (bath_day, slot, guests, tub, treatment, recipients, cottage_day, party, nights,
-         flags, bath_discount, cottage_discount) = fields
+        if len(fields) == 12:
+            (bath_day, slot, guests, tub, treatment, recipients, cottage_day, party, nights,
+             flags, bath_discount, cottage_discount) = fields
+            hours = 3
+        else:
+            (bath_day, slot, guests, tub, treatment, recipients, cottage_day, party, nights,
+             flags, bath_discount, cottage_discount, hours) = fields
         if bath_discount is None:
             bath_discount = 2 if bath_day and cottage_day else 0
         if (bath_discount and not bath_day) or (bath_discount == 2 and not cottage_day):
@@ -534,7 +539,7 @@ class Inquiries:
             if not 0 <= slot <= 47:
                 raise ValueError("Выберите желаемое время бани.")
             clock = f"{slot // 2:02d}:{slot % 2 * 30:02d}"
-            snapshot = estimate_date(self.quotes, f"{day} {clock}", selection, now)
+            snapshot = estimate_date(self.quotes, f"{day} {clock}", selection, now, hours=hours)
         elif cottage:
             check_in = datetime.fromisoformat(f"{cottage['day']}T{cottage['check_in']}")
             snapshot = {"start": check_in.replace(tzinfo=self.quotes.timezone).isoformat(), "note": "",
@@ -546,18 +551,56 @@ class Inquiries:
             snapshot["cottage"] = cottage
         if draft is not None:
             snapshot["mode"] = draft[0]
+        snapshot["hours"] = hours
         snapshot["discounts"] = {}
-        if bath_discount:
-            base = snapshot["price"]["lines"][0]
-            percent = self.quotes.terms["discounts"][bath_discount]
+        base = snapshot["price"]["lines"][0] if bath_day else 0
+
+        combo_applies = False
+        if bath_day and cottage:
+            cottage_start = requested_day(cottage_day)
+            bath_date = requested_day(bath_day)
+            if cottage_start <= bath_date <= cottage_start + timedelta(days=nights):
+                combo_applies = True
+
+        if bath_discount == 1:
             snapshot["discounts"]["bath"] = {
-                "label": "День рождения" if bath_discount == 1 else "Коттедж + баня",
-                "percent": percent, "amount": None if base is None else base * percent // 100,
-                "status": "pending", "document": bath_discount == 1,
+                "label": "День рождения",
+                "percent": 15,
+                "amount": None if base is None else base * 15 // 100,
+                "status": "pending",
+                "document": True,
             }
-        if cottage_discount:
+            if combo_applies and base:
+                snapshot["discounts"]["combo"] = {
+                    "label": "Коттедж + баня",
+                    "percent": 15,
+                    "amount": base * 15 // 100,
+                    "status": "pending",
+                }
+        elif combo_applies or bath_discount == 2:
+            snapshot["discounts"]["bath"] = {
+                "label": "Коттедж + баня",
+                "percent": 15,
+                "amount": None if base is None else base * 15 // 100,
+                "status": "pending",
+                "document": False,
+            }
+
+        if bath_day and hours >= 5 and base:
+            snapshot["discounts"]["multi_hour"] = {
+                "label": "Скидка от 5 часов",
+                "percent": 10,
+                "amount": base * 10 // 100,
+                "status": "pending",
+            }
+
+        if cottage and (cottage_discount or nights >= 3):
+            rent = cottage.get("rent")
             snapshot["discounts"]["cottage"] = {
-                "label": "Коттедж от 3 суток", "amount": None, "status": "pending",
+                "label": "Коттедж от 3 суток",
+                "percent": 10,
+                "amount": None if rent is None else rent * 10 // 100,
+                "status": "pending",
             }
         if save_only:
             revision = self.quotes.save(db, quote_id, revision, snapshot["selection"], now,
@@ -636,7 +679,8 @@ class Inquiries:
         if "cottage" not in snapshot["price"]["reasons"]:
             start = datetime.fromisoformat(snapshot["start"])
             _, guests, tub, treatment, recipients = snapshot["selection"]
-            lines.append(f"Баня {start:%d.%m %H:%M} · {guests} чел.")
+            hours = snapshot.get("hours", 3)
+            lines.append(f"Баня {start:%d.%m %H:%M} · {hours} ч · {guests} чел.")
             if tub or treatment:
                 lines.append(f"{TUBS[tub]} · {TREATMENTS[treatment]} × {recipients}" if treatment else f"Чан: {TUBS[tub]}")
         if cottage := snapshot.get("cottage"):
@@ -663,13 +707,14 @@ class Inquiries:
         if "cottage" not in price["reasons"]:
             _, guests, tub, treatment, recipients = snapshot["selection"]
             base, extra, tub_price, steam_price = price["lines"]
-            lines.append(f"♨️ Баня · {date_label(snapshot)} · {guests} чел. · 3 ч")
+            hours = snapshot.get("hours", 3)
+            lines.append(f"♨️ Баня · {date_label(snapshot)} · {guests} чел. · {hours} ч")
             if base is not None:
                 lines.append(f"Аренда: {rubles(base)}")
             if extra:
                 lines.append(f"Доплата за {guests - 5} гост.: {rubles(extra)}")
             if tub and tub_price is not None:
-                lines.append(f"Чан «{TUBS[tub]}» · 3 ч: {rubles(tub_price)}")
+                lines.append(f"Чан «{TUBS[tub]}» · {hours} ч: {rubles(tub_price)}")
             if treatment:
                 steam_cost = rubles(steam_price) if steam_price is not None else ""
                 cost_suffix = f" · {steam_cost}" if steam_cost else ""

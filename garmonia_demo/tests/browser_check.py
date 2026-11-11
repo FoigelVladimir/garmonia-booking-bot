@@ -55,7 +55,7 @@ def main():
     html, sizes = render_widget()
     assert sizes['zlib'] <= 3500 and sizes['public_data'] <= 700 and sizes['chat_data_fixture'] <= 750
     day = lambda s: (date.fromisoformat(s) - date(1970, 1, 1)).days
-    maximum = [2, day('2026-11-14'), 45, 8, 3, 2, 8, day('2026-11-13'), 99, 30, 7, 1, 1]
+    maximum = [2, day('2026-11-14'), 45, 8, 3, 2, 8, day('2026-11-13'), 99, 30, 7, 1, 1, 8]
     errors = []
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -160,7 +160,7 @@ def main():
         page.route('**/*', serve_local)
         page.goto('http://audit.local/widget/emulator.html')
         frame = page.frame_locator('#widget')
-        expect(frame.locator('#m')).to_contain_text('Вместе')
+        expect(frame.locator('#m')).to_contain_text('Баня')
         frame.locator('[data-a=p2]').click()
         frame.locator('#g').click()
         expect(frame.locator('[data-a=back]')).to_be_visible()

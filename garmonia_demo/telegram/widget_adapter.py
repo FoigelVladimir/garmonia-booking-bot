@@ -22,7 +22,7 @@ BOOKING = re.compile(
 )
 VISIT = re.compile(r"b4([RSDCHN])([A-Za-z0-9]{1,8})\|([0-9]{1,9})\|([0-2])"
                    r"\|([0-9]{1,5})\|([0-9]{1,2})\|([2-8])\|([0-3])\|([0-2])\|([0-8])"
-                   r"\|([0-9]{1,5})\|([0-9]{1,2})\|([0-9]{1,2})\|([0-7])\|([0-2])\|([01])", re.ASCII)
+                   r"\|([0-9]{1,5})\|([0-9]{1,2})\|([0-9]{1,2})\|([0-7])\|([0-2])\|([01])(?:\|([3-8]))?", re.ASCII)
 
 
 def queue(db, epoch, update_id, method, payload, quote_id, token=None):
@@ -301,6 +301,8 @@ class WidgetAdapter:
                 return self.error("invalid")
             review = json.loads(prepared["answer"])
         fields = tuple(int(value) if value is not None else None for value in fields)
+        if len(fields) == 14 and fields[-1] is None:
+            fields = fields[:-1]
         try:
             draft = VisitDraft.parse(fields).vector() if complete else None
             if complete and operation in ("C", "H", "N"):

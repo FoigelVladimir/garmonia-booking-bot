@@ -16,6 +16,7 @@ def price_terms(catalog):
     hours = catalog["visit"]["hours"]
     return {
         "base": [hours * item["hourly_amount"] for item in catalog["tariff_profiles"]],
+        "hourly": [item["hourly_amount"] for item in catalog["tariff_profiles"]],
         "included": catalog["guest_pricing"]["included_paying_guests"],
         "extra": catalog["guest_pricing"]["extra_guest_amount"],
         "tub": [item["amount"] for item in catalog["tubs"]],
@@ -31,10 +32,10 @@ def price_terms(catalog):
     }
 
 
-def calculate(terms, selection):
+def calculate(terms, selection, hours=3):
     """Return money in kopecks and the approximate share in whole rubles."""
     profile, guests, tub, treatment, recipients = selection
-    if any(type(value) is not int for value in selection):
+    if any(type(value) is not int for value in selection) or not isinstance(hours, int):
         raise ValueError("Selection requires integer codes")
     if not (
         0 <= profile < len(terms["base"])
@@ -43,13 +44,16 @@ def calculate(terms, selection):
         and 0 <= treatment < len(terms["treatment"])
         and 0 <= recipients <= guests
         and (treatment == 0) == (recipients == 0)
+        and 3 <= hours <= 8
     ):
         raise ValueError("Selection is outside the demo catalog")
 
     extra_fee = max(0, guests - terms["included"]) * terms["extra"]
     treatment_fee = recipients * terms["treatment"][treatment]
+    hourly = terms["base"][profile] // 3
+    base = hourly * hours
     lines = [
-        terms["base"][profile],
+        base,
         extra_fee,
         terms["tub"][tub],
         treatment_fee,

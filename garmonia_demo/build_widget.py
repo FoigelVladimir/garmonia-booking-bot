@@ -69,7 +69,7 @@ def render_widget(template_name="widget/skeleton.html"):
     state = {
         "s": 99, "v": 999999999, "u": 999999999, "qid": "9223372036854775807",
         "qr": 999999999, "sel": selection, "exp": 9999999999, "status": "saved",
-        "d": [2,99999,47,8,3,2,8,99999,99,30,7,2,1], "full": True, "sent": 9223372036854775807,
+        "d": [2,99999,47,8,3,2,8,99999,99,30,7,2,1,8], "full": True, "sent": 9223372036854775807,
         "slots": "3" * (defaults["date_horizon_days"] + 1), "day": 99999, "horizon": defaults["date_horizon_days"],
         "price": "reprice_required", "can_date": False, "offer": 999999999,
         **calculate(terms, selection),
@@ -80,7 +80,7 @@ def render_widget(template_name="widget/skeleton.html"):
         "request_fixture": max(len(request.encode()) for request in (
             defaults["maximum_client_request_example"],
             "b2SZZZZZZZZ|999999999|99999|47|8|3|2|8|99999|99|30|7|2|1",
-            "b4SZZZZZZZZ|999999999|2|99999|47|8|3|2|8|99999|99|30|7|2|1",
+            "b4SZZZZZZZZ|999999999|2|99999|47|8|3|2|8|99999|99|30|7|2|1|8",
         )),
         "answer_fixture": max(len(compact(reply).encode()) for reply in (
             {"ok": 1, "state": state, "sent": 9223372036854775807},

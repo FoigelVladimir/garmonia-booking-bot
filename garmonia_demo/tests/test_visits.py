@@ -25,7 +25,7 @@ class VisitTests(unittest.TestCase):
         self.widget = WidgetAdapter(self.quotes, '<html>', self.inquiries)
         self.day = lambda value: (date.fromisoformat(value) - date(1970, 1, 1)).days
         self.draft = [2, self.day('2026-11-14'), 38, 5, 2, 1, 1,
-                      self.day('2026-11-13'), 10, 2, 0, 2, 0]
+                      self.day('2026-11-13'), 10, 2, 0, 2, 0, 3]
         self.open(1)
 
     def open(self, message):
