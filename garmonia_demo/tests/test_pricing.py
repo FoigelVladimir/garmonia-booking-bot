@@ -28,10 +28,11 @@ class PricingTests(unittest.TestCase):
                 self.assertEqual(quote["pp"], example["expected_split_rubles"])
                 self.assertEqual(quote["rem"], example["expected_remaining_service_payment"])
 
-    def test_sixth_guest_requires_manual_price_confirmation(self):
+    def test_extra_guests_are_calculated_numerically(self):
         terms = price_terms(load_catalog())
         self.assertEqual(calculate(terms, [0, 5, 0, 0, 0])["lines"][1], 0)
-        self.assertEqual(calculate(terms, [0, 6, 0, 0, 0])["reasons"], ["extra_guests"])
+        self.assertEqual(calculate(terms, [0, 6, 0, 0, 0])["lines"][1], 50000)
+        self.assertEqual(calculate(terms, [0, 6, 0, 0, 0])["reasons"], [])
 
     def test_invalid_selections_are_rejected(self):
         terms = price_terms(load_catalog())
@@ -53,8 +54,8 @@ class PricingTests(unittest.TestCase):
             ("2026-11-12", 1, 12, 2400000),
             ("2026-11-13", 2, 10, 5500000),
             ("2026-11-14", 2, 10, 5500000),
-            ("2026-11-13", 3, 10, None),
-            ("2026-08-31", 2, 10, None),
+            ("2026-11-13", 3, 10, 8250000),
+            ("2026-08-31", 2, 10, 4000000),
         )
         for day, nights, guests, expected in cases:
             with self.subTest(day=day, nights=nights):

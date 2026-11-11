@@ -46,15 +46,14 @@ def calculate(terms, selection):
     ):
         raise ValueError("Selection is outside the demo catalog")
 
+    extra_fee = max(0, guests - terms["included"]) * terms["extra"]
+    treatment_fee = recipients * terms["treatment"][treatment]
     lines = [
         terms["base"][profile],
-        None if guests > terms["included"] else 0,
+        extra_fee,
         terms["tub"][tub],
-        None if recipients > 1 else terms["treatment"][treatment],
+        treatment_fee,
     ]
-    reasons = [name for line, name in zip(lines, ("", "extra_guests", "", "treatment")) if line is None]
-    if reasons:
-        return manual_estimate(lines, reasons)
     total = sum(lines)
     divisor = 100 * guests
     return {
@@ -74,21 +73,17 @@ def manual_estimate(lines, reasons):
     return {"lines": list(lines), "tot": None, "pp": None, "rem": None,
             "reasons": list(reasons)}
 
-def cottage_package(check_in, nights):
-    summer = 6 <= check_in.month <= 8
-    last_night = check_in + timedelta(days=nights - 1)
-    if summer != (6 <= last_night.month <= 8):
-        return None
+def cottage_tier(check_in):
     weekday = check_in.weekday()
-    if nights == 2 and weekday in (4, 5):
-        package = "weekend"
-    elif nights == 2 and summer and weekday <= 2:
-        package = "summer_weekday"
-    elif nights == 1 and not summer and weekday <= 3:
-        package = "winter_weekday"
-    else:
-        return None
-    return package
+    if weekday in (4, 5):
+        return "weekend"
+    if 6 <= check_in.month <= 8:
+        return "summer_weekday"
+    return "winter_weekday"
+
+
+def cottage_package(check_in, nights=1):
+    return cottage_tier(check_in)
 
 
 COTTAGE_PACKAGES = ("winter_weekday", "summer_weekday", "weekend")
@@ -98,17 +93,17 @@ def cottage_calendar(today, horizon):
     slots = []
     for offset in range(horizon + 1):
         day = today + timedelta(days=offset)
-        package = cottage_package(day, 1) or cottage_package(day, 2)
-        slots.append(str(COTTAGE_PACKAGES.index(package) + 1) if package else "0")
+        tier = cottage_tier(day)
+        slots.append(str(COTTAGE_PACKAGES.index(tier) + 1))
     return "".join(slots)
 
 
 def cottage_rate(terms, check_in, nights, guests):
-    package = cottage_package(check_in, nights)
-    if not package:
-        return None
-    base, extra = terms["rates"][package]
-    return base + max(guests - 10, 0) * extra * nights
+    package = cottage_tier(check_in)
+    rate = terms["rates"][package]
+    base_per_night = rate[0] if package == "winter_weekday" else rate[0] // 2
+    extra = rate[1]
+    return base_per_night * nights + max(guests - 10, 0) * extra * nights
 
 
 def visit_totals(snapshot):
@@ -119,7 +114,7 @@ def visit_totals(snapshot):
     partial = is_bath and any(value is None for value in prices)
     if cottage:
         known += (cottage.get("rent") or 0) + (cottage["dog_fee"] if cottage["flags"] & 1 else 0)
-        partial = partial or cottage.get("rent") is None or bool(cottage["flags"] & 6)
+        partial = partial or cottage.get("rent") is None
     for discount in snapshot.get("discounts", {}).values():
         if discount["status"] == "confirmed":
             known -= discount.get("amount") or 0

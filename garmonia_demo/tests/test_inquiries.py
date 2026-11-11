@@ -172,8 +172,8 @@ class InquiryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             estimate_date(self.quotes, "10.02.2027 10:00", [0, 5, 0, 0, 0], self.now)
         result = estimate_date(self.quotes, "12.11.2026 14:00", [0, 6, 2, 0, 0], self.now)
-        self.assertEqual(result["price"]["lines"], [None, None, 650000, 0])
-        self.assertIsNone(result["price"]["tot"])
+        self.assertEqual(result["price"]["lines"], [900000, 50000, 650000, 0])
+        self.assertEqual(result["price"]["tot"], 1600000)
 
     def test_date_and_time_buttons_reach_consent_without_typing(self):
         self.reply("/start")
@@ -195,27 +195,28 @@ class InquiryTests(unittest.TestCase):
         self.click(5, row=1)  # Another time
         self.reply("14.30", message_id=6)
         self.assertIn("12.11.2026 в 14:30 (UTC+03:00)", self.sent[-1]["text"])
-        self.assertIn("стоимость уточнит администратор", self.sent[-1]["text"])
+        self.assertIn("9 000 ₽", self.sent[-1]["text"])
 
     def test_cottage_request_keeps_details_and_has_no_bath_total(self):
         widget = WidgetAdapter(self.quotes, "<p>Fake widget</p>", self.inquiries)
         self.poller.handler = QuoteHandlers(self.quotes, widget, self.inquiries)
         self.reply("/start")
-        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(len(self.sent), 2)
+        widget_id = len(self.sent)
         self.process(widget_query={
             "id": "cottage", "from": {"id": 42}, "chat": {"id": 42, "type": "private"},
-            "message_id": 1, "type": {"type": "data"},
+            "message_id": widget_id, "type": {"type": "data"},
             "data": "s2|v3|p0|g5|t0|r0|q0|a4|e0|nCottage",
         })
         self.assertIn("Коттедж", self.sent[-1]["text"])
-        self.reply("4 взрослых, 2 ночи", message_id=2)
-        self.click(3, column=1)
+        self.reply("4 взрослых, 2 ночи", message_id=widget_id + 1)
+        self.click(widget_id + 2, column=1)
         self.assertIn("Заезд с 16:00, выезд до 12:00", self.sent[-1]["text"])
         self.assertEqual(self.sent[-1]["reply_markup"]["inline_keyboard"][0][0]["text"], "16:00")
-        self.click(4)
+        self.click(widget_id + 3)
         self.assertIn("4 взрослых, 2 ночи", self.sent[-1]["text"])
         self.assertFalse(any(message["chat_id"] == -100 for message in self.sent))
-        self.click(5)
+        self.click(widget_id + 4)
         card = next(message["text"] for message in self.sent if message["chat_id"] == -100)
         self.assertIn("4 взрослых, 2 ночи", card)
         self.assertIn("16:00 (UTC+03:00)", card)
@@ -252,7 +253,7 @@ class InquiryTests(unittest.TestCase):
         self.poller.handler = QuoteHandlers(self.quotes, widget, self.inquiries)
         self.reply("/start")
         query = {"id": "save", "from": {"id": 42}, "chat": {"id": 42, "type": "private"},
-                 "message_id": 1, "type": {"type": "data"}}
+                 "message_id": len(self.sent), "type": {"type": "data"}}
         self.process(widget_query={**query, "data": "s2|v3|p0|g5|t0|r0|q0|a1|e0|nSave"})
         wrong = "s2|v3|p0|g6|t0|r0|q0|a2|e1|nDirty"
         self.process(widget_query={**query, "id": "dirty", "data": wrong})
@@ -283,9 +284,10 @@ class InquiryTests(unittest.TestCase):
                 answer = db.execute("SELECT answer FROM widget_operations WHERE nonce=?", (nonce,)).fetchone()
                 return json.loads(answer["answer"])["state"]
 
-        query(1, 3, 1, 0, "Save")
+        widget_id = len(self.sent)
+        query(widget_id, 3, 1, 0, "Save")
         self.now += 900
-        query(1, 3, 0, 1, "Renew")
+        query(widget_id, 3, 0, 1, "Renew")
         renewed = reply_state("Renew")
         self.assertEqual((renewed["qr"], renewed["tot"], renewed["price"]), (2, 900000, "current"))
 

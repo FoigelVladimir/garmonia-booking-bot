@@ -289,9 +289,9 @@
       "tub_id": "harmony",
       "treatment_id": null,
       "recipients": 0,
-      "expected_total": null,
-      "expected_split_rubles": null,
-      "expected_remaining_service_payment": null
+      "expected_total": 2050000,
+      "expected_split_rubles": 3417,
+      "expected_remaining_service_payment": 1750000
     },
     {
       "id": "weekend_two_treatments",
@@ -300,10 +300,16 @@
       "tub_id": "harmony",
       "treatment_id": "classic",
       "recipients": 2,
-      "expected_total": null,
-      "expected_split_rubles": null,
-      "expected_remaining_service_payment": null
+      "expected_total": 2700000,
+      "expected_split_rubles": 5400,
+      "expected_remaining_service_payment": 2400000
     }
   ],
+  "contact_collection": {
+    "enabled": true,
+    "mode": "single_message_name_and_phone",
+    "prompt": "Почти готово! Напишите одним сообщением ваше Имя и номер телефона (например: Иван +79991234567), чтобы мы закрепили за вами расчёт и передали заявку менеджеру.",
+    "invalid_hint": "Пожалуйста, укажите в одном сообщении и имя, и корректный номер телефона (например: Анна 89991234567)."
+  },
   "birthday_bath_discount_percent": 15
 }

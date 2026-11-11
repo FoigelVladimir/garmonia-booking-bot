@@ -114,7 +114,6 @@ class Quotes:
         if revision is not None:
             rows.append([("Текст для друзей", "share")])
             if self.has_full_visit(db, quote_id, revision):
-                # Never edit a rich visit through a five-field legacy form and lose dates/options.
                 text = self.share(db, quote_id, revision)
                 rows = [[("Текст для друзей", "share")], [("Новый расчёт на кнопках", "new_buttons")]]
         keyboard = [[{"text": label, "callback_data": f"q:{token}:{action}"}
@@ -182,7 +181,8 @@ class Quotes:
             db.execute("INSERT INTO operations VALUES(?,?,?)", (token, action, encode("Новый расчёт уже открыт.")))
             return "", outbound
         if action == "share" and revision is not None:
-            return "", ({"chat_id": chat, "text": self.share(db, quote_id, revision)}, None)
+            return "", ({"chat_id": chat, "text": self.share(db, quote_id, revision),
+                         "reply_markup": {"inline_keyboard": [[{"text": "Вернуться к виджету", "callback_data": f"q:{token}:return_widget"}]]}}, None)
         if revision != session["current_revision"]:
             return "Расчёт уже изменился. Откройте /start.", None
         if action == "save":

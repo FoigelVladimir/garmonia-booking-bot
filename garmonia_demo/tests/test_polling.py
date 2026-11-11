@@ -48,8 +48,9 @@ class PollingTests(unittest.TestCase):
             poller.process(0, START)
             self.assertTrue(worker.send_one())
             self.assertFalse(worker.send_one())
-            _, screen = requests[0]
-            save = screen["reply_markup"]["inline_keyboard"][2][0]["callback_data"]
+            with repo.connect() as db:
+                token = db.execute("SELECT token FROM sessions").fetchone()[0]
+            save = f"q:{token}:save"
             poller.process(0, {"update_id": 101, "callback_query": {
                 "id": "save", "from": {"id": 42}, "data": save,
                 "message": {"message_id": 1, "chat": CHAT},

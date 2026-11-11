@@ -73,23 +73,17 @@ def estimate_date(quotes, text, selection, now, *, product="bath", details=""):
         return {"start": start.isoformat(), "note": note, "selection": list(selection),
                 "price": manual_estimate([None] * 4, ["cottage"]), "catalog": list(quotes.version)}
     selected = list(selection)
-    reason = None
     morning, afternoon, end = (value * 30 for value in quotes.terms["boundaries"])
     minute = start.hour * 60 + start.minute
-    finish = minute + quotes.catalog["visit"]["hours"] * 60
     if start.weekday() >= 5:
         selected[0] = 2
     else:
         if not morning <= minute < end:
             raise ValueError("Выберите желаемое время с 10:00 до 23:00 в будний день.")
         selected[0] = int(minute >= afternoon)
-        if finish > (end if selected[0] else afternoon):
-            reason = "tariff_boundary"
-    if note or start.date().isoformat() in quotes.catalog.get("special_dates", []):
-        reason = "special_conditions"
     price = calculate(quotes.terms, selected)
-    if reason:
-        price = manual_estimate([None, *price["lines"][1:]], [reason, *price["reasons"]])
+    if note:
+        price = manual_estimate([None, *price["lines"][1:]], ["special_conditions", *price["reasons"]])
     return {"start": start.isoformat(), "note": note, "selection": selected, "price": price,
             "catalog": list(quotes.version)}
 
@@ -271,11 +265,110 @@ class Inquiries:
         if chat == self.admin_chat and actor in self.admin_ids and text == "/queue":
             self.admin_queue(db, ctx, actor)
             return True
-        if not reply or not text:
+        if not text:
             return False
-        row = self.bound(db, ctx, chat, actor, reply)
+        row = self.bound(db, ctx, chat, actor, reply) if reply else None
+        if not row and chat == actor and message.get("chat", {}).get("type") == "private":
+            row = db.execute(
+                "SELECT p.* FROM inquiry_prompts p JOIN quotes q ON q.id=p.quote_id "
+                "WHERE p.chat_id=? AND p.actor_id=? AND p.kind='contact_details' "
+                "AND p.result_id IS NULL AND p.expires_at>? AND q.expires_at>? "
+                "ORDER BY p.rowid DESC LIMIT 1",
+                (chat, actor, ctx[2], ctx[2]),
+            ).fetchone()
         if not row:
             return False
+        if row["kind"] == "contact_details" and chat == actor:
+            data = json.loads(row["data"])
+            revision = data["revision"]
+            snapshot = data["snapshot"]
+            quote_id = row["quote_id"]
+            prior = data.get("prior")
+
+            phone_match = re.search(r"(?:(?:\+7|8)[\s\-()]*)?(?:\d[\s\-()]*){10}", text)
+            clean_phone = None
+            name = ""
+            if phone_match:
+                raw_phone = phone_match.group(0)
+                digits = re.sub(r"\D", "", raw_phone)
+                if len(digits) == 10:
+                    clean_phone = "+7" + digits
+                elif len(digits) == 11 and digits[0] in ("7", "8"):
+                    clean_phone = "+7" + digits[1:]
+                elif len(digits) == 11:
+                    clean_phone = "+" + digits
+                name = (text[:phone_match.start()] + " " + text[phone_match.end():]).strip()
+                name = re.sub(r"[\s,;]+", " ", name).strip()
+
+            if not clean_phone or len(name) < 2 or not any(c.isalpha() for c in name):
+                hint = "Пожалуйста, укажите в одном сообщении и имя, и корректный номер телефона (например: Анна 89991234567)."
+                self.message(db, ctx, chat, hint, quote_id, {"force_reply": True})
+                return True
+
+            snapshot["client_name"] = name
+            snapshot["client_phone"] = clean_phone
+            kind = "manual" if snapshot["price"]["tot"] is None else "priced"
+            product = {0: "bath", 1: "cottage", 2: "combo"}.get(snapshot.get("mode"), "bath")
+            snapshot["product"] = product
+
+            if prior and prior[2]:
+                previous = db.execute(
+                    "SELECT * FROM inquiries WHERE quote_id=? ORDER BY id DESC LIMIT 1", (quote_id,),
+                ).fetchone()
+                if previous and previous["status"] in ACTIVE:
+                    self.transition(db, ctx, previous, chat, "superseded")
+
+            attempt = db.execute(
+                "SELECT coalesce(max(attempt_no),0)+1 FROM inquiries WHERE quote_id=? "
+                "AND quote_revision=? AND kind=?", (quote_id, revision, kind),
+            ).fetchone()[0]
+            inquiry_id = db.execute(
+                "INSERT INTO inquiries(quote_id,quote_revision,kind,attempt_no,status,snapshot)"
+                " VALUES(?,?,?,?,'queued',?)",
+                (quote_id, revision, kind, attempt, encode(snapshot)),
+            ).lastrowid
+            db.execute("INSERT INTO inquiry_events VALUES(?,1,'submitted',?,?,?)",
+                       (inquiry_id, chat, ctx[2], "{}"))
+            db.execute("UPDATE inquiry_prompts SET result_id=? WHERE token=?", (inquiry_id, row["token"]))
+
+            summary = self.visit_summary(snapshot)
+            card_text = (
+                f"Запрос №{inquiry_id}\n"
+                f"Клиент: {name} ({clean_phone})\n"
+                f"{summary}"
+                + (f"\nПожелание: {snapshot['note']}" if snapshot.get("note") else "")
+            )
+            action_key = secrets.token_hex(8)
+            actions = self.claim_markup(inquiry_id, 1, action_key)
+            job = self.message(db, ctx, self.admin_chat, card_text, quote_id, {"inline_keyboard": actions})
+            db.execute("INSERT INTO inquiry_cards(inquiry_id,job_id,action_key) VALUES(?,?,?)",
+                       (inquiry_id, job, action_key))
+
+            client_text = (
+                f"Заявка №{inquiry_id} отправлена менеджеру! "
+                f"Мы свяжемся с вами по номеру {clean_phone} для подтверждения деталей."
+            )
+            self.message(db, ctx, chat, client_text, quote_id)
+
+            adapter = getattr(self, "widget_adapter", None)
+            if adapter:
+                widget_session = db.execute(
+                    "SELECT s.token, s.message_id, s.selection, w.state_revision "
+                    "FROM sessions s JOIN widget_sessions w USING(token) "
+                    "WHERE s.quote_id=? AND s.chat_id=? ORDER BY s.rowid DESC LIMIT 1",
+                    (quote_id, chat),
+                ).fetchone()
+                if widget_session and widget_session["message_id"]:
+                    w_token = widget_session["token"]
+                    w_num = widget_session["state_revision"]
+                    w_sel = json.loads(widget_session["selection"])
+                    state = adapter.state(db, quote_id, revision, w_sel, w_num, ctx[2])
+                    state["sent"] = inquiry_id
+                    queue(db, ctx[0], ctx[1], "editMessageWidgetData", {
+                        "chat_id": chat, "message_id": widget_session["message_id"],
+                        "chat_data": encode(state),
+                    }, quote_id)
+            return True
         if row["kind"].startswith("admin_"):
             self.admin_reply(db, ctx, row, text)
             return True
@@ -490,17 +583,51 @@ class Inquiries:
         if previous and prior[2]:
             existing = json.loads(previous["snapshot"])
             existing.pop("product", None)
-            if existing == snapshot:
+            existing.pop("client_name", None)
+            existing.pop("client_phone", None)
+            snap_cmp = dict(snapshot)
+            snap_cmp.pop("product", None)
+            snap_cmp.pop("client_name", None)
+            snap_cmp.pop("client_phone", None)
+            if existing == snap_cmp:
                 return {"ok": 1, "sent": previous["id"]}
         if not bath_day and draft is None:
             quote_id, revision = self.quotes.open_cottage(db, chat, now)
         revision = self.quotes.save(db, quote_id, revision, snapshot["selection"], now,
                                     snapshot["price"], visit_start=snapshot["start"],
                                     visit_draft=draft, visit_snapshot=snapshot)
-        return self.customer_action(db, ctx, {
-            "chat_id": chat, "quote_id": quote_id, "result_id": None, "token": None, "kind": "submit",
-            "data": encode({"revision": revision, "snapshot": snapshot, "previous": prior}),
-        }, widget=True)
+
+        prompt_row = db.execute(
+            "SELECT * FROM inquiry_prompts WHERE quote_id=? AND chat_id=? AND kind='contact_details' "
+            "AND result_id IS NULL AND expires_at>?",
+            (quote_id, chat, now),
+        ).fetchone()
+
+        prompt_data = encode({"revision": revision, "snapshot": snapshot, "prior": prior})
+        if not prompt_row:
+            token = secrets.token_urlsafe(12)
+            prompt_text = (
+                "Почти готово! Напишите одним сообщением ваше Имя и номер телефона "
+                "(например: Иван +79991234567), чтобы мы закрепили за вами расчёт и передали заявку менеджеру."
+            )
+            job_id = queue(db, ctx[0], ctx[1], "sendMessage", {
+                "chat_id": chat,
+                "text": prompt_text,
+                "reply_markup": {"force_reply": True},
+            }, quote_id)
+            db.execute(
+                "INSERT INTO inquiry_prompts(token,job_id,quote_id,actor_id,chat_id,kind,data,expires_at) "
+                "VALUES(?,?,?,?,?,?,?,?)",
+                (token, job_id, quote_id, chat, chat, "contact_details", prompt_data, now + 86400),
+            )
+        else:
+            db.execute(
+                "UPDATE inquiry_prompts SET data=? WHERE token=?",
+                (prompt_data, prompt_row["token"]),
+            )
+
+        status_msg = "Предварительный расчёт сохранён! Напишите в чат одним сообщением ваше Имя и номер телефона для закрепления брони "
+        return {"ok": 1, "review": status_msg, "contact_required": True}
 
     @staticmethod
     def review_summary(snapshot):
@@ -517,13 +644,15 @@ class Inquiries:
             lines.append(f"Коттедж {day:%d.%m} · {cottage['guests']} чел. · {cottage['nights']} ноч.")
             if cottage["flags"]:
                 lines.append("Опции: " + ", ".join(label for flag, label in ((1, "собака"), (2, "ранний заезд"), (4, "поздний выезд")) if cottage["flags"] & flag))
-        known, partial = visit_totals(snapshot)
-        lines.append(("Учтено: " if partial else "Предварительно: ") + rubles(known))
-        if partial:
-            lines.append("Часть цен уточнит менеджер.")
+        known, _ = visit_totals(snapshot)
+        lines.append("Предварительно: " + rubles(known))
         if snapshot.get("discounts"):
-            lines.append("Скидки — после согласования.")
-        lines.append("Доступность не подтверждена.")
+            for discount in snapshot.get("discounts", {}).values():
+                value = discount.get("amount")
+                percent = f" {discount['percent']}%" if "percent" in discount else ""
+                amount_text = f" (−{rubles(value)})" if value else ""
+                lines.append(f"{discount['label']}{percent}{amount_text}")
+        lines.append("Расчёт является предварительным. После отправки заявка будет дополнительно уточняться у менеджера.")
         return "\n".join(lines)
 
     @staticmethod
@@ -535,43 +664,48 @@ class Inquiries:
             _, guests, tub, treatment, recipients = snapshot["selection"]
             base, extra, tub_price, steam_price = price["lines"]
             lines.append(f"♨️ Баня · {date_label(snapshot)} · {guests} чел. · 3 ч")
-            lines.append("Аренда: " + (rubles(base) if base is not None else "уточнение на границе тарифов"))
-            if extra is None:
-                lines.append(f"Доплата за {guests - 5} гост.: уточнить")
-            if tub:
+            if base is not None:
+                lines.append(f"Аренда: {rubles(base)}")
+            if extra:
+                lines.append(f"Доплата за {guests - 5} гост.: {rubles(extra)}")
+            if tub and tub_price is not None:
                 lines.append(f"Чан «{TUBS[tub]}» · 3 ч: {rubles(tub_price)}")
             if treatment:
-                steam_cost = rubles(steam_price) if steam_price is not None else "уточнить"
-                lines.append(f"«{TREATMENTS[treatment]}» · участников: {recipients} · {steam_cost}")
+                steam_cost = rubles(steam_price) if steam_price is not None else ""
+                cost_suffix = f" · {steam_cost}" if steam_cost else ""
+                lines.append(f"«{TREATMENTS[treatment]}» · участников: {recipients}{cost_suffix}")
         if cottage:
             day = date.fromisoformat(cottage["day"])
             lines.append(f"🏡 Коттедж · {day:%d.%m.%Y} · {cottage['guests']} чел. · {cottage['nights']} ноч.")
             rent = cottage.get("rent")
-            lines.append("Проживание: " + (rubles(rent) if rent is not None else "уточнить"))
+            if rent is not None:
+                lines.append(f"Проживание: {rubles(rent)}")
             if cottage["flags"] & 1:
                 lines.append(f"Собака: {rubles(cottage['dog_fee'])}")
             if cottage["flags"] & 2:
-                lines.append("Ранний заезд: уточнить")
+                lines.append("Ранний заезд: да")
             if cottage["flags"] & 4:
-                lines.append("Поздний выезд: уточнить")
+                lines.append("Поздний выезд: да")
         states = {"pending": "на проверке", "confirmed": "подтверждена", "declined": "отклонена"}
         for discount in snapshot.get("discounts", {}).values():
             value = discount.get("amount")
             percent = f" {discount['percent']}%" if "percent" in discount else ""
-            amount_text = "" if value is None or discount["status"] == "declined" else f" (−{rubles(value)})"
-            lines.append(f"{discount['label']}{percent}{amount_text} · {states[discount['status']]}")
+            amount_text = "" if value is None or discount.get("status") == "declined" else f" (−{rubles(value)})"
+            status_text = f" · {states[discount['status']]}" if "status" in discount and discount["status"] != "pending" else ""
+            lines.append(f"{discount['label']}{percent}{amount_text}{status_text}")
             if discount.get("document") and not compact:
                 lines.append("Предъявление документа согласует менеджер.")
         if discount := snapshot.get("discount_percent"):
-            lines.append(f"Скидка на баню {discount}% при проживании. Условия уточнит менеджер.")
-        known, partial = visit_totals(snapshot)
-        lines.append(("Известная стоимость: " if partial else "Предварительный итог: ") + rubles(known))
+            lines.append(f"Скидка на баню {discount}% при проживании.")
+        known, _ = visit_totals(snapshot)
+        lines.append(f"Предварительный итог: {rubles(known)}")
         if not compact:
             if "cottage" not in price["reasons"]:
                 lines.append("Предоплата за баню: 3 000 ₽")
             if cottage:
                 deposits = cottage.get("deposit", 2000000) + (cottage["dog_deposit"] if cottage["flags"] & 1 else 0)
                 lines.append(f"Коттедж: предоплата 30% · возвратный залог {rubles(deposits)}")
+        lines.append("Расчёт является предварительным. После отправки заявка будет дополнительно уточняться у менеджера.")
         return "\n".join(lines)
 
     def customer_action(self, db, ctx, prompt, *, widget=False):

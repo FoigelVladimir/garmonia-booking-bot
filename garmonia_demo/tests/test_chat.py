@@ -38,8 +38,9 @@ class ChatWidgetTests(unittest.TestCase):
                 "chat": chat, "from": actor, "text": "/start",
             }})
             self.assertTrue(worker.send_one())
-            self.assertEqual([method for method, _ in calls], ["sendWidget"])
-            query = {"id": "test-widget", "from": actor, "chat": chat, "message_id": 1,
+            self.assertTrue(worker.send_one())
+            self.assertEqual([method for method, _ in calls], ["sendMessage", "sendWidget"])
+            query = {"id": "test-widget", "from": actor, "chat": chat, "message_id": 2,
                      "type": {"type": "data"}, "data": "s2|v3|p2|g5|t2|r0|q0|a1|e0|nTest"}
             poller.process(0, {"update_id": 101, "widget_query": query})
             method, payload = calls[-1]
@@ -65,6 +66,7 @@ class ChatWidgetTests(unittest.TestCase):
                 "chat": chat, "from": actor, "text": "/start",
             }})
             self.assertTrue(worker.send_one())
+            self.assertTrue(worker.send_one())
             method, reopened = calls[-1]
             self.assertEqual(method, "sendWidget")
             state = json.loads(reopened["chat_data"])
@@ -80,7 +82,7 @@ class ChatWidgetTests(unittest.TestCase):
             self.assertEqual(method, "sendMessage")
             self.assertIn("20 000 ₽", shared["text"])
             self.assertIn("≈ 4000 ₽ на человека", shared["text"])
-            self.assertNotIn("reply_markup", shared)
+            self.assertEqual(shared["reply_markup"]["inline_keyboard"][0][0]["text"], "Вернуться к виджету")
             self.assertNotIn("protect_content", shared)
             with repo.connect() as db:
                 self.assertEqual(db.execute("SELECT count(*) FROM quote_revisions").fetchone()[0], 1)
@@ -112,7 +114,7 @@ class ChatWidgetTests(unittest.TestCase):
                 forms = (
                     (f"A|0|{sunday}|30|5|0|0|0|0|0|0|0|1|0", "13 500", "Баня"),
                     (f"B|1|0|30|5|0|0|0|{sunday-1}|4|2|1|0|0", "4 чел. · 2 ноч.", "Коттедж"),
-                    (f"C|1|{monday}|28|6|3|1|3|{sunday}|4|3|7|2|1", "границе тарифов", "участников: 3"),
+                    (f"C|1|{monday}|28|6|3|1|3|{sunday}|4|3|7|2|1", "участников: 3", "участников: 3"),
                 )
                 def manager_click(data, update):
                     return widget.inquiries.callback(db, (0, update, now), {
@@ -128,11 +130,16 @@ class ChatWidgetTests(unittest.TestCase):
                     self.assertLessEqual(len(json.dumps(preview, ensure_ascii=False).encode()), 1024)
                     self.assertEqual(db.execute("SELECT count(*) FROM inquiries").fetchone()[0], index)
                     result = query(update + 1, "b3S" + form)
-                    self.assertEqual(result["sent"], index + 1)
+                    self.assertIn("Предварительный расчёт сохранён", result["review"])
                     self.assertEqual(query(update + 2, "b3S" + form), result)
-                    job = db.execute("SELECT payload FROM delivery_jobs WHERE method='sendMessage' "
-                                     "ORDER BY id DESC LIMIT 1").fetchone()
-                    payload = json.loads(job["payload"])
+                    self.assertTrue(widget.inquiries.reply(db, (0, update + 1, now), {
+                        "chat": {"id": 42, "type": "private"},
+                        "from": {"id": 42},
+                        "text": f"Иван {index + 1} +7999123456{index + 1}",
+                    }))
+                    self.assertEqual(db.execute("SELECT count(*) FROM inquiries").fetchone()[0], index + 1)
+                    cards = [row for row in db.execute("SELECT payload FROM delivery_jobs WHERE method='sendMessage' ORDER BY id").fetchall() if json.loads(row[0])["chat_id"] == -100]
+                    payload = json.loads(cards[-1]["payload"])
                     self.assertIn(card_text, payload["text"])
                     if index == 0:
                         manager_click(payload["reply_markup"]["inline_keyboard"][0][0]["callback_data"], 40)
@@ -145,14 +152,14 @@ class ChatWidgetTests(unittest.TestCase):
                         self.assertIn("отклонена", summary)
                         self.assertIn("Предварительный итог: 13 500 ₽", summary)
                 jobs = db.execute("SELECT payload FROM delivery_jobs WHERE method='sendMessage' AND update_id<40").fetchall()
-                messages = [json.loads(job["payload"]) for job in jobs]
+                messages = [json.loads(job["payload"]) for job in jobs if json.loads(job["payload"])["chat_id"] == -100]
                 self.assertEqual([message["chat_id"] for message in messages], [-100] * 3)
                 self.assertIn("Собака: 1 000 ₽", messages[1]["text"])
                 self.assertIn("🏡 Коттедж", messages[2]["text"])
                 self.assertIn("15%", messages[2]["text"])
                 snapshot = json.loads(db.execute("SELECT snapshot FROM inquiries WHERE id=3").fetchone()[0])
                 self.assertEqual(snapshot["cottage"]["day"], "2026-11-15")
-                self.assertIsNone(snapshot["price"]["tot"])
+                self.assertIsNotNone(snapshot["price"]["tot"])
 
                 manager_click(messages[2]["reply_markup"]["inline_keyboard"][0][0]["callback_data"], 43)
                 row = widget.inquiries.lookup(db, 3, now)

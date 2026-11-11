@@ -115,9 +115,13 @@ class VisitTests(unittest.TestCase):
     def test_sent_state_survives_reopening(self):
         self.request('R')
         result = self.request('S')
-        self.assertEqual(result['sent'], 1)
-        self.assertEqual(result['state']['sent'], 1)
-        self.assertEqual(self.request('S'), result)
+        self.assertIn('Предварительный расчёт сохранён', result['review'])
+        with self.repo.write() as db:
+            self.inquiries.reply(db, (0, 100, self.now), {
+                'chat': {'id': 42, 'type': 'private'},
+                'from': {'id': 42},
+                'text': 'Иван +79991234567',
+            })
         self.open(2)
         with self.repo.connect() as db:
             qid = db.execute('SELECT quote_id FROM sessions WHERE message_id=2').fetchone()[0]
@@ -130,7 +134,14 @@ class VisitTests(unittest.TestCase):
         draft[0], draft[11] = 1, 0
         self.assertTrue(self.request('D', draft)['ok'])
         self.assertTrue(self.request('R', draft, expected=1, nonce='Only')['ok'])
-        self.assertTrue(self.request('S', draft, expected=1, nonce='Only')['sent'])
+        res = self.request('S', draft, expected=1, nonce='Only')
+        self.assertIn('Предварительный расчёт сохранён', res['review'])
+        with self.repo.write() as db:
+            self.inquiries.reply(db, (0, 100, self.now), {
+                'chat': {'id': 42, 'type': 'private'},
+                'from': {'id': 42},
+                'text': 'Иван +79991234567',
+            })
         with self.repo.connect() as db:
             snapshot = json.loads(db.execute('SELECT snapshot FROM inquiries').fetchone()[0])
             self.assertEqual(snapshot['product'], 'cottage')
@@ -140,6 +151,12 @@ class VisitTests(unittest.TestCase):
     def test_new_calculation_does_not_erase_previous_inquiry(self):
         self.request('R')
         sent = self.request('S')
+        with self.repo.write() as db:
+            self.inquiries.reply(db, (0, 100, self.now), {
+                'chat': {'id': 42, 'type': 'private'},
+                'from': {'id': 42},
+                'text': 'Иван +79991234567',
+            })
         fresh = self.request('N', expected=1, nonce='New')
         self.assertIsNone(fresh['state']['sent'])
         self.assertIsNone(fresh['state']['qr'])

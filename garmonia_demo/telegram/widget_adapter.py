@@ -38,6 +38,8 @@ class WidgetAdapter:
         self.quotes = quotes
         self.html = html
         self.inquiries = inquiries
+        if inquiries is not None:
+            inquiries.widget_adapter = self
 
     def state(self, db, quote_id, revision, selection, number, now):
         expiry = None
@@ -91,7 +93,7 @@ class WidgetAdapter:
         queue(db, epoch, update_id, "sendWidget", {
             "chat_id": chat, "html": self.html, "height": 0, "allow_queries": True,
             "chat_data": encode(state), "public_data": encode(widget_public_data(self.quotes.catalog)), "caption": "Спланируйте визит в «Гармонию»",
-            "reply_markup": {"inline_keyboard": [[{"text": "Запись без виджета", "callback_data": "buttons"}]]},
+            "reply_markup": None,
         }, quote_id, token)
 
     def handle(self, db, epoch, update_id, query, now):
@@ -189,6 +191,7 @@ class WidgetAdapter:
                     return self.error("unavailable")
                 queue(db, epoch, update_id, "sendMessage", {
                     "chat_id": actor, "text": self.quotes.share(db, quote_id, current),
+                    "reply_markup": {"inline_keyboard": [[{"text": "Вернуться к виджету", "callback_data": f"q:{token}:return_widget"}]]},
                 }, quote_id)
             if action == 8:
                 quote_id = self.quotes.create(db, actor, now)
@@ -308,7 +311,10 @@ class WidgetAdapter:
                     saved = db.execute("SELECT visit_draft FROM quote_revisions WHERE quote_id=? AND revision=?", (quote_id, revision)).fetchone()
                     if not saved or not saved[0] or json.loads(saved[0])["d"] != draft:
                         return self.error("unsaved")
-                    queue(db, ctx[0], ctx[1], "sendMessage", {"chat_id": actor, "text": self.quotes.share(db, quote_id, revision)}, quote_id)
+                    queue(db, ctx[0], ctx[1], "sendMessage", {
+                        "chat_id": actor, "text": self.quotes.share(db, quote_id, revision),
+                        "reply_markup": {"inline_keyboard": [[{"text": "Вернуться к виджету", "callback_data": f"q:{token}:return_widget"}]]},
+                    }, quote_id)
                 if operation == "H":
                     self.inquiries.customer_list(db, ctx, actor)
                 if operation == "N":

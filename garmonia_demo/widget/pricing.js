@@ -9,14 +9,14 @@ function calculatePrice(terms, selection) {
       (treatment === 0) !== (recipients === 0)) {
     throw new RangeError('Selection is outside the demo catalog');
   }
+  const extraFee = Math.max(0, guests - terms.included) * terms.extra;
+  const treatmentFee = recipients * terms.treatment[treatment];
   const lines = [
     terms.base[profile],
-    guests > terms.included ? null : 0,
+    extraFee,
     terms.tub[tub],
-    recipients > 1 ? null : terms.treatment[treatment],
+    treatmentFee,
   ];
-  const reasons = ['', 'extra_guests', '', 'treatment'].filter((_, i) => lines[i] === null);
-  if (reasons.length) return {lines, tot: null, pp: null, rem: null, reasons};
   const tot = lines.reduce((sum, amount) => sum + amount, 0);
   return {lines, tot, pp: Math.ceil(tot / (100 * guests)),
           rem: tot - terms.advance, reasons: []};

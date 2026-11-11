@@ -2,6 +2,13 @@ from garmonia_demo.storage.repository import encode
 from garmonia_demo.telegram.widget_adapter import queue
 
 
+WELCOME_MESSAGE = (
+    "Привет! Это бот-конструктор для создания заявки в банный комплекс «Гармония». "
+    "Здесь вы можете собрать свой визит (баня, чан, парение или коттедж), "
+    "сразу увидеть предварительную стоимость и отправить заявку менеджеру."
+)
+
+
 class QuoteHandlers:
     def __init__(self, quotes, widget=None, inquiries=None):
         self.quotes = quotes
@@ -30,6 +37,20 @@ class QuoteHandlers:
                 outbound = self.quotes.open(db, chat["id"], now)
             elif (len(parts) == 3 and parts[0] == "q" and chat.get("type") == "private"
                     and callback["from"]["id"] == chat["id"]):
+                if parts[2] == "return_widget":
+                    token = parts[1]
+                    session = db.execute("SELECT * FROM sessions WHERE token=?", (token,)).fetchone()
+                    if session:
+                        quote_id = session["quote_id"]
+                        old_msg = session["message_id"]
+                        if old_msg:
+                            queue(db, epoch, update["update_id"], "deleteMessage", {
+                                "chat_id": chat["id"],
+                                "message_id": old_msg,
+                            }, quote_id)
+                        if self.widget:
+                            self.widget.send(db, epoch, update["update_id"], session, now)
+                    return callback_id, ""
                 if self.inquiries and parts[2] in ("date", "special"):
                     return callback_id, self.inquiries.begin(
                         db, ctx, chat["id"], message["message_id"], parts[1], special=parts[2] == "special",
@@ -64,6 +85,11 @@ class QuoteHandlers:
                 return None, ""
             if (chat.get("type") == "private" and (message.get("from") or {}).get("id") == chat["id"]
                     and command in ("/start", "/new", "/buttons")):
+                if self.widget and command == "/start":
+                    queue(db, epoch, update["update_id"], "sendMessage", {
+                        "chat_id": chat["id"],
+                        "text": WELCOME_MESSAGE,
+                    }, None)
                 outbound = self.quotes.open(db, chat["id"], now, new=command == "/new")
                 if self.widget and command != "/buttons":
                     _, token = outbound
@@ -78,7 +104,8 @@ class QuoteHandlers:
                 session = db.execute("SELECT * FROM sessions WHERE token=?", (token,)).fetchone()
                 quote_id = session["quote_id"]
                 if (self.inquiries and session["observed_revision"] is not None
-                        and not self.quotes.has_full_visit(db, session["quote_id"], session["observed_revision"])):
+                        and not self.quotes.has_full_visit(db, session["quote_id"], session["observed_revision"])
+                        and payload.get("reply_markup")):
                     payload["reply_markup"]["inline_keyboard"].append([{
                         "text": "Уточнить дату и время", "callback_data": f"q:{token}:date",
                     }])

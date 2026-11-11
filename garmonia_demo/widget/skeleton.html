@@ -19,14 +19,14 @@ function edit(){if(d[0]!==2&&d[11]===2||d[0]===1)d[11]=0;if(!d[0]||d[9]<3)d[12]=
 function adopt(n,force=false){if(!n||state&&n.u<=state.u)return;if(state&&dirty()&&json(n.d)!==stamp()&&!force){remote=n;note=C.x[0];return;}state=n;d=n.d.slice();sent=n.sent||0;remote=null;reviewed=review='';}
 function estimate(){
 const weekend=[0,6].includes(new Date(d[1]*86400000).getUTCDay()),profile=weekend?2:Number(d[2]>=P[5][1]);
-let lines=[],partial=false;const add=(name,value)=>{lines.push([name,value]);if(value===null)partial=true;};
-if(d[0]!==1){add('Баня · 3 ч',!weekend&&d[2]+6>(profile?P[5][2]:P[5][1])?null:P[0][profile]);if(d[3]>P[1])add('Доп. гости',null);if(d[4])add(C.t[d[4]][0],P[2][d[4]]);if(d[5])add(C.r[d[5]][0]+' × '+d[6],d[6]===1?P[3][d[5]]:null);}
-if(d[0]){const code=Number(state.slots[d[7]-state.day]),rate=P[4][0][code-1];add('Коттедж · '+d[9]+' ноч.',code&&d[9]===(code===1?1:2)?rate[0]+Math.max(0,d[8]-10)*rate[1]*d[9]:null);if(d[10]&1)add('Собака',P[4][1]);if(d[10]&6)add('Особое время',null);}
-return {lines,partial,total:lines.reduce((s,x)=>s+(x[1]||0),0)||null};}
+let lines=[];const add=(name,value)=>{if(value)lines.push([name,value]);};
+if(d[0]!==1){add('Баня · 3 ч',P[0][profile]);if(d[3]>P[1])add('Доп. гости',(d[3]-P[1])*50000);if(d[4])add(C.t[d[4]][0],P[2][d[4]]);if(d[5])add(C.r[d[5]][0]+' × '+d[6],d[6]*P[3][d[5]]);}
+if(d[0]){const code=Number(state.slots[d[7]-state.day])||1,rate=P[4][0][code-1];const base=code===1?rate[0]:Math.floor(rate[0]/2);add('Коттедж · '+d[9]+' ноч.',base*d[9]+Math.max(0,d[8]-10)*rate[1]*d[9]);if(d[10]&1)add('Собака',P[4][1]);}
+return {lines,partial:false,total:lines.reduce((s,x)=>s+(x[1]||0),0)||null};}
 function render(){if(!state)return;
 $('m').innerHTML=choose(['Баня','Коттедж','Вместе'],'m',d[0]);$('s').innerHTML=choose(['1. Визит','2. Дополнения','3. Расчёт'],'p',page);
 const price=estimate(),hasBath=d[0]!==1,hasStay=!!d[0],focus=page===2&&(review||sent);$('h').hidden=!!focus;
-$('t').textContent=money(price.total);$('i').textContent=price.partial?'Учтено · часть цен уточняется':hasBath&&!hasStay?'≈ '+Math.ceil(price.total/(d[3]*100))+' ₽ с гостя':'Предварительно за компанию';
+$('t').textContent=money(price.total);$('i').textContent=hasBath&&!hasStay?'≈ '+Math.ceil(price.total/(d[3]*100))+' ₽ с гостя':'Предварительно за компанию';
 let body='',extra='';if(d[0]===2&&page<2)body='<nav>'+choose(['Баня','Коттедж'],'c',part)+'</nav>';
 const stay=d[0]===1||d[0]===2&&part===1;
 if(page===0){const i=stay?7:1;body+=row(stay?'Заезд':'Дата бани',date(d[i]),i,state.day,state.day+state.horizon);if(stay)body+=row('Ночей',d[9],9,1,30)+row('Гостей',d[8],8,1,99)+'<small>Заезд 16:00 · выезд 12:00</small>';else body+=row('Время · 3 ч',time(d[2]),2,20,45)+row('Взрослых',d[3],3,2,8);}
@@ -34,14 +34,14 @@ if(page===0){if(!stay)body+='<div class=b>'+choose(['Без скидки','Им�
 if(page===1){if(stay){body+='<div class=c>'+['С собакой','Ранний заезд','Поздний выезд'].map((s,i)=>button(s,'f'+i,!!(d[10]&(1<<i)))).join('')+'</div>';}else{body+='<div class=c>'+C.t.map((x,i)=>button('<b>'+x[0]+'</b><small>'+money(P[2][i])+' '+x[1]+'</small>','t'+i,d[4]===i)).join('')+'</div><div class=b>'+choose(C.r.map(x=>x[0]),'r',d[5])+'</div>';if(d[5])body+='<small>'+C.r[d[5]][1]+' / '+money(P[3][d[5]])+'</small>'+row('Получателей',d[6],6,1,d[3]);}}
 if(page===2){if(sent){body='<h2>Заявка №'+sent+'</h2><p>Запрос сохранён.<br>Доставку и решение смотрите в чате.</p>';extra=button('Статус в чате','status');}
 else if(review){body='<p class=f></p>';extra=button('← Изменить','back');}
-else{body=price.lines.map(x=>'<div class=e><span>'+x[0]+'</span><b>'+money(x[1])+'</b></div>').join('');if(d[11])body+='<small>Баня 15%: '+money(price.lines[0][1]===null?null:-Math.floor(price.lines[0][1]*P[6][d[11]]/100))+C.x[2]+'</small>';if(d[12])body+='<small>Скидка от 3 ночей — на согласовании</small>';body+='<small>'+(hasBath?'Предоплата бани 3 000 ₽. ':'')+(hasStay?'Коттедж: аванс 30%, залог '+money(P[4][3]+(d[10]&1?P[4][2]:0))+'.':'')+'</small>';extra=button('Сохранить','save')+button('Для друзей','share',false,dirty());}}
+else{body=price.lines.map(x=>'<div class=e><span>'+x[0]+'</span><b>'+money(x[1])+'</b></div>').join('');if(d[11])body+='<small>Баня 15%: -'+money(Math.floor(price.lines[0][1]*P[6][d[11]]/100))+'</small>';if(d[12])body+='<small>Скидка от 3 ночей — на согласовании</small>';body+='<small>'+(hasBath?'Предоплата бани 3 000 ₽. ':'')+(hasStay?'Коттедж: аванс 30%, залог '+money(P[4][3]+(d[10]&1?P[4][2]:0))+'.':'')+'</small>';body+='<small>Расчёт является предварительным. После отправки заявка будет дополнительно уточняться у менеджера.</small>';extra=button('Сохранить','save')+button('Для друзей','share',false,dirty());}}
 $('p').innerHTML=body;if(focus&&!sent)$('p').querySelector('.f').textContent=review;
 if(remote)extra=button('Загрузить','reload')+button('Мой вариант','keep');$('e').innerHTML=extra;
 $('n').textContent=note||((dirty()&&state.qr)?C.x[3]:'');
 $('g').textContent=busy?'Проверяем…':page<2?'Далее →':sent?'Новый расчёт':review?'Отправить заявку':'Проверить заявку';$('g').disabled=busy||!!remote||page===2&&!sent&&!state.can_date;
 document.querySelectorAll('[data-a]').forEach(b=>{b.onclick=()=>run(b.dataset.a);});}
 async function ask(raw,done){busy=true;render();try{const a=JSON.parse((await W.request(raw)).result);if(a.ok)done(a);else{if(a.state)adopt(a.state);note=a.message||'Откройте /start.';}}catch(e){note=C.x[1];}busy=false;render();}
-function visit(op){const key=reviewed||[nonce(),state.u,...d].join('|');ask('b4'+op+key,a=>{if(op==='R'){reviewed=key;review=a.review;}else{adopt(a.state,true);note=op==='D'?'Сохранено.':'';}});}
+function visit(op){const key=reviewed||[nonce(),state.u,...d].join('|');ask('b4'+op+key,a=>{if(op==='R'){reviewed=key;review=a.review;}else if(op==='S'&&a.review){review=a.review;}else{adopt(a.state,true);note=op==='D'?'Сохранено.':'';}});}
 function run(a){if(busy)return;
 if(a[0]==='p'){page=+a[1];render();return;}if(a[0]==='c'){part=+a[1];render();return;}
 if(a==='back'){review='';render();return;}if(a==='reload'||a==='keep'){const local=d;adopt(remote,true);if(a==='keep')d=local,sent=0;note='';render();return;}
