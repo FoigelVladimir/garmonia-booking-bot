@@ -1,8 +1,8 @@
 <!doctype html><html lang=ru><style>
 *{box-sizing:border-box}html{color-scheme:light dark}body{margin:0;overflow:hidden;font:14px/20px system-ui}
-main{height:540px;padding:12px;display:flex;flex-direction:column;gap:8px;overflow:hidden}.a,header,.b,nav{display:flex;align-items:center;gap:8px}#p nav{margin-bottom:8px}small{font-size:12px;line-height:16px;display:block;opacity:.8}button{font:inherit;color:inherit;padding:8px;border:1px solid #0000;border-radius:8px;background:light-dark(#f7efe7,#272727)}button:disabled{opacity:.4}.h{border-color:currentColor}.g{background:#f1c395;color:#2f2d2a}nav button{flex:1;padding:6px 2px}#p{flex:1;min-height:0}.b{margin:4px 0}.b span{flex:1}.b b{text-align:center}.c{display:grid;grid-template-columns:1fr 1fr;gap:8px}.c button{text-align:left}.e{display:flex;justify-content:space-between;gap:8px}.e b{white-space:nowrap}#t{font-size:24px;line-height:32px}.f{white-space:pre-line;margin:0}.a button{flex:1}#g{width:100%}[hidden]{display:none}
+main{height:540px;padding:12px;display:flex;flex-direction:column;gap:8px;overflow:hidden}.a,header,.b,nav{display:flex;align-items:center;gap:8px}header{justify-content:space-between}#rulesBtn{padding:4px 10px;font-size:12px;flex:0 0 auto}#p nav{margin-bottom:8px}small{font-size:12px;line-height:16px;display:block;opacity:.8}button{font:inherit;color:inherit;padding:8px;border:1px solid #0000;border-radius:8px;background:light-dark(#f7efe7,#272727)}button:disabled{opacity:.4}.h{border-color:currentColor}.g{background:#f1c395;color:#2f2d2a}nav button{flex:1;padding:6px 2px}#p{flex:1;min-height:0}.b{margin:4px 0}.b span{flex:1}.b b{text-align:center}.c{display:grid;grid-template-columns:1fr 1fr;gap:8px}.c button{text-align:left}.e{display:flex;justify-content:space-between;gap:8px}.e b{white-space:nowrap}#t{font-size:24px;line-height:32px}.f{white-space:pre-line;margin:0}.a button{flex:1}#g{width:100%}[hidden]{display:none}
 </style><main>
-<header><b>Гармония · демо</b></header>
+<header><b>Гармония · демо</b><button id=rulesBtn data-a=rules>Правила бани</button></header>
 <nav id=m></nav><nav id=s></nav>
 <div id=h><b id=t></b><small id=i></small></div>
 <section id=p></section><small id=n></small>
@@ -51,11 +51,11 @@ $('n').textContent=note||((dirty()&&state.qr)?C.x[3]:'');
 $('g').textContent=busy?'Проверяем…':page<2?'Далее →':sent?'Новый расчёт':review?'Отправить менеджеру':'Проверить заявку';$('g').disabled=busy||!!remote||page===2&&!sent&&!state.can_date;
 document.querySelectorAll('[data-a]').forEach(b=>{b.onclick=()=>run(b.dataset.a);});}
 async function ask(raw,done){busy=true;render();try{const a=JSON.parse((await W.request(raw)).result);if(a.ok)done(a);else{if(a.state)adopt(a.state);note=a.message||'Откройте /start.';}}catch(e){note=C.x[1];}busy=false;render();}
-function visit(op){const key=reviewed||[nonce(),state.u,...d].join('|');ask('b4'+op+key,a=>{if(a.review){if(op==='R')reviewed=key;review=a.review;}else{adopt(a.state,true);note=op==='D'?'Сохранено.':'';}});}
+function visit(op){const key=(op==='S'&&reviewed)?reviewed:[nonce(),state.u,...d].join('|');ask('b4'+op+key,a=>{if(a.review){if(op==='R')reviewed=key;review=a.review;}else{adopt(a.state,true);note=op==='D'?'Сохранено.':op==='P'?'Правила в чате':'';}});}
 function run(a){if(busy)return;
 if(a[0]==='p'){page=+a[1];render();return;}if(a[0]==='c'){part=+a[1];render();return;}if(a[0]==='k'){addonTab=+a[1];render();return;}
 if(a==='back'){review='';render();return;}if(a==='reload'||a==='keep'){const local=d;adopt(remote,true);if(a==='keep')d=local,sent=0;note='';render();return;}
-if(a==='save'){visit('D');return;}if(a==='share'){visit('C');return;}if(a==='status'){visit('H');return;}
+if(a==='save'){visit('D');return;}if(a==='share'){visit('C');return;}if(a==='status'){visit('H');return;}if(a==='rules'){visit('P');return;}
 const before=stamp(),hasBath=d[0]!==1,hasStay=!!d[0];
 if(a==='m0')d[0]=hasBath?(hasStay?1:0):2;
 else if(a==='m1')d[0]=hasStay?(hasBath?0:1):2;

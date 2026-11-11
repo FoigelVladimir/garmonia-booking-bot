@@ -5,7 +5,7 @@ from datetime import datetime
 from importlib.resources import files
 from zoneinfo import ZoneInfo
 
-from garmonia_demo.domain.pricing import calculate, load_catalog, manual_estimate, price_terms
+from garmonia_demo.domain.pricing import BATH_RULES_TEXT, calculate, load_catalog, manual_estimate, price_terms
 from garmonia_demo.storage.repository import encode
 
 
@@ -182,6 +182,9 @@ class Quotes:
             return "", outbound
         if action == "share" and revision is not None:
             return "", ({"chat_id": chat, "text": self.share(db, quote_id, revision),
+                         "reply_markup": {"inline_keyboard": [[{"text": "Вернуться к виджету", "callback_data": f"q:{token}:return_widget"}]]}}, None)
+        if action == "rules":
+            return "", ({"chat_id": chat, "text": BATH_RULES_TEXT,
                          "reply_markup": {"inline_keyboard": [[{"text": "Вернуться к виджету", "callback_data": f"q:{token}:return_widget"}]]}}, None)
         if revision != session["current_revision"]:
             return "Расчёт уже изменился. Откройте /start.", None

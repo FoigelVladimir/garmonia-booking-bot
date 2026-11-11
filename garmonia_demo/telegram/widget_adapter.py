@@ -3,7 +3,7 @@ import re
 from datetime import date, datetime
 
 from garmonia_demo.build_widget import widget_public_data, widget_terms
-from garmonia_demo.domain.pricing import calculate, cottage_calendar
+from garmonia_demo.domain.pricing import BATH_RULES_TEXT, calculate, cottage_calendar
 from garmonia_demo.domain.visit import VisitDraft
 from garmonia_demo.storage.repository import encode
 
@@ -20,7 +20,7 @@ BOOKING = re.compile(
     r"([0-9]{1,5})\|([0-9]{1,2})\|([2-8])\|([0-3])\|([0-2])\|([0-8])\|"
     r"([0-9]{1,5})\|([0-9]{1,2})\|([0-9]{1,2})\|([0-7])(?:\|([0-2])\|([01]))?", re.ASCII,
 )
-VISIT = re.compile(r"b4([RSDCHN])([A-Za-z0-9]{1,8})\|([0-9]{1,9})\|([0-2])"
+VISIT = re.compile(r"b4([RSDCHNP])([A-Za-z0-9]{1,8})\|([0-9]{1,9})\|([0-2])"
                    r"\|([0-9]{1,5})\|([0-9]{1,2})\|([2-8])\|([0-3])\|([0-2])\|([0-8])"
                    r"\|([0-9]{1,5})\|([0-9]{1,2})\|([0-9]{1,2})\|([0-7])\|([0-2])\|([01])(?:\|([3-8]))?", re.ASCII)
 
@@ -305,9 +305,29 @@ class WidgetAdapter:
             fields = fields[:-1]
         try:
             draft = VisitDraft.parse(fields).vector() if complete else None
-            if complete and operation in ("C", "H", "N"):
+            if complete and operation in ("C", "H", "N", "P"):
                 quote_id = row["quote_id"]
                 number = row["state_revision"]
+                if operation == "P":
+                    fields_parsed = VisitDraft.parse(fields).booking_fields()
+                    handler = self.inquiries
+                    if handler is None:
+                        from garmonia_demo.application.inquiries import Inquiries
+                        handler = Inquiries(self.quotes, 0, set(), 0)
+                    handler.widget_visit(
+                        db, ctx, actor, quote_id, revision, fields_parsed,
+                        review=None, draft=draft, save_only=True,
+                    )
+                    session = db.execute("SELECT * FROM sessions WHERE token=?", (token,)).fetchone()
+                    revision = session["observed_revision"]
+                    queue(db, ctx[0], ctx[1], "sendMessage", {
+                        "chat_id": actor, "text": BATH_RULES_TEXT,
+                        "reply_markup": {"inline_keyboard": [[{"text": "Вернуться к виджету", "callback_data": f"q:{token}:return_widget"}]]},
+                    }, quote_id)
+                    selection = json.loads(row["selection"]) if revision else [0, 5, 0, 0, 0]
+                    answer = encode({"ok": 1, "state": self.state(db, quote_id, revision, selection, number, ctx[2])})
+                    self.remember(db, token, key, raw, answer)
+                    return answer
                 if operation == "C":
                     saved = db.execute("SELECT visit_draft FROM quote_revisions WHERE quote_id=? AND revision=?", (quote_id, revision)).fetchone()
                     if not saved or not saved[0] or json.loads(saved[0])["d"] != draft:

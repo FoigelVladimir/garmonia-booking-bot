@@ -254,6 +254,25 @@ class Inquiries:
             (chat, actor, message_id, ctx[2], ctx[2], token, token),
         ).fetchone()
 
+    def prompt_contact_details(self, db, ctx, prompt, snapshot):
+        chat = prompt["chat_id"]
+        quote_id = prompt["quote_id"]
+        data = json.loads(prompt["data"])
+        data["snapshot"] = snapshot
+        prompt_text = (
+            "Укажите одним сообщением ваше Имя и номер телефона для закрепления брони "
+            "(например: Иван +79991234567):"
+        )
+        job_id = queue(db, ctx[0], ctx[1], "sendMessage", {
+            "chat_id": chat,
+            "text": prompt_text,
+            "reply_markup": {"force_reply": True},
+        }, quote_id)
+        db.execute(
+            "UPDATE inquiry_prompts SET kind='contact_details', job_id=?, data=? WHERE token=?",
+            (job_id, encode(data), prompt["token"]),
+        )
+
     def reply(self, db, ctx, message):
         chat = message.get("chat", {}).get("id")
         actor = message.get("from", {}).get("id")
@@ -271,13 +290,36 @@ class Inquiries:
         if not row and chat == actor and message.get("chat", {}).get("type") == "private":
             row = db.execute(
                 "SELECT p.* FROM inquiry_prompts p JOIN quotes q ON q.id=p.quote_id "
-                "WHERE p.chat_id=? AND p.actor_id=? AND p.kind='contact_details' "
+                "WHERE p.chat_id=? AND p.actor_id=? AND p.kind IN ('client_comment', 'contact_details') "
                 "AND p.result_id IS NULL AND p.expires_at>? AND q.expires_at>? "
                 "ORDER BY p.rowid DESC LIMIT 1",
                 (chat, actor, ctx[2], ctx[2]),
             ).fetchone()
         if not row:
             return False
+        if row["kind"] == "client_comment" and chat == actor:
+            phone_match = re.search(r"(?:(?:\+7|8)[\s\-()]*)?(?:\d[\s\-()]*){10}", text)
+            has_direct_contact = False
+            if phone_match:
+                raw_phone = phone_match.group(0)
+                digits = re.sub(r"\D", "", raw_phone)
+                cand_name = (text[:phone_match.start()] + " " + text[phone_match.end():]).strip()
+                cand_name = re.sub(r"[\s,;]+", " ", cand_name).strip()
+                if len(digits) in (10, 11) and len(cand_name) >= 2 and any(c.isalpha() for c in cand_name):
+                    has_direct_contact = True
+            if not has_direct_contact:
+                data = json.loads(row["data"])
+                snapshot = data["snapshot"]
+                snapshot["note"] = text.strip()[:250]
+                self.prompt_contact_details(db, ctx, row, snapshot)
+                return True
+            data = json.loads(row["data"])
+            data["snapshot"]["note"] = ""
+            db.execute("UPDATE inquiry_prompts SET kind='contact_details', data=? WHERE token=?",
+                       (encode(data), row["token"]))
+            row = dict(row)
+            row["kind"] = "contact_details"
+            row["data"] = encode(data)
         if row["kind"] == "contact_details" and chat == actor:
             data = json.loads(row["data"])
             revision = data["revision"]
@@ -332,11 +374,14 @@ class Inquiries:
             db.execute("UPDATE inquiry_prompts SET result_id=? WHERE token=?", (inquiry_id, row["token"]))
 
             summary = self.visit_summary(snapshot)
+            comment_line = f"\nКомментарий: {snapshot['note']}" if snapshot.get("note") else ""
+            notice = "\n\nРасчёт является предварительным. После отправки заявка будет дополнительно уточняться у менеджера."
             card_text = (
                 f"Запрос №{inquiry_id}\n"
                 f"Клиент: {name} ({clean_phone})\n"
                 f"{summary}"
-                + (f"\nПожелание: {snapshot['note']}" if snapshot.get("note") else "")
+                f"{comment_line}"
+                f"{notice}"
             )
             action_key = secrets.token_hex(8)
             actions = self.claim_markup(inquiry_id, 1, action_key)
@@ -641,7 +686,7 @@ class Inquiries:
                                     visit_draft=draft, visit_snapshot=snapshot)
 
         prompt_row = db.execute(
-            "SELECT * FROM inquiry_prompts WHERE quote_id=? AND chat_id=? AND kind='contact_details' "
+            "SELECT * FROM inquiry_prompts WHERE quote_id=? AND chat_id=? AND kind IN ('client_comment', 'contact_details') "
             "AND result_id IS NULL AND expires_at>?",
             (quote_id, chat, now),
         ).fetchone()
@@ -649,19 +694,18 @@ class Inquiries:
         prompt_data = encode({"revision": revision, "snapshot": snapshot, "prior": prior})
         if not prompt_row:
             token = secrets.token_urlsafe(12)
-            prompt_text = (
-                "Почти готово! Напишите одним сообщением ваше Имя и номер телефона "
-                "(например: Иван +79991234567), чтобы мы закрепили за вами расчёт и передали заявку менеджеру."
-            )
+            prompt_text = "Оставьте комментарий или задайте вопрос к заявке (или нажмите «Пропустить»):"
             job_id = queue(db, ctx[0], ctx[1], "sendMessage", {
                 "chat_id": chat,
                 "text": prompt_text,
-                "reply_markup": {"force_reply": True},
+                "reply_markup": {
+                    "inline_keyboard": [[{"text": "Пропустить", "callback_data": f"i:{token}:skip_comment"}]]
+                },
             }, quote_id)
             db.execute(
                 "INSERT INTO inquiry_prompts(token,job_id,quote_id,actor_id,chat_id,kind,data,expires_at) "
                 "VALUES(?,?,?,?,?,?,?,?)",
-                (token, job_id, quote_id, chat, chat, "contact_details", prompt_data, now + 86400),
+                (token, job_id, quote_id, chat, chat, "client_comment", prompt_data, now + 86400),
             )
         else:
             db.execute(
@@ -669,7 +713,7 @@ class Inquiries:
                 (prompt_data, prompt_row["token"]),
             )
 
-        status_msg = "Предварительный расчёт сохранён! Напишите в чат одним сообщением ваше Имя и номер телефона для закрепления брони "
+        status_msg = "Предварительный расчёт сохранён! Ответьте на вопросы бота ниже для завершения заявки 💬"
         return {"ok": 1, "review": status_msg, "contact_required": True}
 
     @staticmethod
@@ -810,8 +854,9 @@ class Inquiries:
                    (inquiry_id, chat, ctx[2], "{}"))
         db.execute("UPDATE inquiry_prompts SET result_id=? WHERE token=?", (inquiry_id, prompt["token"]))
         summary = self.visit_summary(snapshot) if widget else self.quotes.share(db, quote_id, revision)
-        text = (f"Запрос №{inquiry_id}\n" + summary
-                + (f"\nПожелание: {snapshot['note']}" if snapshot["note"] else ""))
+        comment_line = f"\nКомментарий: {snapshot['note']}" if snapshot.get("note") else ""
+        notice = "\n\nРасчёт является предварительным. После отправки заявка будет дополнительно уточняться у менеджера."
+        text = f"Запрос №{inquiry_id}\n{summary}{comment_line}{notice}"
         action_key = secrets.token_hex(8)
         actions = self.claim_markup(inquiry_id, 1, action_key)
         job = self.message(db, ctx, self.admin_chat, text, quote_id, {"inline_keyboard": actions})
@@ -920,8 +965,20 @@ class Inquiries:
         if data.startswith("i:"):
             token, _, choice = data[2:].partition(":")
             prompt = self.bound(db, ctx, chat_id, actor, message_id, token)
+            if prompt is None and token:
+                prompt = db.execute(
+                    "SELECT p.* FROM inquiry_prompts p JOIN quotes q ON q.id=p.quote_id "
+                    "WHERE p.token=? AND p.chat_id=? AND p.actor_id=? AND p.expires_at>? AND q.expires_at>?",
+                    (token, chat_id, actor, ctx[2], ctx[2]),
+                ).fetchone()
             if prompt is None:
                 return "Подтверждение устарело."
+            if prompt["kind"] == "client_comment" and choice == "skip_comment":
+                data = json.loads(prompt["data"])
+                snapshot = data["snapshot"]
+                snapshot["note"] = ""
+                self.prompt_contact_details(db, ctx, prompt, snapshot)
+                return ""
             if prompt["kind"] == "resend":
                 return self.resend(db, ctx, prompt)
             if chat.get("type") != "private" or chat_id != actor:

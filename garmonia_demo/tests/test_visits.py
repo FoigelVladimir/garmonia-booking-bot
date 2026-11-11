@@ -202,6 +202,134 @@ class VisitTests(unittest.TestCase):
                 'message': {'message_id': 99, 'chat': {'id': 42, 'type': 'private'}}}}, self.now)
             self.assertTrue(db.execute("SELECT count(*) FROM delivery_jobs WHERE method='sendMessage'").fetchone()[0])
 
+    def test_bath_rules_header_button_and_relocation(self):
+        # 1. Rules request from widget saves draft and sends rules with relocation button
+        res = self.request('P')
+        self.assertTrue(res['ok'])
+        with self.repo.connect() as db:
+            job = db.execute("SELECT payload FROM delivery_jobs WHERE method='sendMessage' ORDER BY id DESC LIMIT 1").fetchone()
+            payload = json.loads(job[0])
+            self.assertIn("Правила банного комплекса «Гармония»", payload["text"])
+            self.assertEqual(payload["reply_markup"]["inline_keyboard"][0][0]["text"], "Вернуться к виджету")
+            token = payload["reply_markup"]["inline_keyboard"][0][0]["callback_data"].split(":")[1]
+
+        # 2. Clicking "Вернуться к виджету" deletes previous widget message and sends fresh widget
+        with self.repo.write() as db:
+            handler = QuoteHandlers(self.quotes, self.widget, self.inquiries)
+            handler(db, 0, {
+                'update_id': 999,
+                'callback_query': {
+                    'id': 'cb1',
+                    'from': {'id': 42},
+                    'data': f'q:{token}:return_widget',
+                    'message': {'message_id': 100, 'chat': {'id': 42, 'type': 'private'}}
+                }
+            }, self.now)
+            deleted = db.execute("SELECT * FROM delivery_jobs WHERE method='deleteMessage'").fetchone()
+            self.assertIsNotNone(deleted)
+            widget_sent = db.execute("SELECT * FROM delivery_jobs WHERE method='sendWidget'").fetchall()
+            self.assertTrue(len(widget_sent) >= 1)
+
+    def test_post_widget_comment_skip_and_contact_details(self):
+        self.request('R')
+        result = self.request('S')
+        self.assertIn('Предварительный расчёт сохранён! Ответьте на вопросы бота ниже для завершения заявки 💬', result['review'])
+
+        with self.repo.write() as db:
+            job = db.execute("SELECT payload FROM delivery_jobs WHERE method='sendMessage' ORDER BY id DESC LIMIT 1").fetchone()
+            payload = json.loads(job[0])
+            self.assertIn("Оставьте комментарий или задайте вопрос к заявке", payload["text"])
+            self.assertEqual(payload["reply_markup"]["inline_keyboard"][0][0]["text"], "Пропустить")
+            cb_data = payload["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+
+            # Click "Пропустить"
+            handler = QuoteHandlers(self.quotes, self.widget, self.inquiries)
+            handler(db, 0, {
+                'update_id': 200,
+                'callback_query': {
+                    'id': 'cb_skip',
+                    'from': {'id': 42},
+                    'data': cb_data,
+                    'message': {'message_id': 50, 'chat': {'id': 42, 'type': 'private'}}
+                }
+            }, self.now)
+
+            # Check prompt for contact details was sent
+            next_job = db.execute("SELECT payload FROM delivery_jobs WHERE method='sendMessage' ORDER BY id DESC LIMIT 1").fetchone()
+            self.assertIn("Укажите одним сообщением ваше Имя и номер телефона", json.loads(next_job[0])["text"])
+
+            # Send Name and Phone
+            handler(db, 0, {
+                'update_id': 201,
+                'message': {
+                    'message_id': 51,
+                    'chat': {'id': 42, 'type': 'private'},
+                    'from': {'id': 42},
+                    'text': 'Иван +79991234567'
+                }
+            }, self.now)
+
+            # Verify inquiry created
+            inquiry = db.execute("SELECT * FROM inquiries ORDER BY id DESC LIMIT 1").fetchone()
+            self.assertIsNotNone(inquiry)
+            snapshot = json.loads(inquiry["snapshot"])
+            self.assertEqual(snapshot["client_name"], "Иван")
+            self.assertEqual(snapshot["client_phone"], "+79991234567")
+            self.assertEqual(snapshot.get("note", ""), "")
+
+            # Verify admin card has no comment field
+            admin_msg = [json.loads(r[0]) for r in db.execute("SELECT payload FROM delivery_jobs WHERE method='sendMessage'").fetchall() if json.loads(r[0])["chat_id"] == -100][-1]
+            self.assertNotIn("Комментарий:", admin_msg["text"])
+            self.assertIn("Клиент: Иван (+79991234567)", admin_msg["text"])
+            self.assertIn("Расчёт является предварительным", admin_msg["text"])
+
+    def test_post_widget_comment_text_and_contact_details(self):
+        self.request('R', nonce='Com')
+        result = self.request('S', nonce='Com')
+        self.assertIn('Предварительный расчёт сохранён', result['review'])
+
+        with self.repo.write() as db:
+            handler = QuoteHandlers(self.quotes, self.widget, self.inquiries)
+            # Send comment text
+            handler(db, 0, {
+                'update_id': 300,
+                'message': {
+                    'message_id': 60,
+                    'chat': {'id': 42, 'type': 'private'},
+                    'from': {'id': 42},
+                    'text': 'Хотим пихту в чан'
+                }
+            }, self.now)
+
+            # Check prompt for contact details was sent
+            next_job = db.execute("SELECT payload FROM delivery_jobs WHERE method='sendMessage' ORDER BY id DESC LIMIT 1").fetchone()
+            self.assertIn("Укажите одним сообщением ваше Имя и номер телефона", json.loads(next_job[0])["text"])
+
+            # Send Name and Phone
+            handler(db, 0, {
+                'update_id': 301,
+                'message': {
+                    'message_id': 61,
+                    'chat': {'id': 42, 'type': 'private'},
+                    'from': {'id': 42},
+                    'text': 'Ольга 89111234567'
+                }
+            }, self.now)
+
+            # Verify inquiry created
+            inquiry = db.execute("SELECT * FROM inquiries ORDER BY id DESC LIMIT 1").fetchone()
+            self.assertIsNotNone(inquiry)
+            snapshot = json.loads(inquiry["snapshot"])
+            self.assertEqual(snapshot["client_name"], "Ольга")
+            self.assertEqual(snapshot["client_phone"], "+79111234567")
+            self.assertEqual(snapshot["note"], "Хотим пихту в чан")
+
+            # Verify admin card has comment field
+            admin_msg = [json.loads(r[0]) for r in db.execute("SELECT payload FROM delivery_jobs WHERE method='sendMessage'").fetchall() if json.loads(r[0])["chat_id"] == -100][-1]
+            self.assertIn("Комментарий: Хотим пихту в чан", admin_msg["text"])
+            self.assertIn("Клиент: Ольга (+79111234567)", admin_msg["text"])
+            self.assertIn("Расчёт является предварительным", admin_msg["text"])
+
 
 if __name__ == '__main__':
     unittest.main()

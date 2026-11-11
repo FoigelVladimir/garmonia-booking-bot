@@ -34,6 +34,9 @@ class WidgetTests(unittest.TestCase):
     def test_widget_state_and_formatting(self):
         source = Path(__file__).resolve().parent.parent.joinpath("widget/skeleton.html").read_text(encoding="utf-8")
         self.assertIn("#p nav{margin-bottom:8px}", source)
+        self.assertIn('id=rulesBtn', source)
+        self.assertIn("Правила бани", source)
+        self.assertIn("#rulesBtn{padding:4px 10px;font-size:12px;flex:0 0 auto}", source)
         node_script = """
         const fs = require('fs');
         const vm = require('vm');
