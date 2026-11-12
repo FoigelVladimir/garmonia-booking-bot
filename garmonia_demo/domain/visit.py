@@ -3,6 +3,12 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 
+VISIT_LIMITS = (
+    (0, 0, 20, 2, 0, 0, 1, 0, 1, 1, 0, 0, 0, 3),
+    (2, 0, 45, 8, 3, 2, 8, 0, 99, 30, 7, 2, 1, 8),
+)
+
+
 @dataclass(frozen=True)
 class VisitDraft:
     mode: int
@@ -21,23 +27,22 @@ class VisitDraft:
     hours: int = 3
 
     @classmethod
-    def parse(cls, values):
+    def sanitize(cls, values, today, horizon):
         if len(values) == 13:
             values = tuple(values) + (3,)
         if len(values) != 14 or any(type(x) is not int for x in values):
             raise ValueError("Неверные параметры визита.")
-        result = cls(*values)
-        if (not 0 <= result.mode <= 2 or not 0 <= result.slot <= 47
-                or not 2 <= result.guests <= 8 or not 0 <= result.tub <= 3
-                or not 0 <= result.treatment <= 2
-                or not 0 <= result.participants <= result.guests
-                or (result.treatment == 0) != (result.participants == 0)
-                or not 1 <= result.party <= 99 or not 1 <= result.nights <= 30
-                or not 0 <= result.flags <= 7 or not 0 <= result.discount <= 2
-                or result.long_stay not in (0, 1)
-                or not 3 <= result.hours <= 8):
-            raise ValueError("Параметры визита вне допустимых границ.")
-        return result
+        minimum, maximum = VISIT_LIMITS
+        fields = [max(low, min(high, value)) for value, low, high in zip(values, minimum, maximum)]
+        for index in (1, 7):
+            day = today + 1 if values[index] < today else values[index]
+            fields[index] = min(today + horizon, day)
+        fields[6] = max(1, min(fields[3], fields[6])) if fields[5] else 0
+        return cls(*fields)
+
+    @staticmethod
+    def day_number(day):
+        return (day - date(1970, 1, 1)).days
 
     def vector(self):
         return list(self.__dict__.values())
@@ -52,7 +57,7 @@ class VisitDraft:
     @classmethod
     def initial(cls, now, zone, selection=(0, 5, 0, 0, 0)):
         tomorrow = datetime.fromtimestamp(now, zone).date() + timedelta(days=1)
-        number = (tomorrow - date(1970, 1, 1)).days
+        number = cls.day_number(tomorrow)
         summer = 6 <= tomorrow.month <= 8
         nights = 2 if summer or tomorrow.weekday() in (4, 5) else 1
         return cls(0, number, 24, selection[1], selection[2], selection[3], selection[4],

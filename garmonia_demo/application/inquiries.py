@@ -5,7 +5,8 @@ import secrets
 from datetime import date, datetime, timedelta
 
 from garmonia_demo.application.quotes import DEFAULT_SELECTION, TREATMENTS, TUBS, local_time_label, pricing_notes, rubles
-from garmonia_demo.domain.pricing import calculate, cottage_rate, manual_estimate, visit_totals
+from garmonia_demo.domain.pricing import calculate, cottage_rate, manual_estimate, visit_subtotals, visit_totals
+from garmonia_demo.domain.visit import VisitDraft
 from garmonia_demo.storage.repository import encode
 from garmonia_demo.storage.sheets_crm import BOOKING_LABELS, MemoryCRM, build_sheet_row, status_badge
 from garmonia_demo.telegram.entry import new_calculation_row
@@ -662,6 +663,9 @@ class Inquiries:
         return ""
 
     def widget_visit(self, db, ctx, chat, quote_id, revision, fields, review=None, *, draft=None, save_only=False):
+        now = ctx[2]
+        today = datetime.fromtimestamp(now, self.quotes.timezone).date()
+        horizon = self.quotes.catalog["proposed_design_defaults"]["date_horizon_days"]
         if len(fields) == 12:
             (bath_day, slot, guests, tub, treatment, recipients, cottage_day, party, nights,
              flags, bath_discount, cottage_discount) = fields
@@ -671,15 +675,20 @@ class Inquiries:
              flags, bath_discount, cottage_discount, hours) = fields
         if bath_discount is None:
             bath_discount = 2 if bath_day and cottage_day else 0
+        if draft is None and (bath_day or cottage_day):
+            mode = (2 if bath_day else 1) if cottage_day else 0
+            visit = VisitDraft.sanitize(
+                (mode, bath_day, slot, guests, tub, treatment, recipients, cottage_day, party, nights,
+                 flags, bath_discount, cottage_discount, hours), VisitDraft.day_number(today), horizon,
+            )
+            (bath_day, slot, guests, tub, treatment, recipients, cottage_day, party, nights,
+             flags, bath_discount, cottage_discount, hours) = visit.booking_fields()
         if (bath_discount and not bath_day) or (bath_discount == 2 and not cottage_day):
             raise ValueError("Выбранная скидка требует соответствующих услуг.")
         if cottage_discount and (not cottage_day or nights < 3):
             raise ValueError("Скидка на коттедж доступна от трёх суток.")
         selection = [0, guests, tub, treatment, recipients]
         cottage = None
-        now = ctx[2]
-        today = datetime.fromtimestamp(now, self.quotes.timezone).date()
-        horizon = self.quotes.catalog["proposed_design_defaults"]["date_horizon_days"]
 
         def requested_day(number):
             day = date(1970, 1, 1) + timedelta(days=number)
@@ -864,6 +873,32 @@ class Inquiries:
                 lines.append(f"{discount['label']}{percent}{amount_text}")
         lines.append("Расчёт является предварительным. После отправки заявка будет дополнительно уточняться у менеджера.")
         return "\n".join(lines)
+
+    @staticmethod
+    def share_guest_cost(snapshot):
+        bath, cottage, partial = visit_subtotals(snapshot, include_pending=True)
+        if partial:
+            return ""
+        has_bath = "cottage" not in snapshot["price"]["reasons"]
+        stay = snapshot.get("cottage")
+        bath_guests = max(1, snapshot["selection"][1])
+        stay_guests = max(1, stay["guests"]) if stay else bath_guests
+
+        def share(amount, guests):
+            return ((amount + 50 * guests) // (100 * guests)) * 100
+
+        if has_bath and stay and bath_guests != stay_guests:
+            bath_share = share(bath, bath_guests)
+            stay_share = share(cottage, stay_guests)
+            text = (f"≈ {rubles(bath_share)} баня (на {bath_guests}) + "
+                    f"{rubles(stay_share)} дом (на {stay_guests})\n"
+                    f"Кто идёт в баню и остаётся на ночь: ≈ {rubles(bath_share + stay_share)} с человека.")
+        else:
+            guests = bath_guests if has_bath else stay_guests
+            text = f"≈ {rubles(share(bath + cottage, guests))} с гостя"
+        if bath + cottage != visit_totals(snapshot)[0]:
+            text = f"При применении запрошенных скидок: {rubles(bath + cottage)}\n{text}"
+        return "\n" + text
 
     @staticmethod
     def visit_summary(snapshot, *, compact=False):

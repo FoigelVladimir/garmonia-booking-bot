@@ -127,6 +127,12 @@ def main():
                         draft[12] = 0 if mode == 0 else 1
                         h = Harness(td, draft)
                         page = page_for(h, width, theme, viewport_height)
+                        badge = page.locator('#i')
+                        if mode == 2:
+                            expect(badge).to_contain_text('баня (на 8)')
+                            expect(badge).to_contain_text('дом (на 99)')
+                        else:
+                            expect(badge).to_contain_text('с гостя')
                         for step in (0, 1, 2):
                             click(page, 'p'+str(step)); fits(page)
                             if step == 0:

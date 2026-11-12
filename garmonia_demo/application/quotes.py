@@ -16,7 +16,7 @@ DEFAULT_SELECTION = (0, 5, 0, 0, 0)
 
 
 def rubles(kopecks):
-    whole, remainder = divmod(kopecks, 100)
+    whole, remainder = divmod(max(0, kopecks), 100)
     amount = format(whole, ",").replace(",", " ")
     return f"{amount},{remainder:02d} ₽" if remainder else f"{amount} ₽"
 
@@ -220,8 +220,10 @@ class Quotes:
         if row["visit_draft"]:
             from garmonia_demo.application.inquiries import Inquiries
             saved = json.loads(row["visit_draft"])
+            snapshot = saved["snapshot"]
             return (f"Гармония · расчёт №{quote_id}, версия {revision}\n"
-                    + Inquiries.visit_summary(saved["snapshot"])
+                    + Inquiries.visit_summary(snapshot)
+                    + Inquiries.share_guest_cost(snapshot)
                     + f"\n{self.catalog['label']}")
         price = json.loads(row["breakdown"])
         timestamp = datetime.fromtimestamp(row["created_at"], self.timezone)

@@ -124,17 +124,30 @@ def cottage_rate(terms, check_in, nights, guests):
     return base_per_night * nights + max(guests - 10, 0) * extra * nights
 
 
-def visit_totals(snapshot):
+def visit_subtotals(snapshot, *, include_pending=False):
     prices = snapshot["price"]["lines"]
     cottage = snapshot.get("cottage")
     is_bath = "cottage" not in snapshot["price"]["reasons"]
-    known = sum(value or 0 for value in prices) if is_bath else 0
+    bath = sum(max(0, value or 0) for value in prices) if is_bath else 0
+    stay = 0
     partial = is_bath and any(value is None for value in prices)
     if cottage:
-        known += (cottage.get("rent") or 0) + (cottage["dog_fee"] if cottage["flags"] & 1 else 0)
+        stay = max(0, cottage.get("rent") or 0)
+        if cottage["flags"] & 1:
+            stay += max(0, cottage["dog_fee"])
         partial = partial or cottage.get("rent") is None
-    for discount in snapshot.get("discounts", {}).values():
-        if discount["status"] == "confirmed":
-            known -= discount.get("amount") or 0
-            partial = partial or discount.get("amount") is None
-    return known, partial
+    for key, discount in snapshot.get("discounts", {}).items():
+        status = discount["status"]
+        if status == "confirmed" or (include_pending and status == "pending"):
+            amount = discount.get("amount")
+            partial = partial or amount is None
+            if key == "cottage":
+                stay -= max(0, amount or 0)
+            else:
+                bath -= max(0, amount or 0)
+    return max(0, bath), max(0, stay), partial
+
+
+def visit_totals(snapshot):
+    bath, stay, partial = visit_subtotals(snapshot)
+    return bath + stay, partial

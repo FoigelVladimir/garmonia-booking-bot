@@ -67,12 +67,52 @@ class VisitTests(unittest.TestCase):
         self.assertIn('14.11.2026', text)
         self.assertIn('13.11.2026', text)
         self.assertIn('78 500', text)
+        self.assertIn('≈ 4 295 ₽ баня (на 5) + 5 500 ₽ дом (на 10)', text)
+        self.assertIn('≈ 9 795 ₽ с человека', text)
 
     def test_save_replay_does_not_create_revision(self):
         first = self.request('D')
         self.assertEqual(first, self.request('D'))
         with self.repo.connect() as db:
             self.assertEqual(db.execute('SELECT count(*) FROM quote_revisions').fetchone()[0], 1)
+
+    def test_widget_clamps_query_and_restored_draft(self):
+        invalid = [2, self.draft[1] - 100, -1, -2, -1, -1, -1,
+                   self.draft[7] - 100, -2, 0, -1, 0, 0, -3]
+        tomorrow = self.day('2026-11-12')
+        expected = [2, tomorrow, 20, 2, 0, 0, 0, tomorrow, 1, 1, 0, 0, 0, 3]
+        saved = self.request('D', invalid)
+        self.assertEqual(saved['state']['d'], expected)
+        self.assertGreater(saved['state']['tot'], 0)
+        with self.repo.write() as db:
+            row = db.execute('SELECT quote_id, selection, visit_draft, breakdown FROM quote_revisions').fetchone()
+            draft = json.loads(row['visit_draft'])
+            draft['d'] = invalid
+            price = json.loads(row['breakdown'])
+            price.update(lines=[-100, -10, 0, 0], tot=-110, pp=-1, rem=-100)
+            db.execute('UPDATE quote_revisions SET visit_draft=?, breakdown=?',
+                       (json.dumps(draft), json.dumps(price)))
+            state = self.widget.state(db, row['quote_id'], 1, json.loads(row['selection']), 0, self.now)
+        self.assertEqual(state['d'], expected)
+        self.assertFalse(state['full'])
+        self.assertEqual([state[key] for key in ('tot', 'pp', 'rem')], [0, 0, 0])
+        self.assertEqual(state['lines'], [0, 0, 0, 0])
+
+    def test_share_splits_bath_and_cottage_per_guest(self):
+        self.request('D')
+        with self.repo.connect() as db:
+            snapshot = json.loads(db.execute('SELECT visit_draft FROM quote_revisions').fetchone()[0])['snapshot']
+        snapshot['selection'][1] = 10
+        snapshot['price']['lines'] = [2470000, 0, 0, 0]
+        snapshot['cottage'].update(guests=6, rent=5330000)
+        snapshot['discounts'] = {}
+        text = self.inquiries.share_guest_cost(snapshot)
+        self.assertIn('≈ 2 470 ₽ баня (на 10) + 8 883 ₽ дом (на 6)', text)
+        self.assertIn('≈ 11 353 ₽ с человека', text)
+        snapshot['selection'][1] = snapshot['cottage']['guests'] = 8
+        self.assertIn('≈ 9 750 ₽ с гостя', self.inquiries.share_guest_cost(snapshot))
+        snapshot['discounts']['bath'] = {'status': 'confirmed', 'amount': 10000000}
+        self.assertEqual(visit_totals(snapshot)[0], 5330000)
 
     def test_share_rejects_unsaved_date_change(self):
         self.request('D')

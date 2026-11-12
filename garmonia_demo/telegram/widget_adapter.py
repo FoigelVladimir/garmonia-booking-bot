@@ -15,21 +15,15 @@ REQUEST = re.compile(
 )
 
 
-BOOKING = re.compile(
-    r"b[23]([RS])([A-Za-z0-9]{1,8})\|([0-9]{1,9})\|"
-    r"([0-9]{1,5})\|([0-9]{1,2})\|([2-8])\|([0-3])\|([0-2])\|([0-8])\|"
-    r"([0-9]{1,5})\|([0-9]{1,2})\|([0-9]{1,2})\|([0-7])(?:\|([0-2])\|([01]))?", re.ASCII,
-)
-VISIT = re.compile(r"b4([RSDCHNP])([A-Za-z0-9]{1,8})\|([0-9]{1,9})\|([0-2])"
-                   r"\|([0-9]{1,5})\|([0-9]{1,2})\|([2-8])\|([0-3])\|([0-2])\|([0-8])"
-                   r"\|([0-9]{1,5})\|([0-9]{1,2})\|([0-9]{1,2})\|([0-7])\|([0-2])\|([01])(?:\|([3-8]))?", re.ASCII)
-
-
-PACKED_VISIT = re.compile(
-    r"b5([RSDCHNP])([A-Za-z0-9]{1,8})\|([0-9]{1,9})"
-    r"\|([0-9]{1,5})\|([0-9]{1,2})\|([2-8])\|([0-3])\|([0-2])\|([0-8])"
-    r"\|([0-9]{1,5})\|([0-9]{1,2})\|([0-9]{1,2})\|([0-9]{1,5})", re.ASCII,
-)
+VISIT_PREFIX = r"([A-Za-z0-9]{1,8})\|([0-9]{1,9})"
+COUNTER = r"\|(-?[0-9]{1,2})"
+DAY = r"\|(-?[0-9]{1,5})"
+VISIT_FIELDS = DAY + COUNTER * 5 + DAY + COUNTER * 2
+BOOKING = re.compile(r"b[23]([RS])" + VISIT_PREFIX + VISIT_FIELDS + COUNTER
+                     + "(?:" + COUNTER * 2 + ")?", re.ASCII)
+VISIT = re.compile(r"b4([RSDCHNP])" + VISIT_PREFIX + COUNTER + VISIT_FIELDS
+                   + COUNTER * 3 + "(?:" + COUNTER + ")?", re.ASCII)
+PACKED_VISIT = re.compile(r"b5([RSDCHNP])" + VISIT_PREFIX + VISIT_FIELDS + r"\|([0-9]{1,5})", re.ASCII)
 
 
 def unpack_visit(fields):
@@ -86,14 +80,21 @@ class WidgetAdapter:
         schema, version = self.quotes.version
         today = datetime.fromtimestamp(now, self.quotes.timezone).date()
         horizon = self.quotes.catalog["proposed_design_defaults"]["date_horizon_days"]
+        day = VisitDraft.day_number(today)
+        sanitized = VisitDraft.sanitize(draft, day, horizon).vector()
+        changed = sanitized != [*draft, 3][:14]
+        breakdown = {**breakdown, "lines": [None if value is None else max(0, value) for value in breakdown["lines"]]}
+        for key in ("tot", "pp", "rem"):
+            if breakdown[key] is not None:
+                breakdown[key] = max(0, breakdown[key])
         inquiry = db.execute("SELECT id FROM inquiries WHERE quote_id=? AND quote_revision=? AND status NOT IN ('cancelled','declined','superseded') ORDER BY id DESC LIMIT 1",
                              (quote_id, revision)).fetchone() if revision else None
         owner = db.execute("SELECT owner_id FROM quotes WHERE id=?", (quote_id,)).fetchone()[0]
         return {
             "s": schema, "v": version, "u": number, "qid": str(quote_id), "qr": revision,
             "sel": selection, "exp": expiry, "status": "saved" if revision else "draft",
-            "day": (today - date(1970, 1, 1)).days, "horizon": horizon, "slots": cottage_calendar(today, horizon),
-            "d": draft, "full": full, "sent": inquiry["id"] if inquiry else None,
+            "day": day, "horizon": horizon, "slots": cottage_calendar(today, horizon),
+            "d": sanitized, "full": full and not changed, "sent": inquiry["id"] if inquiry and not changed else None,
             "ac": self.inquiries.active_count(db, int(owner), now) if self.inquiries else 0,
             "price": freshness, "can_date": self.inquiries is not None, **breakdown,
         }
@@ -110,8 +111,10 @@ class WidgetAdapter:
             (token, *self.quotes.version),
         )
         state = self.state(db, quote_id, revision, selection, 0, now)
-        if draft is not None and state["d"] != draft:
-            state.update(d=draft, full=False)
+        if draft is not None:
+            draft = VisitDraft.sanitize(draft, state["day"], state["horizon"]).vector()
+            if state["d"] != draft:
+                state.update(d=draft, full=False)
         if page is not None:
             state["p"] = page
         queue(db, epoch, update_id, "sendWidget", {
@@ -336,7 +339,12 @@ class WidgetAdapter:
         if len(fields) == 14 and fields[-1] is None:
             fields = fields[:-1]
         try:
-            draft = VisitDraft.parse(fields).vector() if complete else None
+            visit = None
+            if complete:
+                today = datetime.fromtimestamp(ctx[2], self.quotes.timezone).date()
+                horizon = self.quotes.catalog["proposed_design_defaults"]["date_horizon_days"]
+                visit = VisitDraft.sanitize(fields, VisitDraft.day_number(today), horizon)
+            draft = visit.vector() if visit else None
             if operation == "P":
                 queue(db, ctx[0], ctx[1], "sendMessage", {
                     "chat_id": actor, "text": BATH_RULES_TEXT,
@@ -350,7 +358,7 @@ class WidgetAdapter:
                 number = row["state_revision"]
                 if operation == "C":
                     saved = db.execute("SELECT visit_draft FROM quote_revisions WHERE quote_id=? AND revision=?", (quote_id, revision)).fetchone()
-                    if not saved or not saved[0] or json.loads(saved[0])["d"] != draft:
+                    if not saved or not saved[0] or [*json.loads(saved[0])["d"], 3][:14] != draft:
                         return self.error("unsaved")
                     queue(db, ctx[0], ctx[1], "sendMessage", {
                         "chat_id": actor, "text": self.quotes.share(db, quote_id, revision),
@@ -384,8 +392,8 @@ class WidgetAdapter:
                 if operation == "N":
                     queue(db, ctx[0], ctx[1], "editMessageWidgetData", {"chat_id": actor,"message_id": row["message_id"],"chat_data": self.chat_data(json.loads(answer)["state"])}, quote_id)
                 return answer
-            if complete:
-                fields = VisitDraft.parse(fields).booking_fields()
+            if visit:
+                fields = visit.booking_fields()
             handler = self.inquiries
             if handler is None:
                 from garmonia_demo.application.inquiries import Inquiries

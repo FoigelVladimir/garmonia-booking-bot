@@ -12,7 +12,7 @@ from pathlib import Path
 from minify_html import minify
 
 from garmonia_demo.domain.pricing import COTTAGE_PACKAGES, calculate, cottage_calendar, load_catalog, price_terms
-from garmonia_demo.domain.visit import VisitDraft
+from garmonia_demo.domain.visit import VISIT_LIMITS, VisitDraft
 
 
 HERE = Path(__file__).resolve().parent
@@ -39,7 +39,10 @@ def widget_public_data(catalog=None):
     # Cottage tuple: seasonal rates, dog fee, dog deposit, refundable deposit.
     packed = [p[k] for k in ("base", "included", "tub", "treatment")]
     packed += [[cottage[k] for k in ("rates", "dog_fee", "dog_deposit", "deposit")], p["boundaries"], p["discounts"]]
-    return {"p": packed, **catalog["widget_copy"]}
+    copy = catalog["widget_copy"]
+    labels = list(copy["x"])
+    labels[2] = VISIT_LIMITS
+    return {"p": packed, **copy, "x": labels}
 
 
 def widget_chat_state(state, catalog):

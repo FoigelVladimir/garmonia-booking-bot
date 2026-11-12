@@ -25,6 +25,21 @@ for(const {selection,expected} of fixtures){
   assert.deepEqual(JSON.parse(JSON.stringify(preview.lines.map(x=>x[1]))),expected.lines.filter(x=>x!==0));
   assert.equal(preview.partial?null:preview.total,expected.tot);
 }
+const damaged=[2,day-20,-2,-2,-1,-1,-1,day-20,-1,0,-1,0,0,-3];
+const normalized=runInContext('d='+JSON.stringify(damaged)+';render();d',context);
+assert.deepEqual(Array.from(normalized),[2,day-1,20,2,0,0,0,day-1,1,1,0,0,0,3]);
+assert.ok(runInContext('estimate().total>0',context));
+assert.deepEqual(Array.from(runInContext(
+  "for(const field of [1,2,3,7,8,9,13])for(let i=0;i<8;i++)run('v'+field+':-1');d",context
+)),Array.from(normalized));
+assert.deepEqual(Array.from(runInContext(
+  'd=Array(14).fill(99999);render();d',context
+)),[2,day+89,45,8,3,2,8,day+89,99,30,7,2,1,8]);
+const badge=(bath,cottage,bg,cg)=>runInContext(
+  `guest(${bath+cottage},${bath},${bg},${cg})`,context
+).replaceAll('\u00a0',' ');
+assert.equal(badge(2470000,5330000,8,8),'≈ 9 750 ₽ с гостя');
+assert.equal(badge(2470000,5330000,10,6),'≈ 2 470 ₽ баня (на 10) + 8 883 ₽ дом (на 6)');
 // Compiled production JS must boot with the same bridge, not just the source oracle.
 runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/)[1],{document,window});
 console.log(fixtures.length);

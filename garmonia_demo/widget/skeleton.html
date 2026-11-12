@@ -13,45 +13,54 @@ $('title').textContent=L[0];$('rulesBtn').textContent=L[1];
 let state,d,remote,page=0,ret=0,part=0,addonTab=0,busy=false,reviewed='',review='',sent=0,note='',contact=false;
 const json=JSON.stringify,stamp=()=>json(d),dirty=()=>!state.full||stamp()!==json(state.d),nonce=()=>Math.random().toString(36).slice(2,10),money=n=>(n<0?'−':'')+Math.round(Math.abs(n||0)/100).toLocaleString('ru-RU')+' ₽';
 const date=n=>new Date(n*864e5).toLocaleDateString('ru-RU',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'}),time=n=>(n>>1)+':'+(n%2?'30':'00');
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,Math.trunc(v)||a)),positive=n=>Math.max(0,Math.round(n)||0);
+const [lo,hi]=C.x[2];
+function bound(){
+lo[1]=lo[7]=state.day;hi[1]=hi[7]=state.day+state.horizon;
+for(let i=0;i<14;i++)d[i]=clamp(d[i],lo[i],i===6?hi[i]=d[3]:hi[i]);
+if(!d[5])d[6]=0;
+}
 const button=(t,a,on=0,off=0)=>'<button data-a="'+a+'"'+(on?' class=h':'')+(off||busy?' disabled':'')+'>'+t+'</button>';
 const choose=(names,p,v)=>names.map((n,i)=>button(n,p+i,i===v)).join('');
-const row=(l,v,i,low,high)=>'<div class=b><span>'+l+'</span>'+button('−','v'+i+':-1',0,d[i]<=low)+'<b>'+v+'</b>'+button('+','v'+i+':1',0,d[i]>=high)+'</div>';
+const row=(l,v,i)=>'<div class=b><span>'+l+'</span>'+button('−','v'+i+':-1',0,d[i]<=lo[i])+'<b>'+v+'</b>'+button('+','v'+i+':1',0,d[i]>=hi[i])+'</div>';
 function edit(){if(d[0]===1)d[11]=0;d[12]=+(d[0]&&d[9]>=3);if(d[0]!==2)part=d[0];reviewed=review=sent=note='';contact=false;render();}
 function adopt(n,force=false){if(!n||state&&n.u<=state.u)return;if(state&&dirty()&&json(n.d)!==stamp()&&!force){remote=n;note=C.x[0];return;}state=n;d=[...n.d,3].slice(0,14);sent=n.sent||0;contact=false;remote=reviewed=review='';if(n.p!=null){ret=n.p;restore();}}
 function restore(){page=ret&3;part=ret>>2&1;addonTab=ret>>3&1;}
 function estimate(){
-const weekend=[0,6].includes(new Date(d[1]*864e5).getUTCDay()),profile=weekend?2:+(d[2]>=P[5][1]),hours=d[13]||3;
-let lines=[];const add=(n,v)=>v&&lines.push([n,v]);
-let bath=d[0]===1?0:(P[0][profile]/3)*hours,rent=0;
-if(bath){add('Баня · '+hours+' ч',bath);d[3]>P[1]&&add('Доп. гости',(d[3]-P[1])*50000);d[4]&&add(C.t[d[4]][0],P[2][d[4]]);d[5]&&add(C.r[d[5]][0]+' × '+d[6],d[6]*P[3][d[5]]);}
-if(d[0]){const c=+state.slots[d[7]-state.day]||1,r=P[4][0][c-1];rent=(c===1?r[0]:r[0]/2|0)*d[9]+Math.max(0,d[8]-10)*r[1]*d[9];add('Коттедж · '+d[9]+' ноч.',rent);d[10]&1&&add('Собака',P[4][1]);}
-if(bath){hours>=5&&add('От 5 ч 10%',-bath*.1|0);d[0]===2&&d[7]<=d[1]&&d[1]<=d[7]+d[9]&&add('Коттедж + баня 15%',-bath*.15|0);d[11]===1&&add('Именинник 15%',-bath*.15|0);}
-rent&&d[9]>=3&&add('От 3 ночей 10%',-rent*.1|0);
-const total=lines.reduce((s,x)=>s+x[1],0);
-return {lines,partial:false,total:Math.max(0,total)||null};}
-function render(){if(!state)return;
+bound();
+const weekend=[0,6].includes(new Date(d[1]*864e5).getUTCDay()),profile=weekend?2:+(d[2]>=P[5][1]),hours=d[13];
+let total=0,lines=[];const add=(n,v,k=1)=>{v=positive(v)*k;if(v)lines.push([n,v]),total+=v;};
+const bath=d[0]===1?0:(P[0][profile]/3)*hours;
+if(bath){add('Баня · '+hours+' ч',bath);d[3]>P[1]&&add('Доп. гости',(d[3]-P[1])*50000);d[4]&&add(C.t[d[4]][0],P[2][d[4]]);d[5]&&add(C.r[d[5]][0]+' × '+d[6],d[6]*P[3][d[5]]);
+hours>=5&&add('От 5 ч 10%',bath*.1,-1);d[0]===2&&d[7]<=d[1]&&d[1]<=d[7]+d[9]&&add('Коттедж + баня 15%',bath*.15,-1);d[11]===1&&add('Именинник 15%',bath*.15,-1);}
+const b=total=positive(total);
+if(d[0]){const c=+state.slots[d[7]-state.day]||1,r=P[4][0][c-1],rent=((r[0]>>(c!==1))+Math.max(0,d[8]-10)*r[1])*d[9];add('Коттедж · '+d[9]+' ноч.',rent);d[10]&1&&add('Собака',P[4][1]);d[9]>=3&&add('От 3 ночей 10%',rent*.1,-1);}
+return {lines,total:Math.max(b,total),bath:b};}
+function guest(t,b,bg,cg){
+const [x,y,z]=C.x[7];return '≈ '+(d[0]===2&&bg!==cg?money(b/bg)+x+bg+') + '+money((t-b)/cg)+y+cg+')':money(t/(d[0]===1?cg:bg))+z);}
+function render(){
+const price=estimate();
 const badge=$('y');badge.hidden=!state.ac;badge.textContent=L[21]+' ('+state.ac+')';badge.disabled=busy;
 const hasBath=d[0]!==1,hasStay=!!d[0],focus=page===2&&(review||sent);$('h').hidden=!!focus;
 $('m').innerHTML=button((hasBath?'✓ ':'')+L[2],'m0',hasBath)+button((hasStay?'✓ ':'')+L[3],'m1',hasStay);
 $('s').innerHTML=choose(L.slice(4,7),'p',page);
-const price=estimate();
-$('t').textContent=money(price.total);$('i').textContent=hasBath&&!hasStay?'≈ '+money(Math.ceil(price.total/d[3]))+' с гостя':C.x[7];
+$('t').textContent=money(price.total);$('i').textContent=guest(price.total,price.bath,d[3],d[8]);
 let body='',extra='';if(d[0]===2&&page<2)body='<nav>'+choose(L.slice(2,4),'c',part)+'</nav>';
 const stay=d[0]===1||d[0]===2&&part===1;
-if(page===0)body+='<div class=j>'+(stay?row(L[7],date(d[7]),7,state.day,state.day+state.horizon)+row(L[8],d[9],9,1,30)+row(L[9],d[8],8,1,99):row(L[10],date(d[1]),1,state.day,state.day+state.horizon)+row(L[11],(d[13]||3)+' ч',13,3,8)+row(L[12],time(d[2]),2,20,45)+row(L[13],d[3],3,2,8))+'</div>'+(stay?'<small class=ib>Заезд 16:00 · выезд 12:00</small>':button(L[14],'z1',d[11]===1));
+if(page===0)body+='<div class=j>'+(stay?row(L[7],date(d[7]),7)+row(L[8],d[9],9)+row(L[9],d[8],8):row(L[10],date(d[1]),1)+row(L[11],d[13]+' ч',13)+row(L[12],time(d[2]),2)+row(L[13],d[3],3))+'</div>'+(stay?'<small class=ib>Заезд 16:00 · выезд 12:00</small>':button(L[14],'z1',d[11]===1));
 if(page===1){if(stay)body+='<div class=c>'+L.slice(15,18).map((s,i)=>button(s,'f'+i,d[10]>>i&1)).join('')+'</div>';
 else{body+='<nav>'+choose(L.slice(18,20),'k',addonTab)+'</nav>';
 if(!addonTab)body+='<b class=h2>'+C.x[6]+'</b><div class=c>'+C.t.map((x,i)=>button('<b>'+x[0]+'</b><small>'+money(P[2][i])+' '+x[1]+'</small>','t'+i,d[4]===i)).join('')+'</div>';
-else{body+='<b class=h2>'+C.x[5]+'</b><div class=a>'+choose(C.r.map(x=>x[0]),'r',d[5])+'</div><small class=pl>'+(d[5]?C.r[d[5]][1]+' · '+money(P[3][d[5]]):C.r[0][0])+'</small>';if(d[5])body+=row(L[20],d[6],6,1,d[3]);}}}
+else{body+='<b class=h2>'+C.x[5]+'</b><div class=a>'+choose(C.r.map(x=>x[0]),'r',d[5])+'</div><small class=pl>'+(d[5]?C.r[d[5]][1]+' · '+money(P[3][d[5]]):C.r[0][0])+'</small>';if(d[5])body+=row(L[20],d[6],6);}}}
 if(page===2){if(sent){body='<h2>Заявка №'+sent+'</h2><p>'+L[33]+'</p>';}
 else if(review){body='<div class=f></div>';if(!contact)extra=button(L[22],'back');}
 else{const line=([a,b,c])=>'<div class="e '+(c||'')+'"><span>'+a+'</span><b>'+money(b)+'</b></div>';
-const adv=(hasBath?'Аванс 3 000 ₽':'')+(hasBath&&hasStay?' · ':'')+(hasStay?'Залог '+money(P[4][3]+(d[10]&1&&P[4][2])):'');
+const adv=(hasBath?C.x[10]:'')+(hasBath&&hasStay?' · ':'')+(hasStay?'Залог '+money(P[4][3]+(d[10]&1&&P[4][2])):'');
 body='<div class=a>'+button(L[23],'p0')+button(L[24],'p1')+'</div><div class=j>'+[...price.lines,['Итог',price.total,'tot']].map(line).join('')+(adv?'<small class=ib>'+adv+'</small>':'')+'</div><small class=ds>'+C.x[4]+'</small>';extra=button(L[25],'save')+button(L[26],'share',0,dirty());}}
 $('p').innerHTML=body;if(review&&!sent&&page===2)$('p').firstChild.textContent=review;
 if(remote)extra=button('Загрузить','reload')+button('Мой вариант','keep');$('e').innerHTML=extra;
 $('n').textContent=note||((dirty()&&state.qr)?C.x[3]:'');
-$('apply').textContent=busy?L[27]:page===0?L[28]:page===1?'К итоговому расчёту →':sent?L[29]:contact?L[30]:L[31];$('apply').disabled=busy||!!remote||page===2&&(contact||!sent&&!state.can_date);$('rulesBtn').disabled=busy;
+$('apply').textContent=busy?L[27]:page===0?L[28]:page===1?C.x[9]:sent?L[29]:contact?L[30]:L[31];$('apply').disabled=busy||!!remote||page===2&&(contact||!sent&&!state.can_date);$('rulesBtn').disabled=busy;
 document.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>run(b.dataset.a));}
 async function ask(raw,done){busy=true;render();try{const a=J((await W.request(raw)).result);if(a.ok)done(a);else{if(!contact)reviewed=review='';if(a.state)adopt(a.state);note=a.message||C.x[8];}}catch(e){note=C.x[1];}busy=false;render();}
 function visit(op){
@@ -65,12 +74,12 @@ else note=op==='D'?L[34]:'';
 });}
 function run(a){if(busy)return;
 if(a[0]==='p')page=+a[1];else if(a[0]==='c')part=+a[1];else if(a[0]==='k')addonTab=+a[1];
-else if(a==='back'||a==='ret'){restore();reviewed=review='';}
+else if(a==='back'){restore();reviewed=review='';}
 else if(a==='reload'||a==='keep'){const l=d;adopt(remote,true);if(a==='keep')d=l,sent=0;note='';}
 else if(a==='save')return visit('D');else if(a==='share'||a==='rules'||a==='status'){ret=page|part<<2|addonTab<<3;return visit(a==='share'?'C':a==='rules'?'P':'H');}
 else{const before=stamp(),hasBath=d[0]!==1,hasStay=!!d[0];
 if(a==='m0')d[0]=hasBath?(hasStay?1:0):2;else if(a==='m1')d[0]=hasStay?(hasBath?0:1):2;
-else if(a[0]==='v'){const [i,n]=a.slice(1).split(':').map(Number);d[i]+=n;if(i===3)d[6]=Math.min(d[6],d[3]);}
+else if(a[0]==='v'){const [i,n]=a.slice(1).split(':').map(Number);d[i]+=n;bound();}
 else if(a[0]==='t')d[4]=+a[1];else if(a[0]==='r'&&d[5]!==+a[1]){d[5]=+a[1];d[6]=d[5]?1:0;}
 else if(a[0]==='f')d[10]^=1<<+a[1];else if(a==='z1')d[11]=d[11]===1?0:1;
 if(before!==stamp())edit();}render();}

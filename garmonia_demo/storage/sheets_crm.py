@@ -60,7 +60,7 @@ def safe_text(value):
 
 
 def rubles(kopecks):
-    return int((kopecks or 0) // 100)
+    return max(0, int((kopecks or 0) // 100))
 
 
 def build_sheet_row(inquiry_id, created_at, snapshot, username=None, *, bath_advance=300000):
