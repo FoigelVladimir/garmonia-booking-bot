@@ -42,7 +42,7 @@ These deliberate Back and review paths are not navigation loops.
 
 ### IC-1 — Field-edit Back follows the initial questionnaire
 
-**Severity:** Major  
+**Severity:** Major
 **Verification:** Static; runtime unverified.
 
 **Trace:** Complete bath-only request with `21.11.2026`, `18:00`, `4`, `6`, wishes, and `Анна +79991234567` → review → “Изменить визит” → hours → “Назад”.
@@ -57,7 +57,7 @@ These deliberate Back and review paths are not navigation loops.
 
 ### IC-2 — Service editing has no non-destructive exit
 
-**Severity:** Major  
+**Severity:** Major
 **Verification:** Static; runtime unverified.
 
 **Trace:** Complete any request → review → “Изменить визит” → service category → decide to keep the current service.
@@ -72,7 +72,7 @@ These deliberate Back and review paths are not navigation loops.
 
 ### IC-3 — Continuing or pausing at review may discard entered contacts
 
-**Severity:** Major  
+**Severity:** Major
 **Verification:** Static; runtime unverified. Reproduce both variants independently.
 
 **Trace A:** Complete bath-only request through review with `Анна +79991234567` → `/simple` → Continue.
@@ -95,7 +95,7 @@ These deliberate Back and review paths are not navigation loops.
 
 ### IC-4 — Contact-correction Back reopens wishes instead of leaving correction
 
-**Severity:** Major  
+**Severity:** Major
 **Verification:** Static; runtime unverified.
 
 **Trace:** Complete request → review → “Изменить имя/телефон” → “Назад”.
@@ -110,7 +110,7 @@ These deliberate Back and review paths are not navigation loops.
 
 ### IC-5 — `/simple` decision screen does not retire the preceding Send button
 
-**Severity:** Major  
+**Severity:** Major
 **Verification:** Static; runtime unverified. Product intent should be resolved explicitly.
 
 **Trace:** Complete request through review → `/simple` → leave Continue / Start again / Cancel unanswered → press Send on the preceding review message.
@@ -129,7 +129,7 @@ The inspected flow contains concrete contextual coupling; no distributed archite
 
 ### Contradiction A — Reuse one questionnaire versus provide predictable editing
 
-**Severity:** Major  
+**Severity:** Major
 **Dimension:** Contradiction Elimination & Inventive Transforms.
 
 **Contradiction:** Reducing navigation implementation duplication versus giving initial entry, field editing, service editing, and contact correction different return destinations.
@@ -142,7 +142,7 @@ The inspected flow contains concrete contextual coupling; no distributed archite
 
 ### Contradiction B — Retire stale prompts versus preserve valid answers
 
-**Severity:** Major  
+**Severity:** Major
 **Dimension:** Contradiction Elimination & Inventive Transforms.
 
 **Contradiction:** Aggressively expiring prompts improves stale-button safety but currently risks deleting the only recoverable copy of contacts.
@@ -155,7 +155,7 @@ The inspected flow contains concrete contextual coupling; no distributed archite
 
 ### Contradiction C — Independent token protection versus one coherent current screen
 
-**Severity:** Major  
+**Severity:** Major
 **Dimension:** Contradiction Elimination & Inventive Transforms.
 
 **Contradiction:** Reusing independently protected inquiry buttons avoids duplicate submission machinery, but their lifetime can diverge from the simple flow’s current decision.
