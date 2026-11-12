@@ -14,6 +14,7 @@ from garmonia_demo.build_widget import render_widget
 from garmonia_demo.delivery.worker import Worker
 from garmonia_demo.storage.repository import Repository
 from garmonia_demo.storage.sheets_crm import MemoryCRM, exporter_from_settings
+from garmonia_demo.telegram.entry import register_menu, setup_profile
 from garmonia_demo.telegram.handlers import QuoteHandlers
 from garmonia_demo.telegram.polling import Poller
 from garmonia_demo.telegram.transport import TelegramError, local_settings, telegram_client
@@ -39,11 +40,17 @@ def main():
     parser = argparse.ArgumentParser(description="Run the Garmonia demo")
     parser.add_argument("--fresh-demo", action="store_true",
                         help="Start with an isolated empty database and keep previous runs")
+    parser.add_argument("--setup-profile", action="store_true",
+                        help="Set Telegram commands and description, then exit")
     options = parser.parse_args()
+    call = telegram_client()
+    if options.setup_profile:
+        setup_profile(call)
+        print("Меню и описание бота обновлены.", flush=True)
+        return
     settings = local_settings()
     path = Path(settings.get("DEMO_DB_PATH") or Path(__file__).parent / "var" / "quotes.sqlite3")
     path.parent.mkdir(parents=True, exist_ok=True)
-    call = telegram_client()
     if call("getWebhookInfo").get("url"):
         raise TelegramError("Disable the existing webhook before running the demo")
     if options.fresh_demo:
@@ -54,11 +61,15 @@ def main():
     html, sizes = render_widget()
     print(f"Widget HTML: {sizes['zlib']} / 4096 compressed bytes", flush=True)
     me = call("getMe")
+    try:
+        register_menu(call)
+    except TelegramError as error:
+        print(f"Не удалось обновить меню Telegram: {error}", file=sys.stderr, flush=True)
     crm = exporter_from_settings(settings)
     sheets_enabled = not isinstance(crm, MemoryCRM)
     inquiries = Inquiries(quotes, bot_id=me["id"], crm=crm)
     widget = WidgetAdapter(quotes, html, inquiries)
-    poller = Poller(repository, call, QuoteHandlers(quotes, widget, inquiries), time.time)
+    poller = Poller(repository, call, QuoteHandlers(quotes, widget, inquiries, bot_username=me["username"]), time.time)
     telegram_worker = Worker(repository, call, time.time, sheets_enabled=False, telegram_admin=False)
     stop = threading.Event()
     threads = [threading.Thread(target=run_worker, args=(telegram_worker, stop), daemon=True)]

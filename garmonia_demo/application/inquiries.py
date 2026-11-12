@@ -1,12 +1,14 @@
+import asyncio
 import json
 import re
 import secrets
 from datetime import date, datetime, timedelta
 
-from garmonia_demo.application.quotes import TREATMENTS, TUBS, local_time_label, pricing_notes, rubles
+from garmonia_demo.application.quotes import DEFAULT_SELECTION, TREATMENTS, TUBS, local_time_label, pricing_notes, rubles
 from garmonia_demo.domain.pricing import calculate, cottage_rate, manual_estimate, visit_totals
 from garmonia_demo.storage.repository import encode
-from garmonia_demo.storage.sheets_crm import MemoryCRM, build_sheet_row, status_badge
+from garmonia_demo.storage.sheets_crm import BOOKING_LABELS, MemoryCRM, build_sheet_row, status_badge
+from garmonia_demo.telegram.entry import new_calculation_row, reply_keyboard
 from garmonia_demo.telegram.widget_adapter import queue
 
 
@@ -26,6 +28,11 @@ VISIT_STEPS = (
     "date", "date_text", "time", "time_text", "accept", "submit", "cottage_details", "special_details",
 )
 DATE = r"(?:\d{4}-\d{2}-\d{2}|\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?)"
+FALLBACK_CATEGORIES = {"bath": "🔥", "cottage": "🏡", "both": "🌲"}
+FALLBACK_COMMENT = (
+    "Напишите одним сообщением желаемую дату, время, количество гостей и ваши пожелания "
+    "(например: Суббота к 18:00 на 4 часа, 6 человек, нужен чан):"
+)
 
 
 def parse_day(text, today, horizon):
@@ -111,8 +118,11 @@ def request_status(row):
     return REQUEST_STATUS[row["status"]]
 
 
-def my_requests_markup(count):
-    return {"inline_keyboard": [[{"text": f"📋 Мои заявки ({count})", "callback_data": "my_requests"}]]}
+def my_requests_markup(count, *, reentry=False):
+    rows = [[{"text": f"📋 Мои заявки ({count})", "callback_data": "my_requests"}]]
+    if reentry:
+        rows.append(new_calculation_row())
+    return {"inline_keyboard": rows}
 
 
 class Inquiries:
@@ -273,12 +283,43 @@ class Inquiries:
         job_id = queue(db, ctx[0], ctx[1], "sendMessage", {
             "chat_id": chat,
             "text": prompt_text,
-            "reply_markup": {"force_reply": True},
+            "reply_markup": reply_keyboard(),
         }, quote_id)
         db.execute(
             "UPDATE inquiry_prompts SET kind='contact_details', job_id=?, data=? WHERE token=?",
             (job_id, encode(data), prompt["token"]),
         )
+
+    @staticmethod
+    def abort_contact_input(db, chat, now):
+        db.execute(
+            "UPDATE inquiry_prompts SET expires_at=? WHERE actor_id=? AND chat_id=? "
+            "AND kind IN ('client_comment', 'contact_details', 'contact_confirm') "
+            "AND result_id IS NULL AND expires_at>?",
+            (now, chat, chat, now),
+        )
+
+    def fallback(self, db, ctx, chat, action):
+        categories = tuple(FALLBACK_CATEGORIES)
+        if action == ["start"]:
+            buttons = [[{"text": f"{FALLBACK_CATEGORIES[key]} {label}", "callback_data": f"fallback:cat:{key}"}]
+                       for key, label in zip(categories, BOOKING_LABELS, strict=True)]
+            self.message(db, ctx, chat, (
+                "Если у вас старая версия Telegram и интерактивный калькулятор не отображается, "
+                "выберите, что вы хотите забронировать:"
+            ), markup={"inline_keyboard": buttons})
+            return ""
+        if len(action) != 2 or action[0] != "cat" or action[1] not in categories:
+            return "Выберите услугу из списка."
+
+        self.abort_contact_input(db, chat, ctx[2])
+        mode = categories.index(action[1])
+        price = manual_estimate([None] * 4, ["fallback"])
+        quote_id = self.quotes.create(db, chat, ctx[2], product="cottage" if mode == 1 else "bath")
+        revision = self.quotes.save(db, quote_id, None, DEFAULT_SELECTION, ctx[2], price)
+        snapshot = {"mode": mode, "is_fallback": True, "price": price}
+        self.request_contact(db, ctx, chat, quote_id, revision, snapshot, None)
+        return ""
 
     def reply(self, db, ctx, message):
         chat = message.get("chat", {}).get("id")
@@ -305,6 +346,15 @@ class Inquiries:
         if not row:
             return False
         if row["kind"] == "client_comment" and chat == actor:
+            data = json.loads(row["data"])
+            snapshot = data["snapshot"]
+            if snapshot.get("is_fallback"):
+                if not text.strip():
+                    self.message(db, ctx, chat, FALLBACK_COMMENT, row["quote_id"], reply_keyboard())
+                    return True
+                snapshot["note"] = text.strip()
+                self.prompt_contact_details(db, ctx, row, snapshot)
+                return True
             phone_match = re.search(r"(?:(?:\+7|8)[\s\-()]*)?(?:\d[\s\-()]*){10}", text)
             has_direct_contact = False
             if phone_match:
@@ -315,12 +365,9 @@ class Inquiries:
                 if len(digits) in (10, 11) and len(cand_name) >= 2 and any(c.isalpha() for c in cand_name):
                     has_direct_contact = True
             if not has_direct_contact:
-                data = json.loads(row["data"])
-                snapshot = data["snapshot"]
                 snapshot["note"] = text.strip()[:250]
                 self.prompt_contact_details(db, ctx, row, snapshot)
                 return True
-            data = json.loads(row["data"])
             data["snapshot"]["note"] = ""
             db.execute("UPDATE inquiry_prompts SET kind='contact_details', data=? WHERE token=?",
                        (encode(data), row["token"]))
@@ -351,7 +398,7 @@ class Inquiries:
 
             if not clean_phone or len(name) < 2 or not any(c.isalpha() for c in name):
                 hint = "Пожалуйста, укажите в одном сообщении и имя, и корректный номер телефона (например: Анна 89991234567)."
-                self.message(db, ctx, chat, hint, quote_id, {"force_reply": True})
+                self.message(db, ctx, chat, hint, quote_id, reply_keyboard())
                 return True
 
             data["snapshot"]["client_name"] = name
@@ -431,7 +478,13 @@ class Inquiries:
                    (token, job_id, encode(data), prompt["token"]))
 
     def finalize_inquiry(self, db, ctx, prompt, *, username=None):
-        data = json.loads(prompt["data"])
+        fresh = db.execute(
+            "SELECT data FROM inquiry_prompts WHERE token=? AND kind='contact_confirm' "
+            "AND result_id IS NULL AND expires_at>?", (prompt["token"], ctx[2]),
+        ).fetchone()
+        if not fresh:
+            return True
+        data = json.loads(fresh["data"])
         revision = data["revision"]
         snapshot = data["snapshot"]
         quote_id = prompt["quote_id"]
@@ -506,7 +559,7 @@ class Inquiries:
                         {"row": row_data, "replaces": replaces}, quote_id)
             db.execute("INSERT INTO inquiry_cards(inquiry_id,job_id) VALUES(?,?)", (inquiry_id, job))
             self.message(db, ctx, chat, f"Заявка №{inquiry_id} сохранена. Передаём её администратору.",
-                         quote_id, my_requests_markup(self.active_count(db, chat, ctx[2])))
+                         quote_id, my_requests_markup(self.active_count(db, chat, ctx[2]), reentry=True))
 
         adapter = getattr(self, "widget_adapter", None)
         if adapter:
@@ -773,13 +826,10 @@ class Inquiries:
         if not prompt_row:
             token = secrets.token_urlsafe(12)
             prompt_text = "Оставьте комментарий или задайте вопрос к заявке (или нажмите «Пропустить»):"
-            job_id = queue(db, ctx[0], ctx[1], "sendMessage", {
-                "chat_id": chat,
-                "text": prompt_text,
-                "reply_markup": {
-                    "inline_keyboard": [[{"text": "Пропустить", "callback_data": f"i:{token}:skip_comment"}]]
-                },
-            }, quote_id)
+            markup = {"inline_keyboard": [[{"text": "Пропустить", "callback_data": f"i:{token}:skip_comment"}]]}
+            if snapshot.get("is_fallback"):
+                prompt_text, markup = FALLBACK_COMMENT, reply_keyboard()
+            job_id = self.message(db, ctx, chat, prompt_text, quote_id, markup)
             db.execute(
                 "INSERT INTO inquiry_prompts(token,job_id,quote_id,actor_id,chat_id,kind,data,expires_at) "
                 "VALUES(?,?,?,?,?,?,?,?)",
@@ -818,6 +868,11 @@ class Inquiries:
 
     @staticmethod
     def visit_summary(snapshot, *, compact=False):
+        if snapshot.get("is_fallback"):
+            note = snapshot["note"]
+            if len(note) > 500:
+                note = note[:500] + "…"
+            return f"{BOOKING_LABELS[snapshot['mode']]}\nПожелания: {note}"
         cottage = snapshot.get("cottage")
         price = snapshot["price"]
         lines = []
@@ -984,13 +1039,14 @@ class Inquiries:
     def active_count(db, chat, now):
         return len(Inquiries.active_rows(db, chat, now))
 
-    def sync_inquiry_sheet_status(self, db, rows, now):
-        ids = [row["id"] for row in rows if row["delivery"] == "sent"
-               and row["method"] == "appendSheetRow" and row["status"] in ACTIVE]
-        try:
-            statuses = self.crm.fetch_sheet_statuses(ids) if ids else {}
-        except Exception:
-            statuses = {}
+    def sync_inquiry_sheet_status(self, db, rows, now, statuses=None):
+        if statuses is None:
+            ids = [row["id"] for row in rows if row["delivery"] == "sent"
+                   and row["method"] == "appendSheetRow" and row["status"] in ACTIVE]
+            try:
+                statuses = self.crm.fetch_sheet_statuses(ids) if ids else {}
+            except Exception:
+                statuses = {}
         result = []
         for row in rows:
             current = dict(row)
@@ -1014,9 +1070,9 @@ class Inquiries:
             return "⏳ Передаётся администратору..."
         return status_badge(row["sheet_status"])
 
-    def customer_requests(self, db, chat, now):
+    def customer_requests(self, db, chat, now, statuses=None):
         if not self.legacy_telegram:
-            return self.sync_inquiry_sheet_status(db, self.active_rows(db, chat, now), now)
+            return self.sync_inquiry_sheet_status(db, self.active_rows(db, chat, now), now, statuses=statuses)
         return db.execute(
             "SELECT i.id,i.quote_id,i.snapshot,i.status,j.status AS delivery "
             "FROM inquiries i JOIN quotes q ON q.id=i.quote_id "
@@ -1033,8 +1089,8 @@ class Inquiries:
         status = Inquiries.sheet_request_status(row) if "sheet_status" in row.keys() else request_status(row)
         return f"№{row['id']} · {product} · {date_label(snapshot)}\n{status}"
 
-    def customer_list(self, db, ctx, chat, return_to=None):
-        rows = self.customer_requests(db, chat, ctx[2])
+    def customer_list(self, db, ctx, chat, return_to=None, statuses=None):
+        rows = self.customer_requests(db, chat, ctx[2], statuses=statuses)
         if not self.legacy_telegram:
             self.active_list_in_chat(db, ctx, chat, rows, return_to)
             return
@@ -1049,6 +1105,52 @@ class Inquiries:
         self.prompt(db, ctx, chat, chat, rows[0]["quote_id"], "request_list",
                     {"ids": [row["id"] for row in rows]}, "\n\n".join(lines), choices=buttons)
 
+    async def prefetch_sheet_statuses(self, db, chat, now):
+        rows = self.active_rows(db, chat, now)
+        ids = [row["id"] for row in rows if row["delivery"] == "sent"
+               and row["method"] == "appendSheetRow" and row["status"] in ACTIVE]
+        if not ids:
+            return {}
+        try:
+            return await asyncio.to_thread(self.crm.fetch_sheet_statuses, ids)
+        except Exception:
+            return {}
+
+    async def async_sync_inquiry_sheet_status(self, db, rows, now):
+        ids = [row["id"] for row in rows if row["delivery"] == "sent"
+               and row["method"] == "appendSheetRow" and row["status"] in ACTIVE]
+        try:
+            statuses = await asyncio.to_thread(self.crm.fetch_sheet_statuses, ids) if ids else {}
+        except Exception:
+            statuses = {}
+        result = []
+        for row in rows:
+            current = dict(row)
+            if status := statuses.get(row["id"]):
+                db.execute("UPDATE inquiries SET sheet_status=? WHERE id=?", (status, row["id"]))
+                current["sheet_status"] = status
+                if status.casefold().startswith("отменена"):
+                    current["version"] = self.transition(db, (0, 0, now), row, 0, "cancelled",
+                                                          {"source": "sheet"})
+                    current["status"] = "cancelled"
+            result.append(current)
+        return result
+
+    async def async_customer_requests(self, db, chat, now):
+        if not self.legacy_telegram:
+            return await self.async_sync_inquiry_sheet_status(db, self.active_rows(db, chat, now), now)
+        return db.execute(
+            "SELECT i.id,i.quote_id,i.snapshot,i.status,j.status AS delivery "
+            "FROM inquiries i JOIN quotes q ON q.id=i.quote_id "
+            "JOIN inquiry_cards c ON c.inquiry_id=i.id JOIN delivery_jobs j ON j.id=c.job_id "
+            "WHERE q.owner_id=? AND q.chat_id=? AND q.expires_at>? ORDER BY i.id DESC LIMIT 5",
+            (chat, chat, now),
+        ).fetchall()
+
+    async def async_customer_list(self, db, ctx, chat, return_to=None):
+        statuses = await self.prefetch_sheet_statuses(db, chat, ctx[2])
+        self.customer_list(db, ctx, chat, return_to=return_to, statuses=statuses)
+
     def active_list_in_chat(self, db, ctx, chat, rows, return_to):
         if return_to is None:
             recent = db.execute(
@@ -1057,9 +1159,9 @@ class Inquiries:
                 "AND s.message_id IS NOT NULL ORDER BY s.rowid DESC LIMIT 1", (chat, chat, ctx[2]),
             ).fetchone()
             return_to = f"q:{recent['token']}:return_widget" if recent else "start_widget"
-        back = [{"text": "🔙 Вернуться к расчёту", "callback_data": return_to}]
+        navigation = [[{"text": "🔙 Вернуться к расчёту", "callback_data": return_to}], new_calculation_row()]
         if not rows:
-            self.message(db, ctx, chat, "У вас пока нет активных заявок.", markup={"inline_keyboard": [back]})
+            self.message(db, ctx, chat, "У вас пока нет активных заявок.", markup={"inline_keyboard": navigation})
             return
         for row in rows:
             snapshot = json.loads(row["snapshot"])
@@ -1068,11 +1170,11 @@ class Inquiries:
             phone = snapshot.get("client_phone", "не указан")
             text = (f"Заявка №{row['id']} (от {created:%d.%m.%Y в %H:%M})\n"
                     f"{self.sheet_request_status(row)}\n\n{summary}\nТелефон: {phone}")
-            buttons = [back]
+            buttons = navigation
             if row["status"] in ACTIVE:
                 token = secrets.token_urlsafe(12)
                 buttons = [[{"text": f"❌ Отменить заявку №{row['id']}",
-                             "callback_data": f"i:{token}:"}], back]
+                             "callback_data": f"i:{token}:"}], *navigation]
                 job_id = self.message(db, ctx, chat, text, row["quote_id"], {"inline_keyboard": buttons})
                 db.execute(
                     "INSERT INTO inquiry_prompts(token,job_id,quote_id,actor_id,chat_id,kind,data,expires_at) "
@@ -1146,6 +1248,8 @@ class Inquiries:
             if prompt["kind"] == "client_comment" and choice == "skip_comment":
                 data = json.loads(prompt["data"])
                 snapshot = data["snapshot"]
+                if snapshot.get("is_fallback"):
+                    return "Укажите желаемые дату, время и число гостей."
                 snapshot["note"] = ""
                 self.prompt_contact_details(db, ctx, prompt, snapshot)
                 return ""
@@ -1156,7 +1260,7 @@ class Inquiries:
                     return ""
                 if choice == "edit_contact":
                     prompt_text = "Напишите одним сообщением ваше имя и номер телефона (например: Иван +79991234567):"
-                    job_id = self.message(db, ctx, chat_id, prompt_text, prompt["quote_id"], {"force_reply": True})
+                    job_id = self.message(db, ctx, chat_id, prompt_text, prompt["quote_id"], reply_keyboard())
                     db.execute("UPDATE inquiry_prompts SET kind='contact_details', job_id=? WHERE token=?",
                                (job_id, prompt["token"]))
                     return ""
@@ -1183,8 +1287,9 @@ class Inquiries:
                     return "Этот запрос больше недоступен."
                 if choice == "share":
                     snapshot = json.loads(row["snapshot"])
-                    summary = self.quotes.share(db, row["quote_id"], row["quote_revision"],
-                                               visit_start=snapshot["start"])
+                    summary = (self.visit_summary(snapshot) if snapshot.get("is_fallback") else
+                               self.quotes.share(db, row["quote_id"], row["quote_revision"],
+                                                 visit_start=snapshot["start"]))
                     self.message(db, ctx, actor, summary, row["quote_id"])
                     return ""
                 if choice:
@@ -1196,7 +1301,8 @@ class Inquiries:
                     if not self.legacy_telegram:
                         queue(db, ctx[0], ctx[1], "updateSheetStatus",
                               {"inquiry_id": row["id"], "status": "Отменена клиентом"}, row["quote_id"])
-                        self.message(db, ctx, actor, f"Запрос №{row['id']} отменён.", row["quote_id"])
+                        self.message(db, ctx, actor, f"Запрос №{row['id']} отменён.", row["quote_id"],
+                                     my_requests_markup(self.active_count(db, actor, ctx[2]), reentry=True))
                         return "Запрос отменён."
                     if row["delivery"] in ("sent", "in_flight", "delivery_uncertain"):
                         self.message(db, ctx, self.admin_chat,

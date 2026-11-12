@@ -2,6 +2,7 @@
 
 import argparse
 import re
+import threading
 from pathlib import Path
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
@@ -50,6 +51,7 @@ def status_badge(status):
 MOSCOW = ZoneInfo("Europe/Moscow")
 TUBS = ("Без чана", "База", "Гармония", "Бодрость")
 TREATMENTS = ("Без парения", "Классика", "Детокс")
+BOOKING_LABELS = ("Только баня", "Только коттедж", "Баня и коттедж")
 
 
 def safe_text(value):
@@ -63,6 +65,22 @@ def rubles(kopecks):
 
 def build_sheet_row(inquiry_id, created_at, snapshot, username=None, *, bath_advance=300000):
     """Format a snapshot for USER_ENTERED without interpreting customer text as formulas."""
+    valid_username = username if username and re.fullmatch(r"[A-Za-z0-9_]+", username) else None
+    phone = snapshot["client_phone"].strip()
+    identity = [
+        int(inquiry_id), datetime.fromtimestamp(created_at, MOSCOW).strftime("%d.%m.%Y в %H:%M"),
+        NEW, safe_text(snapshot.get("client_name")), f"'{phone}",
+        safe_text("@" + valid_username) if valid_username else "Скрыт (связь по телефону)",
+    ]
+    note = safe_text(snapshot.get("note") or "Нет комментария")
+    if snapshot.get("is_fallback"):
+        mode = snapshot["mode"]
+        comment = "Указано в комментарии (старая версия ТГ)"
+        return [
+            *identity, BOOKING_LABELS[mode], comment if mode != 1 else "Не выбрана",
+            "", "", "—", "—", comment if mode != 0 else "Не выбран", "—", "—", 0, 0, 0, note,
+        ]
+
     cottage = snapshot.get("cottage")
     bath = snapshot.get("product") != "cottage" and "cottage" not in snapshot["price"]["reasons"]
     _, guests, tub, treatment, participants = snapshot["selection"]
@@ -97,17 +115,14 @@ def build_sheet_row(inquiry_id, created_at, snapshot, username=None, *, bath_adv
         tub_cost = rubles(snapshot["price"]["lines"][2])
         tub_label = f"{TUBS[tub]} ({tub_cost:,} ₽)".replace(",", " ") if tub else TUBS[0]
         treatment_label = f"{TREATMENTS[treatment]} (участников: {participants})" if treatment else TREATMENTS[0]
-    valid_username = username if username and re.fullmatch(r"[A-Za-z0-9_]+", username) else None
     return [
-        int(inquiry_id), datetime.fromtimestamp(created_at, MOSCOW).strftime("%d.%m.%Y в %H:%M"),
-        NEW, safe_text(snapshot.get("client_name")), "'" + snapshot["client_phone"],
-        safe_text("@" + valid_username) if valid_username else "Скрыт (связь по телефону)",
+        *identity,
         ("Баня и коттедж" if cottage else "Только баня") if bath else "Только коттедж",
         start.strftime("%d.%m.%Y в %H:%M") if bath else "Не выбрана",
         int(snapshot.get("hours", 3)) if bath else "", int(guests) if bath else "",
         tub_label if bath else "—", treatment_label if bath else "—",
         stay, ", ".join(options) or "Нет", ", ".join(dict.fromkeys(discounts)) or "Без скидок",
-        rubles(known), rubles(advance), rubles(deposit), safe_text(snapshot.get("note") or "Нет комментария"),
+        rubles(known), rubles(advance), rubles(deposit), note,
     ]
 
 
@@ -118,6 +133,7 @@ class SheetsCRM:
         self.worksheet_name = worksheet_name
         self.worksheet = None
         self.status_sheet = None
+        self._lock = threading.RLock()
 
     def ensure_sheet_initialized(self):
         if self.worksheet is not None:
@@ -145,54 +161,58 @@ class SheetsCRM:
         return sheet
 
     def find_row(self, inquiry_id):
-        sheet = self.ensure_sheet_initialized()
-        for cell in sheet.findall(re.compile(f"^{int(inquiry_id)}$"), in_column=1):
-            if cell.row > 1 and (inquiry_id != 1 or sheet.cell(cell.row, 3).value != CHECK):
-                return cell.row
-        return None
+        with self._lock:
+            sheet = self.ensure_sheet_initialized()
+            for cell in sheet.findall(re.compile(f"^{int(inquiry_id)}$"), in_column=1):
+                if cell.row > 1 and (inquiry_id != 1 or sheet.cell(cell.row, 3).value != CHECK):
+                    return cell.row
+            return None
 
     def set_status(self, inquiry_id, status):
-        index = self.find_row(inquiry_id)
-        if index is not None:
-            if status.startswith(REPLACED):
-                status = replacement_status(self.worksheet.cell(index, 3).value, status)
-            self.worksheet.update_cell(index, 3, status)
-        return index
+        with self._lock:
+            index = self.find_row(inquiry_id)
+            if index is not None:
+                if status.startswith(REPLACED):
+                    status = replacement_status(self.worksheet.cell(index, 3).value, status)
+                self.worksheet.update_cell(index, 3, status)
+            return index
 
     def fetch_sheet_statuses(self, inquiry_ids):
-        if not inquiry_ids:
-            return {}
-        if self.status_sheet is None:
-            import gspread
+        with self._lock:
+            if not inquiry_ids:
+                return {}
+            if self.status_sheet is None:
+                import gspread
 
-            client = gspread.service_account(filename=self.credentials_file)
-            client.set_timeout((1, 2))
-            self.status_sheet = client.open_by_key(self.spreadsheet_id).worksheet(self.worksheet_name)
-        ids = {str(value) for value in inquiry_ids}
-        rows = self.status_sheet.get("A2:C", value_render_option="UNFORMATTED_VALUE")
-        return {int(row[0]): row[2] for row in rows
-                if len(row) >= 3 and str(row[0]) in ids and row[2] != CHECK}
+                client = gspread.service_account(filename=self.credentials_file)
+                client.set_timeout((1, 2))
+                self.status_sheet = client.open_by_key(self.spreadsheet_id).worksheet(self.worksheet_name)
+            ids = {str(value) for value in inquiry_ids}
+            rows = self.status_sheet.get("A2:C", value_render_option="UNFORMATTED_VALUE")
+            return {int(row[0]): row[2] for row in rows
+                    if len(row) >= 3 and str(row[0]) in ids and row[2] != CHECK}
 
     def fetch_sheet_status(self, inquiry_id, row_number=None):
         # Resolve by application number because staff can move or sort rows.
         return self.fetch_sheet_statuses([inquiry_id]).get(inquiry_id)
 
     def append(self, row, replaces=None, *, diagnostic=False):
-        sheet = self.ensure_sheet_initialized()
-        # A lost append response can leave a row in Sheets. Check its request
-        # number before retrying either the append or the replacement update.
-        index = None if diagnostic else self.find_row(row[0])
-        if index is None:
-            result = sheet.append_row(row, value_input_option="USER_ENTERED", table_range="A1:S",
-                                      insert_data_option="INSERT_ROWS")
-            address = result.get("updates", {}).get("updatedRange", "")
-            match = re.search(r"!\$?A\$?(\d+)(?::|$)", address)
-            index = int(match[1]) if match else (None if diagnostic else self.find_row(row[0]))
+        with self._lock:
+            sheet = self.ensure_sheet_initialized()
+            # A lost append response can leave a row in Sheets. Check its request
+            # number before retrying either the append or the replacement update.
+            index = None if diagnostic else self.find_row(row[0])
             if index is None:
-                raise RuntimeError("Таблица не вернула номер строки")
-        if replaces:
-            self.set_status(replaces, f"{REPLACED}{row[0]}")
-        return index
+                result = sheet.append_row(row, value_input_option="USER_ENTERED", table_range="A1:S",
+                                          insert_data_option="INSERT_ROWS")
+                address = result.get("updates", {}).get("updatedRange", "")
+                match = re.search(r"!\$?A\$?(\d+)(?::|$)", address)
+                index = int(match[1]) if match else (None if diagnostic else self.find_row(row[0]))
+                if index is None:
+                    raise RuntimeError("Таблица не вернула номер строки")
+            if replaces:
+                self.set_status(replaces, f"{REPLACED}{row[0]}")
+            return index
 
 
 class MemoryCRM:
@@ -200,28 +220,32 @@ class MemoryCRM:
 
     def __init__(self):
         self.rows = []
+        self._lock = threading.RLock()
 
     def set_status(self, inquiry_id, status):
-        for index, row in enumerate(self.rows, 2):
-            if row[0] == inquiry_id:
-                row[2] = replacement_status(row[2], status) if status.startswith(REPLACED) else status
-                return index
-        return None
+        with self._lock:
+            for index, row in enumerate(self.rows, 2):
+                if row[0] == inquiry_id:
+                    row[2] = replacement_status(row[2], status) if status.startswith(REPLACED) else status
+                    return index
+            return None
 
     def fetch_sheet_statuses(self, inquiry_ids):
-        return {row[0]: row[2] for row in self.rows if row[0] in inquiry_ids}
+        with self._lock:
+            return {row[0]: row[2] for row in self.rows if row[0] in inquiry_ids}
 
     def fetch_sheet_status(self, inquiry_id, row_number=None):
         return self.fetch_sheet_statuses([inquiry_id]).get(inquiry_id)
 
-    def append(self, row, replaces=None):
-        index = next((i for i, existing in enumerate(self.rows, 2) if existing[0] == row[0]), None)
-        if index is None:
-            self.rows.append(list(row))
-            index = len(self.rows) + 1
-        if replaces:
-            self.set_status(replaces, f"{REPLACED}{row[0]}")
-        return index
+    def append(self, row, replaces=None, *, diagnostic=False):
+        with self._lock:
+            index = next((i for i, existing in enumerate(self.rows, 2) if existing[0] == row[0]), None)
+            if index is None:
+                self.rows.append(list(row))
+                index = len(self.rows) + 1
+            if replaces:
+                self.set_status(replaces, f"{REPLACED}{row[0]}")
+            return index
 
 
 def exporter_from_settings(settings):

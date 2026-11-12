@@ -53,6 +53,8 @@ class Quotes:
     def open(self, db, chat, now, new=False):
         quote = None if new else db.execute(
             "SELECT * FROM quotes WHERE owner_id=? AND chat_id=? AND expires_at>? AND product='bath' "
+            "AND NOT EXISTS (SELECT 1 FROM quote_revisions r WHERE r.quote_id=quotes.id "
+            "AND r.revision=quotes.current_revision AND json_extract(r.breakdown,'$.reasons[0]')='fallback') "
             "ORDER BY current_revision IS NULL, id DESC LIMIT 1", (chat, chat, now),
         ).fetchone()
         if quote is None:

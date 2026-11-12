@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 from garmonia_demo.application.inquiries import Inquiries, my_requests_markup
@@ -46,10 +47,12 @@ class Worker:
             ).fetchone()
             if job is None:
                 return False
-            db.execute(
-                "UPDATE delivery_jobs SET status='in_flight',lease_until=? WHERE id=?",
+            claimed = db.execute(
+                "UPDATE delivery_jobs SET status='in_flight',lease_until=? WHERE id=? AND status='ready'",
                 (now + (120 if job["method"] in ("appendSheetRow", "updateSheetStatus") else 30), job["id"]),
-            )
+            ).rowcount
+            if not claimed:
+                return False
 
         if job["method"] in ("appendSheetRow", "updateSheetStatus"):
             self.send_sheet(job)
@@ -89,12 +92,79 @@ class Worker:
                 )
             if cursor.rowcount and job["inquiry_id"] and status != "ready":
                 self.notify(db, job, status)
-            if cursor.rowcount and job["method"] == "sendWidget" and status == "failed":
-                fallback = queue(db, job["epoch"], job["update_id"], "sendMessage", {
-                    "chat_id": job["owner_id"], "text": "Продолжите расчёт обычными кнопками.",
-                    "reply_markup": {"inline_keyboard": [[{"text": "Запись без виджета", "callback_data": "buttons"}]]},
-                }, job["quote_id"])
-                db.execute("UPDATE delivery_jobs SET released=1 WHERE id=?", (fallback,))
+        return True
+
+    async def send_one_async(self):
+        now = int(self.clock())
+        with self.repository.write() as db:
+            self.recover_expired(db, now)
+            job = db.execute(
+                "SELECT j.*,c.inquiry_id,c.generation,c.attempts,q.owner_id FROM delivery_jobs j "
+                "LEFT JOIN quotes q ON q.id=j.quote_id LEFT JOIN inquiry_cards c ON c.job_id=j.id "
+                "WHERE j.status='ready' AND j.released "
+                "AND (j.method IN ('appendSheetRow','updateSheetStatus') OR j.quote_id IS NULL OR q.expires_at>?) "
+                "AND (c.due_at IS NULL OR c.due_at<=?) "
+                "AND (? OR j.method NOT IN ('appendSheetRow','updateSheetStatus')) "
+                "AND (? OR j.method IN ('appendSheetRow','updateSheetStatus')) "
+                "AND (? OR j.method!='sendMessage' OR (c.inquiry_id IS NULL "
+                "AND CAST(json_extract(j.payload,'$.chat_id') AS INTEGER)>0 "
+                "AND (q.owner_id IS NULL OR CAST(json_extract(j.payload,'$.chat_id') AS INTEGER)=q.owner_id))) "
+                "AND (j.method NOT IN ('appendSheetRow','updateSheetStatus') OR "
+                "((j.lease_until IS NULL OR j.lease_until<=?) AND NOT EXISTS ("
+                "SELECT 1 FROM inquiry_cards p JOIN delivery_jobs pj ON pj.id=p.job_id "
+                "WHERE p.inquiry_id=CASE j.method WHEN 'appendSheetRow' THEN json_extract(j.payload,'$.replaces') "
+                "ELSE json_extract(j.payload,'$.inquiry_id') END AND pj.method='appendSheetRow' "
+                "AND pj.status IN ('ready','in_flight')))) "
+                "ORDER BY j.method IN ('appendSheetRow','updateSheetStatus'), j.id LIMIT 1",
+                (now, now, self.sheets_enabled, self.telegram_enabled, self.telegram_admin, now),
+            ).fetchone()
+            if job is None:
+                return False
+            claimed = db.execute(
+                "UPDATE delivery_jobs SET status='in_flight',lease_until=? WHERE id=? AND status='ready'",
+                (now + (120 if job["method"] in ("appendSheetRow", "updateSheetStatus") else 30), job["id"]),
+            ).rowcount
+            if not claimed:
+                return False
+
+        if job["method"] in ("appendSheetRow", "updateSheetStatus"):
+            await asyncio.to_thread(self.send_sheet, job)
+            return True
+
+        retry_after = None
+        try:
+            sent = await asyncio.to_thread(self.call, job["method"], json.loads(job["payload"]), timeout=5)
+            status = "sent"
+        except TelegramError as error:
+            print(error, flush=True)
+            sent = None
+            status = "failed" if error.definite else "delivery_uncertain"
+            retry_after = error.retry_after
+        with self.repository.write() as db:
+            retry_at = None
+            if job["inquiry_id"]:
+                card = db.execute("SELECT generation FROM inquiry_cards WHERE job_id=?", (job["id"],)).fetchone()
+                if not card or card["generation"] != job["generation"]:
+                    return True
+                if retry_after is not None and job["attempts"] < len(RETRY_DELAYS):
+                    status = "ready"
+                    delay = max(retry_after, RETRY_DELAYS[job["attempts"]])
+                    retry_at = int(self.clock()) + delay
+            remote_id = sent.get("message_id") if isinstance(sent, dict) else None
+            cursor = db.execute(
+                "UPDATE delivery_jobs SET status=?,remote_message_id=? WHERE id=? AND status='in_flight'",
+                (status, remote_id, job["id"]),
+            )
+            if cursor.rowcount and retry_at is not None:
+                db.execute("UPDATE inquiry_cards SET attempts=attempts+1,due_at=? WHERE job_id=?",
+                           (retry_at, job["id"]))
+            if cursor.rowcount and remote_id and job["session_token"]:
+                db.execute(
+                    "UPDATE sessions SET message_id=? WHERE token=? AND message_id IS NULL",
+                    (remote_id, job["session_token"]),
+                )
+            if cursor.rowcount and job["inquiry_id"] and status != "ready":
+                self.notify(db, job, status)
         return True
 
     def send_sheet(self, job):
@@ -131,7 +201,8 @@ class Worker:
                     notice = queue(db, job["epoch"], job["update_id"], "sendMessage",
                                    {"chat_id": job["owner_id"], "text": text,
                                     "reply_markup": my_requests_markup(
-                                        Inquiries.active_count(db, job["owner_id"], int(self.clock())))}, None)
+                                        Inquiries.active_count(db, job["owner_id"], int(self.clock())),
+                                        reentry=True)}, None)
                     db.execute("UPDATE delivery_jobs SET released=1 WHERE id=?", (notice,))
 
     def recover_expired(self, db, now):

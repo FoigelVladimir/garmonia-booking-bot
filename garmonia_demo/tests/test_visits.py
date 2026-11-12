@@ -10,8 +10,6 @@ from garmonia_demo.domain.pricing import visit_totals
 from garmonia_demo.storage.repository import Repository
 from garmonia_demo.telegram.widget_adapter import WidgetAdapter
 from garmonia_demo.telegram.handlers import QuoteHandlers
-from garmonia_demo.delivery.worker import Worker
-from garmonia_demo.telegram.transport import TelegramError
 
 
 class VisitTests(unittest.TestCase):
@@ -201,19 +199,7 @@ class VisitTests(unittest.TestCase):
             self.assertIsNone(repeated)
             self.assertIn('уже открыт', replay)
 
-    def test_widget_rejection_keeps_a_real_fallback_button(self):
-        calls = []
-        def call(method, payload, timeout):
-            calls.append((method, payload))
-            if method == 'sendWidget':
-                raise TelegramError('unsupported', definite=True)
-            return {'message_id': 99}
-        with self.repo.write() as db:
-            db.execute('UPDATE delivery_jobs SET released=1')
-        worker = Worker(self.repo, call, lambda: self.now)
-        self.assertTrue(worker.send_one())
-        self.assertTrue(worker.send_one())
-        self.assertEqual(calls[-1][1]['reply_markup']['inline_keyboard'][0][0]['text'], 'Запись без виджета')
+    def test_old_inline_buttons_entry_still_works(self):
         with self.repo.write() as db:
             QuoteHandlers(self.quotes, self.widget, self.inquiries)(db, 0, {'update_id': 3,
                 'callback_query': {'id': 'fallback', 'from': {'id': 42}, 'data': 'buttons',
@@ -227,7 +213,7 @@ class VisitTests(unittest.TestCase):
         with self.repo.connect() as db:
             job = db.execute("SELECT payload FROM delivery_jobs WHERE method='sendMessage' ORDER BY id DESC LIMIT 1").fetchone()
             payload = json.loads(job[0])
-            self.assertIn("Правила банного комплекса «Гармония»", payload["text"])
+            self.assertTrue(payload["text"].startswith("🌿 Правила отдыха «Гармония»\n\n"))
             self.assertEqual(payload["reply_markup"]["inline_keyboard"][0][0]["text"], "Вернуться к виджету")
             callback = payload["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
             self.assertEqual(db.execute("SELECT count(*) FROM quote_revisions").fetchone()[0], 0)
@@ -251,28 +237,38 @@ class VisitTests(unittest.TestCase):
             self.assertEqual(restored["d"], self.draft)
             self.assertFalse(restored["full"])
 
-    def test_start_opens_widget_while_comment_or_contact_is_pending(self):
+    def test_navigation_aborts_unfinished_input_without_saving_an_inquiry(self):
         self.assertTrue(self.request("R")["ok"])
         self.assertTrue(self.request("S")["ok"])
         handler = QuoteHandlers(self.quotes, self.widget, self.inquiries)
         with self.repo.write() as db:
-            for index, kind in enumerate(("client_comment", "contact_details"), 1):
-                prompt = db.execute("SELECT * FROM inquiry_prompts WHERE kind=?", (kind,)).fetchone()
+            prompt = db.execute("SELECT * FROM inquiry_prompts WHERE kind='client_comment'").fetchone()
+            cases = (
+                ("client_comment", "/start", ["sendMessage", "sendWidget"]),
+                ("contact_details", "🔥 Калькулятор", ["sendMessage", "sendWidget"]),
+                ("contact_confirm", "📋 Мои заявки", ["sendMessage"]),
+            )
+            for index, (kind, command, expected) in enumerate(cases, 1):
+                db.execute("UPDATE inquiry_prompts SET kind=?,expires_at=? WHERE token=?",
+                           (kind, prompt["expires_at"], prompt["token"]))
                 update_id = 100 + index
                 handler(db, 0, {"update_id": update_id, "message": {
                     "message_id": update_id, "chat": {"id": 42, "type": "private"},
-                    "from": {"id": 42}, "text": "/start",
+                    "from": {"id": 42}, "text": command,
                 }}, self.now)
                 methods = [row[0] for row in db.execute(
                     "SELECT method FROM delivery_jobs WHERE update_id=? ORDER BY id", (update_id,)
                 )]
-                self.assertEqual(methods, ["sendMessage", "sendWidget"])
-                saved = db.execute("SELECT kind,data FROM inquiry_prompts WHERE token=?",
+                self.assertEqual(methods, expected)
+                saved = db.execute("SELECT kind,data,expires_at FROM inquiry_prompts WHERE token=?",
                                    (prompt["token"],)).fetchone()
-                self.assertEqual((saved["kind"], saved["data"]), (kind, prompt["data"]))
-                if kind == "client_comment":
-                    self.inquiries.prompt_contact_details(db, (0, 200, self.now), prompt,
-                                                          json.loads(prompt["data"])["snapshot"])
+                self.assertEqual(tuple(saved), (kind, prompt["data"], self.now))
+            _, answer = handler(db, 0, {"update_id": 104, "callback_query": {
+                "id": "stale", "data": f"i:{prompt['token']}:confirm_contact", "from": {"id": 42},
+                "message": {"message_id": 103, "chat": {"id": 42, "type": "private"}},
+            }}, self.now)
+            self.assertEqual(answer, "Подтверждение устарело.")
+            self.assertEqual(db.execute("SELECT count(*) FROM inquiries").fetchone()[0], 0)
 
     def test_post_widget_comment_skip_and_contact_details(self):
         self.request('R')
@@ -568,7 +564,7 @@ class VisitTests(unittest.TestCase):
         """Screen restoration: caller screen (page 1 and page 2) is restored upon returning from Share and Rules."""
         handler = QuoteHandlers(self.quotes, self.widget, self.inquiries)
 
-        # 1. Test "Правила бани" from Screen 1 (Add-ons, page=1)
+        # 1. Test "Правила отдыха" from Screen 1 (Add-ons, page=1)
         draft = self.draft.copy()
         draft[4] = 2  # custom tub
         draft[5] = 1  # classic steaming

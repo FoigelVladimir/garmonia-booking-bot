@@ -156,6 +156,16 @@ python -m garmonia_demo.build_widget
 ```powershell
 python -m garmonia_demo.app
 ```
+При запуске бот обновляет команды меню Telegram. В личном чате доступны `/start`, `/my` и `/rules`. Обычное сообщение тоже открывает калькулятор, если бот сейчас не ждёт комментарий, контакты или их подтверждение.
+
+Чтобы установить описание и команды меню для бота из `BOT_TOKEN`, выполните отдельно:
+
+```powershell
+python -m garmonia_demo.app --setup-profile
+```
+
+Фото для пустого чата можно установить вручную в @BotFather через **Edit Description Picture**. [Скачать фото с первого экрана сайта «Гармонии»](https://static.tildacdn.com/tild6338-6236-4234-b636-393734663637/043_09_04_2026.jpg)
+
 *Для чистой демонстрации перед жюри или заказчиком используйте флаг `--fresh-demo`:*
 ```powershell
 python -m garmonia_demo.app --fresh-demo

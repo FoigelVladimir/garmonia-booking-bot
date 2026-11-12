@@ -31,7 +31,7 @@ class InquiryTests(unittest.TestCase):
         self.worker = Worker(self.repo, self.call, lambda: self.now)
 
     def call(self, method, payload, timeout):
-        if method in ("sendMessage", "sendWidget"):
+        if method in ("sendMessage", "sendPhoto", "sendWidget"):
             if payload["chat_id"] == -100 and payload["text"].startswith("Запрос №") and self.card_error:
                 error, self.card_error = self.card_error, None
                 raise error

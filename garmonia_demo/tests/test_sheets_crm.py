@@ -1,3 +1,4 @@
+import asyncio
 import json
 import tempfile
 import unittest
@@ -15,14 +16,121 @@ from garmonia_demo.storage.sheets_crm import (
 )
 from garmonia_demo.telegram.handlers import QuoteHandlers
 from garmonia_demo.telegram.polling import Poller
+from garmonia_demo.telegram.transport import TelegramError
 from garmonia_demo.telegram.widget_adapter import WidgetAdapter
 
 
 class SheetsCRMTests(unittest.TestCase):
+    def test_legacy_client_submits_each_visit_mode_through_contact_confirmation(self):
+        now = 1794400000
+        cases = (
+            ("bath", "Только баня", True, False, False),
+            ("cottage", "Только коттедж", False, True, False),
+            ("both", "Баня и коттедж", True, True, True),
+        )
+        for mode, booking, bath, cottage, reject_widget in cases:
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                repo = Repository(Path(directory) / "demo.sqlite3")
+                quotes = Quotes()
+                crm = MemoryCRM()
+                inquiries = Inquiries(quotes, crm=crm)
+                widget = WidgetAdapter(quotes, "<html>", inquiries)
+                messages = []
+                user = {"id": 42, "username": "anna"}
+                chat = {"id": 42, "type": "private"}
+                update_id = 0
+
+                def call(method, payload, timeout):
+                    if method == "sendWidget" and reject_widget:
+                        raise TelegramError("unsupported", definite=True)
+                    if method in ("sendMessage", "sendPhoto", "sendWidget"):
+                        messages.append((method, payload))
+                    return {"message_id": len(messages)}
+
+                poller = Poller(repo, call, QuoteHandlers(quotes, widget, inquiries), lambda: now)
+                worker = Worker(repo, call, lambda: now, sheets_enabled=False, telegram_admin=False)
+
+                def process(**update):
+                    nonlocal update_id
+                    update_id += 1
+                    incoming = {"update_id": update_id, **update}
+                    if reject_widget:
+                        asyncio.run(poller.process_async(0, incoming))
+                    else:
+                        poller.process(0, incoming)
+                    while worker.send_one():
+                        pass
+
+                def click(button, *, actor=user):
+                    process(callback_query={
+                        "id": str(update_id + 1), "data": button, "from": actor,
+                        "message": {"message_id": len(messages), "chat": chat},
+                    })
+
+                def send(text):
+                    process(message={"chat": chat, "from": user, "text": text})
+
+                send("/start")
+                expected_methods = ["sendMessage"] if reject_widget else ["sendMessage", "sendWidget"]
+                self.assertEqual([method for method, _ in messages], expected_methods)
+                click("fallback:start", actor={"id": 99})
+                self.assertEqual(len(messages), len(expected_methods))
+                if mode == "cottage":
+                    click("fallback:start")
+                else:
+                    trigger = messages[0][1]["reply_markup"]["keyboard"][1][0]["text"]
+                    self.assertEqual(trigger, "⚙️ Не открылся калькулятор? Оформить в 2 клика")
+                    send(trigger)
+                categories = [row[0]["callback_data"] for row in messages[-1][1]["reply_markup"]["inline_keyboard"]]
+                self.assertEqual(categories, ["fallback:cat:bath", "fallback:cat:cottage", "fallback:cat:both"])
+                click(f"fallback:cat:{mode}")
+                self.assertIn("желаемую дату", messages[-1][1]["text"])
+                note = "Суббота к 18:00 на 4 часа, 6 человек, нужен чан"
+                if mode == "both":
+                    note += ". Номер для домофона +79997654321"
+                send(note)
+                self.assertIn("Имя и номер телефона", messages[-1][1]["text"])
+                send("Анна +79991234567")
+                confirmation = messages[-1][1]["reply_markup"]["inline_keyboard"][0][0]
+                self.assertEqual(confirmation["text"], "✅ Да, отправить заявку")
+                with repo.connect() as db:
+                    self.assertEqual(db.execute("SELECT COUNT(*) FROM inquiries").fetchone()[0], 0)
+                click(confirmation["callback_data"])
+                click(confirmation["callback_data"])
+
+                with repo.connect() as db:
+                    jobs = db.execute(
+                        "SELECT status,payload FROM delivery_jobs WHERE method='appendSheetRow'",
+                    ).fetchall()
+                    self.assertEqual(len(jobs), 1)
+                    self.assertEqual(jobs[0]["status"], "ready")
+                    row = json.loads(jobs[0]["payload"])["row"]
+                    inquiry = db.execute("SELECT id,snapshot FROM inquiries").fetchone()
+                snapshot = json.loads(inquiry["snapshot"])
+                self.assertIs(snapshot["is_fallback"], True)
+                self.assertEqual(row, build_sheet_row(inquiry["id"], now, snapshot, "anna"))
+                self.assertEqual(len(row), 19)
+                self.assertEqual((row[4], row[6], row[18]), ("'+79991234567", booking, note))
+                self.assertEqual(row[15:18], [0, 0, 0])
+                self.assertTrue(all(type(value) is int for value in row[15:18]))
+                reference = "Указано в комментарии (старая версия ТГ)"
+                self.assertEqual(row[7], reference if bath else "Не выбрана")
+                self.assertEqual(row[12], reference if cottage else "Не выбран")
+
+                exporter = Worker(repo, call, lambda: now, crm=crm, telegram_enabled=False)
+                self.assertTrue(exporter.send_one())
+                self.assertEqual(crm.rows, [row])
+                send("/my")
+                self.assertIn(note, messages[-1][1]["text"])
+                send("/start")
+                if not reject_widget:
+                    state = json.loads(messages[-1][1]["chat_data"])
+                    self.assertIsNone(state["qr"])
+
     def test_russian_row_and_untrusted_text_are_safe_for_user_entered(self):
         now = datetime(2026, 11, 11, 11, 0, tzinfo=MOSCOW)
         snapshot = {
-            "product": "combo", "client_name": "=Анна", "client_phone": "+79991234567",
+            "product": "combo", "client_name": "=Анна", "client_phone": " +79991234567 ",
             "start": "2026-11-14T15:00:00+03:00", "hours": 3, "selection": [2, 5, 2, 1, 2],
             "price": {"lines": [1350000, 0, 650000, 700000], "reasons": []},
             "cottage": {"day": "2026-11-13", "nights": 2, "guests": 4, "flags": 3,
@@ -194,7 +302,9 @@ class SheetsCRMTests(unittest.TestCase):
                     }})
                     while worker.send_one():
                         pass
-                    back = telegram[-1][1]["reply_markup"]["inline_keyboard"][-1][0]["callback_data"]
+                    buttons = telegram[-1][1]["reply_markup"]["inline_keyboard"]
+                    self.assertEqual(buttons[-1][0]["callback_data"], "new_calculation")
+                    back = buttons[-2][0]["callback_data"]
                     poller.process(0, {"update_id": 105, "callback_query": {
                         "id": "back", "data": back, "from": actor, "message": {"message_id": 202, "chat": chat},
                     }})
@@ -205,7 +315,10 @@ class SheetsCRMTests(unittest.TestCase):
                         for i, (method, payload) in reversed(list(enumerate(telegram))) if method == "sendWidget"
                     )
                     self.assertEqual((restored["p"], restored["ac"], restored["d"]), (screen, 1, draft))
-                    poller.process(0, {"update_id": 107, "message": {"chat": chat, "from": actor, "text": "/new"}})
+                    poller.process(0, {"update_id": 107, "callback_query": {
+                        "id": "reentry", "data": buttons[-1][0]["callback_data"], "from": actor,
+                        "message": {"message_id": 202, "chat": chat},
+                    }})
                     while worker.send_one():
                         pass
                     message_id, state = next(
@@ -213,6 +326,7 @@ class SheetsCRMTests(unittest.TestCase):
                         for i, (method, payload) in reversed(list(enumerate(telegram))) if method == "sendWidget"
                     )
                     self.assertEqual(state["ac"], 1)
+                    self.assertIsNone(state["qr"])
             self.assertEqual([row[0] for row in crm.rows], [1, 2])
             self.assertEqual(crm.rows[0][2], CONFIRMED + " -> Заменена новой заявкой №2")
             self.assertEqual(crm.rows[1][2], NEW)
@@ -225,6 +339,7 @@ class SheetsCRMTests(unittest.TestCase):
             finals = [payload for _, payload in telegram if "уже получил" in payload.get("text", "")]
             self.assertEqual(len(finals), 2)
             self.assertIn("Мои заявки (1)", finals[-1]["reply_markup"]["inline_keyboard"][0][0]["text"])
+            self.assertEqual(finals[-1]["reply_markup"]["inline_keyboard"][1][0]["callback_data"], "new_calculation")
             crm.rows[1][2] = "Отменена"
             self.assertIn("Заявка отменена", view_requests(106)["text"])
             with repo.connect() as db:

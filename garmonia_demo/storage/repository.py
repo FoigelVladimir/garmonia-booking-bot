@@ -39,11 +39,13 @@ class Repository:
 
     @contextmanager
     def connect(self):
-        db = sqlite3.connect(self.path, timeout=0.25, isolation_level=None)
+        db = sqlite3.connect(self.path, timeout=15.0, isolation_level=None)
         try:
             db.row_factory = sqlite3.Row
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=NORMAL")
+            db.execute("PRAGMA busy_timeout=15000")
             db.execute("PRAGMA foreign_keys=ON")
-            db.execute("PRAGMA synchronous=FULL")
             yield db
         finally:
             db.close()

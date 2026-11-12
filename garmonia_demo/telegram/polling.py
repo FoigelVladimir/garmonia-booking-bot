@@ -1,3 +1,5 @@
+import asyncio
+
 from garmonia_demo.telegram.transport import TelegramError
 
 
@@ -51,6 +53,49 @@ class Poller:
                 ).fetchone()
         if not row["checkpointed"]:
             self.finish(row)
+
+    async def process_async(self, epoch, update):
+        now = int(self.clock())
+        key = epoch, update["update_id"]
+        with self.repository.connect() as db:
+            row = db.execute(
+                "SELECT * FROM processed_updates WHERE epoch=? AND update_id=?", key,
+            ).fetchone()
+        if row is None:
+            statuses = None
+            inquiries = getattr(self.handler, "inquiries", None)
+            if inquiries and not inquiries.legacy_telegram:
+                chat_id = None
+                if cb := update.get("callback_query"):
+                    data = cb.get("data") or ""
+                    if data in ("my_requests",) or (data.startswith("q:") and ":requests" in data):
+                        chat_id = (cb.get("message", {}).get("chat", {}) or {}).get("id")
+                elif msg := update.get("message"):
+                    txt = (msg.get("text") or "").strip()
+                    if txt in ("/my", "/requests", "📋 Мои заявки"):
+                        chat_id = (msg.get("chat", {}) or {}).get("id")
+                if chat_id:
+                    with self.repository.connect() as read_db:
+                        statuses = await inquiries.prefetch_sheet_statuses(read_db, chat_id, now)
+
+            with self.repository.write() as db:
+                row = db.execute(
+                    "SELECT * FROM processed_updates WHERE epoch=? AND update_id=?", key,
+                ).fetchone()
+                if row is None:
+                    if hasattr(self.handler, "handle_async"):
+                        callback_id, callback_text = await self.handler.handle_async(db, epoch, update, now, statuses=statuses)
+                    else:
+                        callback_id, callback_text = self.handler(db, epoch, update, now)
+                    db.execute(
+                        "INSERT INTO processed_updates(epoch,update_id,received_at,callback_id,callback_text)"
+                        " VALUES(?,?,?,?,?)", (*key, now, callback_id, callback_text),
+                    )
+                    row = db.execute(
+                        "SELECT * FROM processed_updates WHERE epoch=? AND update_id=?", key,
+                    ).fetchone()
+        if not row["checkpointed"]:
+            await asyncio.to_thread(self.finish, row)
 
     def finish(self, row):
         if row["callback_id"]:

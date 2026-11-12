@@ -64,6 +64,8 @@ class WidgetTests(unittest.TestCase):
         };
         const ctx = vm.createContext({document, window, console, setTimeout, clearTimeout});
         vm.runInContext(script, ctx);
+        if (elements.get('rulesBtn').textContent !== 'Правила отдыха')
+          throw new Error('Incorrect rules button label');
 
         // Test 1: Money formatting
         const m1 = vm.runInContext('money(2965000.2)', ctx);

@@ -2,19 +2,41 @@ import json
 import tempfile
 import unittest
 from datetime import date
+from io import BytesIO
 from pathlib import Path
+from unittest.mock import patch
 
 from garmonia_demo.application.inquiries import Inquiries
 from garmonia_demo.application.quotes import Quotes
 from garmonia_demo.build_widget import render_widget, widget_chat_state
 from garmonia_demo.delivery.worker import Worker
 from garmonia_demo.storage.repository import Repository
+from garmonia_demo.telegram.entry import setup_profile
 from garmonia_demo.telegram.handlers import QuoteHandlers
 from garmonia_demo.telegram.polling import Poller
+from garmonia_demo.telegram.transport import telegram_client
 from garmonia_demo.telegram.widget_adapter import WidgetAdapter
 
 
 class ChatWidgetTests(unittest.TestCase):
+    def test_profile_setup_registers_commands_and_description(self):
+        requests = []
+
+        def open_url(request, timeout):
+            requests.append(request)
+            return BytesIO(b'{"ok":true,"result":true}')
+
+        with patch("garmonia_demo.telegram.transport.local_settings", return_value={"BOT_TOKEN": "42:fake"}):
+            with patch("urllib.request.urlopen", side_effect=open_url):
+                setup_profile(telegram_client())
+        self.assertEqual([req.full_url.rsplit("/", 1)[-1] for req in requests], [
+            "setMyCommands", "setChatMenuButton", "setMyDescription", "setMyShortDescription",
+        ])
+        self.assertEqual([item["command"] for item in json.loads(requests[0].data)["commands"]],
+                         ["start", "my", "rules"])
+        self.assertEqual(json.loads(requests[1].data)["menu_button"]["type"], "commands")
+        self.assertEqual(json.loads(requests[0].data)["commands"][-1]["description"], "📜 Правила отдыха")
+
     def test_widget_save_replay_and_reopen_after_restart(self):
         with tempfile.TemporaryDirectory() as directory:
             repo = Repository(Path(directory) / "demo.sqlite3")
@@ -35,10 +57,11 @@ class ChatWidgetTests(unittest.TestCase):
             chat = {"id": 42, "type": "private"}
             actor = {"id": 42}
             poller.process(0, {"update_id": 100, "message": {
-                "chat": chat, "from": actor, "text": "/start",
+                "chat": chat, "from": actor, "text": "Сколько стоит баня?",
             }})
             self.assertTrue(worker.send_one())
             self.assertTrue(worker.send_one())
+            self.assertFalse(worker.send_one())
             self.assertEqual([method for method, _ in calls], ["sendMessage", "sendWidget"])
             query = {"id": "test-widget", "from": actor, "chat": chat, "message_id": 2,
                      "type": {"type": "data"}, "data": "s2|v3|p2|g5|t2|r0|q0|a1|e0|nTest"}
@@ -86,6 +109,43 @@ class ChatWidgetTests(unittest.TestCase):
             self.assertNotIn("protect_content", shared)
             with repo.connect() as db:
                 self.assertEqual(db.execute("SELECT count(*) FROM quote_revisions").fetchone()[0], 1)
+
+    def test_start_and_calculator_button_send_only_keyboard_then_widget(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Repository(Path(directory) / "demo.sqlite3")
+            quotes = Quotes()
+            calls = []
+            now = lambda: 1794400000
+
+            def call(method, payload, timeout):
+                calls.append((method, payload))
+                return {"message_id": len(calls)}
+
+            poller = Poller(repo, call, QuoteHandlers(quotes, WidgetAdapter(quotes, "<html>"),
+                                                      bot_username="GarmoniaBot"), now)
+            worker = Worker(repo, call, now)
+            for update_id, (text, chat) in enumerate((
+                ("/start@GarmoniaBot welcome", {"id": -42, "type": "group"}),
+                ("/start@GarmoniaBot welcome", {"id": 42, "type": "private"}),
+                ("🔥 Калькулятор", {"id": 42, "type": "private"}),
+            ), 1):
+                poller.process(0, {"update_id": update_id, "message": {
+                    "chat": chat, "from": {"id": 42}, "text": text,
+                }})
+            while worker.send_one():
+                pass
+            self.assertEqual([method for method, _ in calls], ["sendMessage", "sendWidget"] * 2)
+            for _, welcome in calls[::2]:
+                self.assertEqual(welcome["text"], (
+                    "🌲 Добро пожаловать в «Гармонию»!\n"
+                    "Соберите свой идеальный отдых в калькуляторе ниже — выберите дату, баню, чан или коттедж, "
+                    "чтобы сразу увидеть точную стоимость и оставить заявку 👇"
+                ))
+                self.assertEqual(welcome["reply_markup"], {
+                    "keyboard": [[{"text": "🔥 Калькулятор"}, {"text": "📋 Мои заявки"}],
+                                 [{"text": "⚙️ Не открылся калькулятор? Оформить в 2 клика"}]],
+                    "resize_keyboard": True, "is_persistent": True,
+                })
 
     def test_booking_review_and_submission_stay_in_widget(self):
         with tempfile.TemporaryDirectory() as directory:
