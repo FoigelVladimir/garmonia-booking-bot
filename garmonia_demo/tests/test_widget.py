@@ -4,7 +4,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from garmonia_demo.build_widget import render_widget, widget_public_data, widget_terms
+from garmonia_demo.build_widget import pack_widget_copy, render_widget, widget_public_data, widget_terms
 from garmonia_demo.domain.pricing import calculate, load_catalog, price_terms
 from garmonia_demo.tests.test_pricing import INVALID_SELECTIONS
 
@@ -12,7 +12,8 @@ from garmonia_demo.tests.test_pricing import INVALID_SELECTIONS
 class WidgetTests(unittest.TestCase):
     def test_generated_javascript_matches_all_supported_prices(self):
         html, _ = render_widget()
-        terms = price_terms(load_catalog())
+        catalog = load_catalog()
+        terms = price_terms(catalog)
         fixtures = []
         for profile, guests, tub in itertools.product(range(3), range(2, 9), range(4)):
             treatments = [(0, 0)] + [(kind, count) for kind in (1, 2) for count in range(1, guests + 1)]
@@ -23,7 +24,8 @@ class WidgetTests(unittest.TestCase):
         result = subprocess.run(
             ["node", str(runner)],
             input=json.dumps({"html": html, "fixtures": fixtures, "invalid": INVALID_SELECTIONS,
-                              "public": widget_public_data(), "labels": load_catalog()["widget_labels"], "terms": widget_terms(load_catalog()),
+                              "public": widget_public_data(catalog), "labels": catalog["widget_labels"],
+                              "terms": widget_terms(catalog), "copy_probe": pack_widget_copy(r"Мёд @AZ[\]^_~ Яя"),
                               "source": runner.parent.parent.joinpath("widget/skeleton.html").read_text(encoding="utf-8"),
                               "calculator": runner.parent.parent.joinpath("widget/pricing.js").read_text(encoding="utf-8")}),
             capture_output=True, text=True, encoding="utf-8", timeout=15,
@@ -33,7 +35,6 @@ class WidgetTests(unittest.TestCase):
 
     def test_widget_state_and_formatting(self):
         source = Path(__file__).resolve().parent.parent.joinpath("widget/skeleton.html").read_text(encoding="utf-8")
-        self.assertIn("#p nav{margin-bottom:8px}", source)
         self.assertIn('id=rulesBtn', source)
         self.assertIn("grid-template-columns:minmax(0,1fr) 30px 96px 30px", source)
         node_script = """

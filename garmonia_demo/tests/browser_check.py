@@ -101,24 +101,33 @@ def main():
 
         def fits(page):
             card = page.locator('main').bounding_box()
-            assert card and 0 < card['height'] <= 595, f"Unexpected widget bounds: {card}"
-            heights.append(card['height'])
+            height = page.evaluate('document.body.scrollHeight')
+            assert card and card['height'] == height == 584, f"Unexpected widget bounds: {card}, body={height}"
+            heights.append(height)
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             box = page.locator('#apply').bounding_box()
-            assert box and box['y'] + box['height'] <= card['y'] + card['height'], box
-            assert box['height'] == 46, box
-            spacing = page.locator('#apply').evaluate("""button => {
-                let previous = button.previousElementSibling;
-                while (!previous.getClientRects().length) previous = previous.previousElementSibling;
-                const content = previous.id === 'p' ? previous.lastElementChild : previous;
-                return button.getBoundingClientRect().top - content.getBoundingClientRect().bottom;
-            }""")
-            assert spacing == 10, f'Action spacing {spacing}px'
-            # Footer position alone must not hide overflow inside the content area.
-            overflow = page.locator('#p').evaluate('(e)=>e.scrollHeight-e.clientHeight')
-            if overflow > 1:
-                print('CLIPPED CONTENT:', page.locator('#p').inner_text())
-            assert overflow <= 1, f'Panel clipped by {overflow}px'
+            assert box and box['height'] == 46 and box['y'] - card['y'] == 530, box
+            panel = page.locator('#p')
+            assert panel.evaluate('el => el.scrollWidth <= el.clientWidth')
+            if panel.evaluate('el => el.scrollHeight > el.clientHeight'):
+                assert panel.evaluate('el => { el.scrollTop = el.scrollHeight; return el.scrollTop > 0 }')
+                panel.evaluate('el => { el.scrollTop = 0 }')
+
+        def service_tabs(page, mode, active):
+            tabs = page.locator('#q')
+            expect(tabs).to_be_visible()
+            expect(tabs).to_have_css('height', '36px')
+            expect(tabs).to_have_css('margin-bottom', '10px')
+            for index in (0, 1):
+                tab = tabs.locator(f'[data-a=c{index}]')
+                expect(tab).to_have_text(('Баня', 'Коттедж')[index])
+                if mode == 2 or mode == index:
+                    expect(tab).to_be_enabled()
+                else:
+                    expect(tab).to_be_disabled()
+                    expect(tab).to_have_css('opacity', '0.32')
+                    expect(tab).to_have_css('pointer-events', 'none')
+                expect(tab).to_have_class('h' if index == active else '')
 
         for width, viewport_height in ((320, 780), (430, 480)):
             for theme in ('light', 'dark'):
@@ -146,6 +155,10 @@ def main():
                             expect(badge).to_contain_text('с гостя')
                         for step in (0, 1, 2):
                             click(page, 'p'+str(step)); fits(page)
+                            if step < 2:
+                                service_tabs(page, mode, int(mode == 1))
+                            else:
+                                expect(page.locator('#q')).to_have_count(0)
                             if step == 0:
                                 controls = page.locator('.j .b').evaluate_all("""rows => rows.map(row =>
                                     [...row.children].slice(1).map(element => {
@@ -161,7 +174,8 @@ def main():
                                 expect(page.locator('.pl')).to_have_text('Прогрев и парение с мёдом (20 мин) · 5 000 ₽ за гостя')
                                 fits(page); click(page, 'k0'); fits(page)
                             if mode == 2 and step < 2:
-                                click(page, 'c1'); fits(page); click(page, 'c0'); fits(page)
+                                click(page, 'c1'); service_tabs(page, mode, 1); fits(page)
+                                click(page, 'c0'); service_tabs(page, mode, 0); fits(page)
                         click(page, 'p2')
                         page.locator('#rulesBtn').click()
                         expect(page.locator('#rulesBtn')).to_be_enabled()
@@ -205,7 +219,17 @@ def main():
                         expect(page.locator('#p')).to_contain_text('Ответьте на вопросы')
                         fits(page)
                         page.close()
-                    print(f'PASS: {width}x{viewport_height} {theme}: mode {mode}, action spacing, review, contact prompt')
+                    print(f'PASS: {width}x{viewport_height} {theme}: mode {mode}, fixed height, review, contact prompt')
+                with tempfile.TemporaryDirectory() as td:
+                    page = page_for(Harness(td), width, theme, viewport_height)
+                    row_top = page.locator('#p .j').evaluate('el => el.getBoundingClientRect().top + scrollY')
+                    for action, mode, active in (('m1', 2, 0), ('c1', 2, 1), ('m0', 1, 1),
+                                                 ('m0', 2, 1), ('m1', 0, 0)):
+                        click(page, action)
+                        service_tabs(page, mode, active)
+                        fits(page)
+                        assert page.locator('#p .j').evaluate('el => el.getBoundingClientRect().top + scrollY') == row_top
+                    page.close()
         with tempfile.TemporaryDirectory() as td:
             h = Harness(td)
             page = page_for(h)
@@ -220,9 +244,9 @@ def main():
             expect(birthday).to_have_css('border-top-color', 'rgb(230, 190, 138)')
             birthday.click()
             expect(birthday.locator('b')).to_have_text('Выбрать · −15%')
-            for action, combined in (('m1', True), ('m0', False), ('m0', True), ('m1', False)):
+            for action, mode in (('m1', 2), ('m0', 1), ('m0', 2), ('m1', 0)):
                 click(page, action)
-                assert page.locator('[data-a=c1]').count() == int(combined)
+                service_tabs(page, mode, int(action == 'm0'))
                 fits(page)
             click(page, 'p1'); click(page, 'k1')
             expect(page.locator('.pl')).to_have_text('Самостоятельное парение без пармейстера · 0 ₽')

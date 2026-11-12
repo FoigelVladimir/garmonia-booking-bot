@@ -16,10 +16,26 @@ from garmonia_demo.domain.visit import VISIT_LIMITS, VisitDraft
 
 
 HERE = Path(__file__).resolve().parent
+# Pack lowercase Cyrillic into one JSON byte per letter, escaping literal
+# ASCII characters in the same range. The widget decodes only public copy.
+COPY_ASCII_OFFSET = ord("а") - ord("@")
+COPY_TRANSLATION = {
+    **{code: chr(code - COPY_ASCII_OFFSET) for code in range(ord("а"), ord("я") + 1)},
+    **{code: "~" + chr(code) for code in range(ord("@"), ord("_") + 1)},
+    ord("~"): "~~",
+}
 
 
 def compact(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def pack_widget_copy(value):
+    if isinstance(value, str):
+        return value.translate(COPY_TRANSLATION)
+    if isinstance(value, (list, tuple)):
+        return [pack_widget_copy(item) for item in value]
+    return value
 
 
 def widget_terms(catalog):
@@ -42,7 +58,7 @@ def widget_public_data(catalog=None):
     copy = catalog["widget_copy"]
     labels = list(copy["x"])
     labels[2] = VISIT_LIMITS
-    return {"p": packed, **copy, "x": labels}
+    return {"p": packed, **{key: pack_widget_copy(value) for key, value in {**copy, "x": labels}.items()}}
 
 
 def widget_chat_state(state, catalog):

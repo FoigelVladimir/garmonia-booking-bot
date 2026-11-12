@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext,createContext,runInContext} from 'node:vm';
 
-const {html,source,fixtures,invalid,terms,calculator,labels,public:copy}=JSON.parse(readFileSync(0,'utf8'));
+const {html,source,fixtures,invalid,terms,calculator,labels,public:copy,copy_probe}=JSON.parse(readFileSync(0,'utf8'));
 const calculatePrice=runInNewContext(calculator+'\ncalculatePrice');
 for(const {selection,expected} of fixtures)
   assert.deepEqual(JSON.parse(JSON.stringify(calculatePrice(terms,selection))),expected);
@@ -11,6 +11,7 @@ for(const selection of invalid)
 assert.doesNotMatch(html,/<(?:input|select|textarea)\b/i);
 assert.doesNotMatch(html,/\b(?:fetch|XMLHttpRequest|WebSocket)\b/);
 assert.ok(Buffer.byteLength(JSON.stringify(copy))<=1024);
+copy.probe=copy_probe;
 const day=Date.UTC(2026,10,12)/86400000;
 const initial={l:labels.join('|'),s:2,v:3,u:0,qr:1,full:true,day:day-1,horizon:90,slots:'1'.repeat(91),can_date:true,d:[0,day,24,5,0,0,0,day,2,1,0,0,0]};
 const elements=new Map();
@@ -18,6 +19,7 @@ const document={getElementById(id){if(!elements.has(id))elements.set(id,{});retu
 const window={TelegramWidget:{publicData:JSON.stringify(copy),chatData:JSON.stringify(initial),onEvent(){},ready(){}}};
 const context=createContext({document,window});
 runInContext(source.match(/<script>([\s\S]*?)<\/script>/)[1],context);
+assert.equal(runInContext('C.probe',context),String.raw`Мёд @AZ[\]^_~ Яя`);
 for(const {selection,expected} of fixtures){
   const [p,g,t,r,q]=selection;
   const d=[0,p===2?day+2:day,p===0?24:32,g,t,r,q,day,2,1,0,0,0];
