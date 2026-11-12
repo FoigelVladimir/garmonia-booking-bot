@@ -124,11 +124,11 @@ class SimpleBookingTests(unittest.TestCase):
         for invalid in ('31.02.2026', '01.01.2020'):
             self.update(invalid)
             self.assertEqual(self.row()['step'], 'bath_day')
-        self.click('tomorrow')
+        self.update('13.11.2026')
         self.update('28:99')
         self.assertEqual(self.row()['step'], 'time')
         self.update('18:00')
-        self.update('9')
+        self.update('2')
         self.assertEqual(self.row()['step'], 'hours')
         self.update('4')
         self.click('back')
@@ -210,7 +210,7 @@ class SimpleBookingTests(unittest.TestCase):
         self.assertIn('Анна', self.messages()[-1]['text'])
 
     def test_expired_time_cannot_be_submitted(self):
-        self.update('/simple'); self.click('mode0'); self.click('today')
+        self.update('/simple'); self.click('mode0'); self.update('12.11.2026')
         for text in ('11:00', '3', '4', 'Без пожеланий', 'Анна +79991234567'):
             self.update(text)
         button = self.confirm_button()
@@ -221,7 +221,7 @@ class SimpleBookingTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT count(*) FROM inquiries').fetchone()[0], 0)
 
     def test_maximum_values_and_cancelled_confirmation(self):
-        self.update('/simple'); self.click('mode2'); self.click('tomorrow')
+        self.update('/simple'); self.click('mode2'); self.update('13.11.2026')
         for text in ('23:59', '8', '8', '20.11.2026', '30', '99', 'x' * 1000, 'Анна +79991234567'):
             self.update(text)
         card = self.messages()[-1]['text']
@@ -252,6 +252,40 @@ class SimpleBookingTests(unittest.TestCase):
         self.assertNotEqual(new_quote, quote_id)
         with self.repo.connect() as db:
             self.assertEqual(db.execute('SELECT current_revision FROM quotes WHERE id=?', (quote_id,)).fetchone()[0], revision)
+
+    def test_first_screen_and_dates_have_no_redundant_buttons(self):
+        self.update('/simple')
+        buttons = self.messages()[-1]['reply_markup']['inline_keyboard']
+        self.assertEqual(len(buttons), 4)
+        before = len(self.messages())
+        self.click('back')
+        self.assertEqual(len(self.messages()), before)
+        self.click('mode0')
+        buttons = self.messages()[-1]['reply_markup']['inline_keyboard']
+        self.assertEqual(len(buttons), 2)
+        for invalid in ('завтра', '21.11', '2026-11-21', '31.02.2026', '01.01.2020'):
+            before = len(self.messages())
+            self.update(invalid)
+            self.assertEqual(self.row()['step'], 'bath_day')
+            self.assertEqual(len(self.messages()), before + 1)
+        self.update('21.11.2026')
+        self.assertEqual(self.row()['step'], 'time')
+
+    def test_typed_hours_and_guests_above_old_demo_limits(self):
+        self.update('/simple'); self.click('mode2')
+        for value in ('21.11.2026', '18:00', '12', '15', '20.11.2026', '2', '120', 'Нужен чан', 'Анна +79991234567'):
+            self.update(value)
+        self.assertIn('12 ч', self.messages()[-1]['text'])
+        self.assertIn('больше рекомендованных 8', self.messages()[-1]['text'])
+        self.assertIn('гостей: 120', self.messages()[-1]['text'])
+        self.click('edit'); self.click('edithours')
+        before = len(self.messages())
+        self.update('10')
+        added = self.messages()[before:]
+        self.assertEqual(len(added), 1)
+        self.assertIn('Проверьте заявку', added[0]['text'])
+        self.assertTrue(added[0].get('reply_markup'))
+        self.assertFalse(any('Проверяем заявку' in m['text'] for m in self.messages()))
 
 
 if __name__ == '__main__':

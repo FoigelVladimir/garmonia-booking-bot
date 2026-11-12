@@ -7,13 +7,13 @@ from datetime import date, datetime, timedelta
 
 LABELS = {
     'category': 'Что хотите забронировать?',
-    'bath_day': 'Желаемая дата бани? Например: 21.11.2026.',
+    'bath_day': 'Введите желаемую дату бани в формате ДД.ММ.ГГГГ. Например: 21.11.2026.',
     'time': 'Желаемое время начала бани по Москве? Например: 18:00.',
-    'hours': 'На сколько часов нужна баня? От 3 до 8.',
-    'guests': 'Сколько взрослых гостей будет в бане? От 2 до 8.',
-    'cottage_day': 'Желаемая дата заезда в коттедж? Например: 21.11.2026.',
+    'hours': 'На сколько часов нужна баня? Напишите целое число, минимум 3 часа.',
+    'guests': 'Сколько взрослых гостей будет в бане? Напишите число. На сайте рекомендовано до 8 гостей; большую компанию нужно согласовать с администратором.',
+    'cottage_day': 'Введите желаемую дату заезда в формате ДД.ММ.ГГГГ. Например: 21.11.2026.',
     'nights': 'На сколько ночей нужен коттедж? От 1 до 30.',
-    'party': 'Сколько гостей будет в коттедже? От 1 до 99.',
+    'party': 'Сколько гостей будет в коттедже? Напишите число. Тариф на сайте рассчитан на 10 гостей с доплатой за дополнительных; вместимость подтвердит администратор.',
     'note': 'Хотите чан, парение или другие дополнения? Напишите пожелания (до 1 000 символов) или пропустите.',
 }
 CATEGORIES = ('Только баня', 'Только коттедж', 'Баня и коттедж')
@@ -24,6 +24,8 @@ def summary(values):
     if values['mode'] != 1:
         lines += [f"Баня: {values['bath_day']} в {values['time']} (Москва), {values['hours']} ч",
                   f"Взрослых гостей: {values['guests']}"]
+        if values['guests'] > 8:
+            lines.append('Компания больше рекомендованных 8 гостей: возможность посещения нужно согласовать.')
     if values['mode']:
         checkout = date.fromisoformat(values['cottage_day']) + timedelta(days=values['nights'])
         lines += [f"Коттедж: заезд {values['cottage_day']}, выезд {checkout.isoformat()}",
@@ -91,12 +93,7 @@ class SimpleBooking:
         if step == 'category':
             choices = [(label, 'mode' + str(n)) for n, label in enumerate(CATEGORIES)]
         elif step in ('bath_day', 'cottage_day'):
-            choices = [('Сегодня', 'today'), ('Завтра', 'tomorrow'), ('Другая дата', 'date')]
             text += '\nЭто желаемая дата, а не подтверждение наличия мест.'
-        elif step == 'hours':
-            choices = [(str(n), 'value' + str(n)) for n in range(3, 9)]
-        elif step == 'guests':
-            choices = [(str(n), 'value' + str(n)) for n in range(2, 9)]
         elif step == 'note':
             choices = [('Пропустить', 'skip')]
         elif step == 'party':
@@ -105,7 +102,9 @@ class SimpleBooking:
         elif step == 'edit':
             choices = [(LABELS[s].split('?')[0], 'edit' + s) for s in self.steps(v) if s != 'contact']
             choices += [('Вернуться к проверке', 'review')]
-        choices += [('Назад', 'back'), ('Отменить', 'cancel')]
+        if step != 'category':
+            choices += [('Назад', 'back')]
+        choices += [('Отменить', 'cancel')]
         if step in v:
             text += f"\nСейчас: {v[step]}"
         self.menu(db, ctx, row, text, choices)
@@ -147,7 +146,9 @@ class SimpleBooking:
                     'price': price, 'note': v.get('note', '')}
         self.save(db, row)
         token = secrets.token_urlsafe(12)
-        job = self.i.message(db, ctx, row['chat_id'], 'Проверяем заявку…' if v.get('client_name') else 'Напишите имя и телефон одним сообщением. Например: Анна +79991234567.', qid,
+        text = (summary(v) + f"\nИмя: {v['client_name']}\nТелефон: {v['client_phone']}" if v.get('client_name') and v.get('client_phone')
+                else 'Напишите имя и телефон одним сообщением. Например: Анна +79991234567.')
+        job = self.i.message(db, ctx, row['chat_id'], text, qid,
                             {'inline_keyboard': [[self.button(row, 'Назад', 'back'), self.button(row, 'Отменить', 'cancel')]]})
         db.execute("INSERT INTO inquiry_prompts(token,job_id,quote_id,actor_id,chat_id,kind,data,expires_at) VALUES(?,?,?,?,?,?,?,?)",
                    (token, job, qid, row['chat_id'], row['chat_id'], 'contact_details',
@@ -156,7 +157,7 @@ class SimpleBooking:
         data = json.loads(prompt['data'])
         if v.get('client_name') and v.get('client_phone'):
             data['snapshot'].update(client_name=v['client_name'], client_phone=v['client_phone'])
-            self.i.confirm_contacts(db, ctx, prompt, data)
+            self.i.confirm_contacts(db, ctx, prompt, data, reuse_pending_job=True)
 
     def widget_guard(self, db, ctx, chat):
         row = self.current(db, chat)
@@ -198,6 +199,8 @@ class SimpleBooking:
         elif action == 'review':
             row['step'] = 'contact'
         elif action == 'back':
+            if row['step'] == 'category':
+                return 'Вы уже на первом шаге.'
             prompt = db.execute("SELECT data FROM inquiry_prompts WHERE actor_id=? AND kind='contact_confirm' AND result_id IS NULL AND expires_at>? ORDER BY rowid DESC LIMIT 1", (chat, ctx[2])).fetchone()
             if prompt:
                 snap = json.loads(prompt['data'])['snapshot']
@@ -212,15 +215,8 @@ class SimpleBooking:
                 row['step'] = next((s for s in self.steps(row['values'])[1:-1] if s not in row['values']), 'contact')
             else:
                 row['step'] = self.steps(row['values'])[1]
-        elif action in ('today', 'tomorrow') and row['step'] in ('bath_day', 'cottage_day'):
-            day = datetime.fromtimestamp(ctx[2], self.i.quotes.timezone).date() + timedelta(days=action == 'tomorrow')
-            return self.answer(db, ctx, row, day.isoformat())
-        elif action == 'date' and row['step'] in ('bath_day', 'cottage_day'):
-            pass
         elif action == 'skip' and row['step'] == 'note':
             return self.answer(db, ctx, row, '')
-        elif action.startswith('value') and row['step'] in ('hours', 'guests'):
-            return self.answer(db, ctx, row, action[5:])
         else:
             return 'Действие недоступно.'
         self.save(db, row)
@@ -237,7 +233,6 @@ class SimpleBooking:
         row = self.load(row)
         if not message.get('text', '').strip():
             self.i.message(db, ctx, chat['id'], 'Ответьте текстом или используйте кнопки ниже.')
-            self.render(db, ctx, row)
             return True
         self.answer(db, ctx, row, message.get('text', '').strip())
         return True
@@ -248,6 +243,8 @@ class SimpleBooking:
         now = datetime.fromtimestamp(ctx[2], self.i.quotes.timezone)
         try:
             if step in ('bath_day', 'cottage_day'):
+                if not re.fullmatch(r'[0-9]{2}\.[0-9]{2}\.[0-9]{4}', text):
+                    raise ValueError('Введите дату в формате ДД.ММ.ГГГГ, например 21.11.2026.')
                 value = parse_day(text.lower(), now.date(), self.i.quotes.catalog['proposed_design_defaults']['date_horizon_days']).isoformat()
             elif step == 'time':
                 if not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', text):
@@ -256,9 +253,11 @@ class SimpleBooking:
                     raise ValueError('Желаемое время уже прошло. Вернитесь назад и выберите другую дату.')
                 value = text
             elif step in ('hours', 'guests', 'nights', 'party'):
-                low, high = {'hours': (3, 8), 'guests': (2, 8), 'nights': (1, 30), 'party': (1, 99)}[step]
-                if not re.fullmatch(r'\d{1,3}', text) or not low <= int(text) <= high:
-                    raise ValueError(f'Введите целое число от {low} до {high}.')
+                low, high = {'hours': (3, 999999), 'guests': (1, 999999), 'nights': (1, 30), 'party': (1, 999999)}[step]
+                if not re.fullmatch(r'[0-9]{1,6}', text) or not low <= int(text) <= high:
+                    if step == 'nights':
+                        raise ValueError('Введите целое число от 1 до 30.')
+                    raise ValueError(f'Введите целое число от {low}, не более 6 цифр.')
                 value = int(text)
             elif step == 'note':
                 if len(text) > 1000:
@@ -268,7 +267,6 @@ class SimpleBooking:
                 raise ValueError('Выберите действие кнопкой ниже.')
         except ValueError as error:
             self.i.message(db, ctx, row['chat_id'], str(error))
-            self.render(db, ctx, row)
             return ''
         v[step] = value
         if v.pop('editing', False):

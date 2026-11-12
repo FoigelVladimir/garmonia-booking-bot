@@ -451,7 +451,7 @@ class Inquiries:
             self.message(db, ctx, chat, feedback, row["quote_id"])
         return True
 
-    def confirm_contacts(self, db, ctx, prompt, data):
+    def confirm_contacts(self, db, ctx, prompt, data, *, reuse_pending_job=False):
         chat = prompt["chat_id"]
         active = self.active_rows(db, chat, ctx[2])
         previous = next((row for row in active if row["quote_id"] == prompt["quote_id"]), None)
@@ -482,7 +482,12 @@ class Inquiries:
                             [dialog.button(row, 'Назад', 'back'), dialog.button(row, 'Отменить', 'cancel')]]
         if active:
             buttons.extend(my_requests_markup(len(active))["inline_keyboard"])
-        job_id = self.message(db, ctx, chat, text, prompt["quote_id"], {"inline_keyboard": buttons})
+        if reuse_pending_job:
+            job_id = prompt['job_id']
+            db.execute("UPDATE delivery_jobs SET payload=? WHERE id=? AND status='ready' AND released=0",
+                       (encode({'chat_id': chat, 'text': text, 'reply_markup': {'inline_keyboard': buttons}}), job_id))
+        else:
+            job_id = self.message(db, ctx, chat, text, prompt["quote_id"], {"inline_keyboard": buttons})
         db.execute("UPDATE inquiry_prompts SET token=?,kind='contact_confirm',job_id=?,data=? WHERE token=?",
                    (token, job_id, encode(data), prompt["token"]))
 
