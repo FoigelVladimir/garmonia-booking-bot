@@ -25,7 +25,7 @@ class QuoteHandlers:
             return outbound
         queue(db, ctx[0], ctx[1], "sendMessage", {
             "chat_id": chat, "text": WELCOME_MESSAGE, "reply_markup": {"remove_keyboard": True},
-            "entities": [{"type": "bold", "offset": 0, "length": len(WELCOME_TITLE)}],
+            "entities": [{"type": "bold", "offset": 0, "length": len(WELCOME_TITLE.encode("utf-16-le")) // 2}],
         }, None)
         _, token = outbound
         source = db.execute("SELECT * FROM sessions WHERE token=?", (token,)).fetchone()

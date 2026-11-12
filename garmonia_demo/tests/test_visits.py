@@ -253,7 +253,7 @@ class VisitTests(unittest.TestCase):
         with self.repo.connect() as db:
             job = db.execute("SELECT payload FROM delivery_jobs WHERE method='sendMessage' ORDER BY id DESC LIMIT 1").fetchone()
             payload = json.loads(job[0])
-            self.assertTrue(payload["text"].startswith("🌿 Правила отдыха «Гармония»\n\n"))
+            self.assertTrue(payload["text"].startswith("📋 Правила отдыха «Гармония»\n\n"))
             self.assertEqual(payload["reply_markup"]["inline_keyboard"][0][0]["text"], "Вернуться к виджету")
             callback = payload["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
             self.assertEqual(db.execute("SELECT count(*) FROM quote_revisions").fetchone()[0], 0)
@@ -318,7 +318,7 @@ class VisitTests(unittest.TestCase):
         with self.repo.write() as db:
             job = db.execute("SELECT payload FROM delivery_jobs WHERE method='sendMessage' ORDER BY id DESC LIMIT 1").fetchone()
             payload = json.loads(job[0])
-            self.assertIn("Оставьте комментарий или задайте вопрос к заявке", payload["text"])
+            self.assertIn("💬 Оставьте комментарий или пожелание к заявке", payload["text"])
             self.assertEqual(payload["reply_markup"]["inline_keyboard"][0][0]["text"], "Пропустить")
             cb_data = payload["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
 

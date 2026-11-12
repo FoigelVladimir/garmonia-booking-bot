@@ -278,7 +278,7 @@ class Inquiries:
         data = json.loads(prompt["data"])
         data["snapshot"] = snapshot
         prompt_text = (
-            "Укажите одним сообщением ваше Имя и номер телефона для закрепления брони "
+            "📞 Укажите одним сообщением ваше Имя и номер телефона "
             "(например: Иван +79991234567):"
         )
         job_id = queue(db, ctx[0], ctx[1], "sendMessage", {
@@ -577,8 +577,8 @@ class Inquiries:
                        (inquiry_id, job, action_key))
 
             client_text = (
-                f"Заявка №{inquiry_id} принята! Администратор уже получил ваш расчёт "
-                f"и свяжется с вами по номеру {clean_phone} для подтверждения бронирования."
+                f"✅ Заявка №{inquiry_id} принята! Администратор уже получил ваш расчёт "
+                f"и свяжется с вами по номеру {clean_phone}."
             )
             self.message(db, ctx, chat, client_text, quote_id)
 
@@ -864,7 +864,7 @@ class Inquiries:
             prompt_row = None
         if not prompt_row:
             token = secrets.token_urlsafe(12)
-            prompt_text = "Оставьте комментарий или задайте вопрос к заявке (или нажмите «Пропустить»):"
+            prompt_text = "💬 Оставьте комментарий или пожелание к заявке (или нажмите «Пропустить»):"
             markup = {"inline_keyboard": [[{"text": "Пропустить", "callback_data": f"i:{token}:skip_comment"}]]}
             if snapshot.get("is_fallback"):
                 prompt_text, markup = FALLBACK_COMMENT, None
@@ -944,24 +944,27 @@ class Inquiries:
         cottage = snapshot.get("cottage")
         price = snapshot["price"]
         lines = []
+
+        def icon(value):
+            return "" if compact else value + " "
         if "cottage" not in price["reasons"]:
             _, guests, tub, treatment, recipients = snapshot["selection"]
             base, extra, tub_price, steam_price = price["lines"]
             hours = snapshot.get("hours", 3)
-            lines.append(f"♨️ Баня · {date_label(snapshot)} · {guests} чел. · {hours} ч")
+            lines.append(f"{icon('🧖‍♂️')}Баня · {date_label(snapshot)} · {guests} чел. · {hours} ч")
             if base is not None:
                 lines.append(f"Аренда: {rubles(base)}")
             if extra:
                 lines.append(f"Доплата за {guests - 5} гост.: {rubles(extra)}")
             if tub and tub_price is not None:
-                lines.append(f"Чан «{TUBS[tub]}» · {hours} ч: {rubles(tub_price)}")
+                lines.append(f"{icon('🔥')}Банный чан: «{TUBS[tub]}» · {hours} ч: {rubles(tub_price)}")
             if treatment:
                 steam_cost = rubles(steam_price) if steam_price is not None else ""
                 cost_suffix = f" · {steam_cost}" if steam_cost else ""
-                lines.append(f"«{TREATMENTS[treatment]}» · участников: {recipients}{cost_suffix}")
+                lines.append(f"{icon('🌿')}Парение: «{TREATMENTS[treatment]}» · участников: {recipients}{cost_suffix}")
         if cottage:
             day = date.fromisoformat(cottage["day"])
-            lines.append(f"🏡 Коттедж · {day:%d.%m.%Y} · {cottage['guests']} чел. · {cottage['nights']} ноч.")
+            lines.append(f"{icon('🏡')}Коттедж · {day:%d.%m.%Y} · {cottage['guests']} чел. · {cottage['nights']} ноч.")
             rent = cottage.get("rent")
             if rent is not None:
                 lines.append(f"Проживание: {rubles(rent)}")
@@ -977,19 +980,20 @@ class Inquiries:
             percent = f" {discount['percent']}%" if "percent" in discount else ""
             amount_text = "" if value is None or discount.get("status") == "declined" else f" (−{rubles(value)})"
             status_text = f" · {states[discount['status']]}" if "status" in discount and discount["status"] != "pending" else ""
-            lines.append(f"{discount['label']}{percent}{amount_text}{status_text}")
+            lines.append(f"{icon('🎁')}{discount['label']}{percent}{amount_text}{status_text}")
             if discount.get("document") and not compact:
                 lines.append("Предъявление документа согласует менеджер.")
         if discount := snapshot.get("discount_percent"):
-            lines.append(f"Скидка на баню {discount}% при проживании.")
+            lines.append(f"{icon('🎁')}Скидка на баню {discount}% при проживании.")
         known, _ = visit_totals(snapshot)
-        lines.append(f"Предварительный итог: {rubles(known)}")
+        lines.append(f"{icon('💰')}Предварительный итог: {rubles(known)}")
         if not compact:
             if "cottage" not in price["reasons"]:
-                lines.append("Предоплата за баню: 3 000 ₽")
+                lines.append("💳 Предоплата за баню: 3 000 ₽")
             if cottage:
                 deposits = cottage.get("deposit", 2000000) + (cottage["dog_deposit"] if cottage["flags"] & 1 else 0)
-                lines.append(f"Коттедж: предоплата 30% · возвратный залог {rubles(deposits)}")
+                lines.append("💳 Предоплата за коттедж: 30%"
+                             f"\n🛡 Возвратный залог: {rubles(deposits)}")
         lines.append("Расчёт является предварительным. После отправки заявка будет дополнительно уточняться у менеджера.")
         return "\n".join(lines)
 

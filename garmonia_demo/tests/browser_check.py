@@ -264,15 +264,15 @@ def main():
             h = Harness(td)
             page = page_for(h)
             for selector, property_name, expected in (
-                ('body', 'background-color', 'rgb(243, 240, 232)'),
-                ('#rulesBtn', 'background-color', 'rgb(216, 232, 224)'),
-                ('#p .j', 'background-color', 'rgb(234, 242, 237)'),
-                ('#p .j', 'border-top-color', 'rgb(200, 221, 209)'),
-                ('#m', 'background-color', 'rgb(219, 232, 225)'),
-                ('#apply', 'background-color', 'rgb(29, 63, 47)'),
+                ('body', 'background-color', 'rgb(244, 241, 234)'),
+                ('#rulesBtn', 'background-color', 'rgb(220, 235, 227)'),
+                ('#p .j', 'background-color', 'rgb(250, 247, 240)'),
+                ('#p .j', 'border-top-color', 'rgb(220, 212, 196)'),
+                ('#m', 'background-color', 'rgb(234, 228, 216)'),
+                ('#apply', 'background-color', 'rgb(31, 61, 47)'),
                 ('#t', 'font-size', '30px'),
-                ('#i', 'background-color', 'rgb(212, 231, 221)'),
-                ('.b button:first-of-type', 'background-color', 'rgb(212, 230, 220)'),
+                ('#i', 'background-color', 'rgb(220, 235, 227)'),
+                ('.b button:first-of-type', 'background-color', 'rgb(216, 232, 224)'),
                 ('.b b', 'background-color', 'rgba(0, 0, 0, 0)'),
             ):
                 expect(page.locator(selector).first).to_have_css(property_name, expected)
@@ -287,7 +287,7 @@ def main():
             assert birthday.evaluate('e => e.offsetTop - (e.previousElementSibling.offsetTop + e.previousElementSibling.offsetHeight)') == 10
             birthday.click()
             expect(birthday.locator('b')).to_have_text('✓ Применено · −15%')
-            expect(birthday).to_have_css('border-top-color', 'rgb(37, 88, 66)')
+            expect(birthday).to_have_css('border-top-color', 'rgb(184, 93, 67)')
             birthday.click()
             expect(birthday.locator('b')).to_have_text('Выбрать · −15%')
             for action, mode in (('m1', 2), ('m0', 1), ('m0', 2), ('m1', 0)):
@@ -297,17 +297,20 @@ def main():
             click(page, 'p1'); click(page, 'k1')
             expect(page.locator('.pl')).to_have_text('Самостоятельное парение без пармейстера · 0 ₽')
             click(page, 'r1')
+            for prop, value in (('font-size', '14.5px'), ('margin-top', '12px'), ('margin-bottom', '12px')):
+                expect(page.locator('.pl')).to_have_css(prop, value)
+            expect(page.locator('.pl + .b')).to_have_css('font-size', '15px')
             expect(page.locator('.pl')).to_have_text('Прогрев дубовыми вениками (15 мин) · 3 500 ₽ за гостя')
             fits(page)
             click(page, 'k0'); click(page, 't2')
-            expect(page.locator('[data-a=t2]')).to_have_css('background-color', 'rgb(207, 228, 216)')
+            expect(page.locator('[data-a=t2]')).to_have_css('background-color', 'rgb(251, 249, 245)')
             # A server push of a different draft must not destroy the local tub choice.
             push = h.state(); push['u'] += 1
             page.evaluate('(n)=>{TelegramWidget.chatData=JSON.stringify(n);TelegramWidget.changed()}', push)
             expect(page.locator('[data-a=t2]')).to_have_class('h')
             expect(page.locator('[data-a=keep]')).to_be_visible()
             click(page, 'keep'); click(page, 'p2')
-            expect(page.locator('#p [data-a=p0]')).to_have_css('background-color', 'rgb(219, 232, 225)')
+            expect(page.locator('#p [data-a=p0]')).to_have_css('background-color', 'rgb(234, 228, 216)')
             expect(page.locator('.e').first).to_have_css('font-size', '15px')
             expect(page.locator('.e').first).to_have_css('padding-top', '8px')
             expect(page.locator('.e').last).to_have_css('font-size', '17px')

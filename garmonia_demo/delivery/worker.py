@@ -205,8 +205,8 @@ class Worker:
                                        (inquiry_id,)).rowcount
                 if delivered:
                     phone = payload["row"][4].removeprefix("'")
-                    text = (f"Заявка №{inquiry_id} принята! Администратор уже получил ваш расчёт "
-                            f"и свяжется с вами по номеру {phone} для подтверждения бронирования.")
+                    text = (f"✅ Заявка №{inquiry_id} принята! Администратор уже получил ваш расчёт "
+                            f"и свяжется с вами по номеру {phone}.")
                     notice = queue(db, job["epoch"], job["update_id"], "sendMessage",
                                    {"chat_id": job["owner_id"], "text": text,
                                     "reply_markup": my_requests_markup(

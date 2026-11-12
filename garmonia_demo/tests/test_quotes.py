@@ -32,7 +32,7 @@ class QuoteTests(unittest.TestCase):
             self.assertIn("Взрослых: 6", screen["text"])
             self.bind(db, token, 4)
             _, (share, _) = self.quotes.action(db, 42, 4, token, "share", self.now + 1000)
-            self.assertIn("Гармония · стоимость визита", share["text"])
+            self.assertTrue(share["text"].startswith("🌿 Гармония · расчёт №"))
             self.assertIn("9 000 ₽", share["text"])
 
     def test_auth_replay_and_stale_cross_message_save(self):

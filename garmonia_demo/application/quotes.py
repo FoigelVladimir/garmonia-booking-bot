@@ -100,11 +100,11 @@ class Quotes:
         if preview["tot"] is None:
             total_text = "\nПолную стоимость уточнит администратор."
         else:
-            total_text = (f"\nПримерно {rubles(preview['tot'])} за компанию"
+            total_text = (f"\n💰 Предварительный итог: {rubles(preview['tot'])} за компанию"
                           f" · ≈ {preview['pp']} ₽ на человека")
         text = (
-            f"Баня на 3 часа · {PROFILES[profile]}\nВзрослых: {guests}\n"
-            f"Чан: {TUBS[tub]}\nПроцедура: {TREATMENTS[treatment]}"
+            f"🧖‍♂️ Баня на 3 часа · {PROFILES[profile]}\nВзрослых: {guests}\n"
+            f"🔥 Банный чан: {TUBS[tub]}\n🌿 Парение: {TREATMENTS[treatment]}"
             + (f" × {recipients}" if treatment else "")
             + total_text + f"\n\n{self.catalog['label']}"
         )
@@ -114,6 +114,7 @@ class Quotes:
             [("Сохранить расчёт", "save")],
         ]
         if revision is not None:
+            text = f"🌿 Гармония · расчёт №{quote_id}, версия {revision}\n{text}"
             rows.append([("Текст для друзей", "share")])
             if self.has_full_visit(db, quote_id, revision):
                 text = self.share(db, quote_id, revision)
@@ -192,7 +193,7 @@ class Quotes:
             return "Расчёт уже изменился. Откройте /start.", None
         if action == "save":
             next_revision = self.save(db, quote_id, revision, selection, now)
-            result = "Расчёт сохранён."
+            result = "✅ Расчёт сохранён."
             db.execute("INSERT INTO operations VALUES(?,?,?)", (token, action, encode(result)))
             return result, self.screen(db, chat, quote_id, next_revision, selection, now)
 
@@ -221,7 +222,7 @@ class Quotes:
             from garmonia_demo.application.inquiries import Inquiries
             saved = json.loads(row["visit_draft"])
             snapshot = saved["snapshot"]
-            return (f"Гармония · расчёт №{quote_id}, версия {revision}\n"
+            return (f"🌿 Гармония · расчёт №{quote_id}, версия {revision}\n"
                     + Inquiries.visit_summary(snapshot)
                     + Inquiries.share_guest_cost(snapshot)
                     + f"\n{self.catalog['label']}")
@@ -234,23 +235,23 @@ class Quotes:
             start = datetime.fromisoformat(visit_start)
             visit = f"Желаемое время: {local_time_label(start, '%d.%m.%Y в %H:%M')}"
         if "cottage" in price["reasons"]:
-            return (f"Гармония · коттедж\nЗапрос условий №{quote_id} · "
+            return (f"🌿 Гармония · расчёт №{quote_id}\n🏡 Коттедж · "
                     f"{created_label}\n{visit}\n"
                     "Стоимость и доступность уточнит администратор.")
         lines = [
-            "Гармония · стоимость визита",
-            f"{visit}\n{PROFILES[profile]} · 3 часа · {guests} взрослых",
+            f"🌿 Гармония · расчёт №{quote_id}",
+            f"🧖‍♂️ Баня · {visit}\n{PROFILES[profile]} · 3 часа · {guests} взрослых",
         ]
         if price["lines"][0] is not None:
             lines.append(f"Базовое посещение: {rubles(price['lines'][0])}")
         if price["lines"][1]:
             lines.append(f"Дополнительные гости: {rubles(price['lines'][1])}")
         if tub and price["lines"][2] is not None:
-            lines.append(f"Чан «{TUBS[tub]}»: {rubles(price['lines'][2])}")
+            lines.append(f"🔥 Банный чан: «{TUBS[tub]}»: {rubles(price['lines'][2])}")
         if treatment:
-            lines.append(f"Парение «{TREATMENTS[treatment]}», участников: {recipients}")
+            lines.append(f"🌿 Парение: «{TREATMENTS[treatment]}», участников: {recipients}")
         lines.extend([
-            (f"Итого {rubles(price['tot'])} · ≈ {price['pp']} ₽ на человека"
+            (f"💰 Предварительный итог: {rubles(price['tot'])} · ≈ {price['pp']} ₽ на человека"
              if price["tot"] is not None else "Полную стоимость уточнит администратор."),
             self.catalog["label"],
         ])

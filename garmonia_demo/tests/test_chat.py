@@ -141,12 +141,12 @@ class ChatWidgetTests(unittest.TestCase):
             self.assertEqual([method for method, _ in calls], ["sendMessage", "sendWidget"] * 2)
             for _, welcome in calls[::2]:
                 self.assertEqual(welcome["text"], (
-                    "Гармония · баня и коттедж\n"
-                    "Соберите свой визит в конструкторе ниже — выберите дату, часы и дополнения, "
-                    "чтобы сразу увидеть расчёт стоимости и отправить заявку."
+                    "🌲 Гармония · баня и коттедж\n"
+                    "🧖‍♂️ Баня и 🏡 коттедж. Выберите дату, часы и дополнения в конструкторе ниже, "
+                    "чтобы увидеть расчёт стоимости и отправить заявку. ✨"
                 ))
                 self.assertEqual(welcome["entities"], [
-                    {"type": "bold", "offset": 0, "length": len("Гармония · баня и коттедж")},
+                    {"type": "bold", "offset": 0, "length": len("🌲 Гармония · баня и коттедж".encode("utf-16-le")) // 2},
                 ])
                 self.assertEqual(welcome["reply_markup"], {"remove_keyboard": True})
 

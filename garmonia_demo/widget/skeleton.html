@@ -1,6 +1,6 @@
 <!doctype html><html lang=ru><style>
 *{box-sizing:border-box}
-body{--s:#dbe8e1;--g:#255842;--b:#c8ddd1;--e:#1d3f2f;margin:0;font:14px/20px ui-rounded,system-ui;color:#162e23;background:#f3f0e8}
+body{--s:#eae4d8;--g:#255842;--b:#dcd4c4;--e:#1f3d2f;--t:#b85d43;margin:0;font:14px/20px ui-rounded,system-ui;color:#162e23;background:#f4f1ea}
 main{height:588px;padding:8px;display:flex;flex-direction:column;gap:4px}
 #p{flex:1}
 .a,header,nav,#h,[data-a=z1],.e{display:flex;align-items:center;gap:4px;justify-content:space-between}
@@ -9,40 +9,40 @@ button{padding:6px 8px;font:inherit;color:var(--e);font-weight:600}
 body,button{font-variant-numeric:tabular-nums}
 :disabled{opacity:.5}
 small{display:block;color:#385c4b;font-size:12px;line-height:15px}
-button.h{background:#cfe4d8;border-color:var(--g)}
-#rulesBtn{background:#d8e8e0;font-size:12px}
-.j,.f{background:#eaf2ed;padding:4px 8px}
+button.h{background:#fbf9f5;border:1.5px solid var(--t)}
+header{font-size:12px}
+.j,.f{background:#faf7f0;padding:4px 8px}
 nav{padding:4px}
 .a button,nav button{flex:1}
 nav button{padding:6px 2px;background:none;border-color:transparent}
-#m .h,[data-a^=k].h{background:#eef6f2;border:1.5px solid var(--g)}
+#m .h{background:white;border:1.5px solid var(--g)}
 #s,#q{padding:0;background:none;border:0;font-size:12px}
-#s button{border:0;border-bottom:2.5px solid var(--s);border-radius:0;background:none}
-#s .h{border-color:var(--g)}
+#s button{border:0;border-bottom:2px solid var(--s);border-radius:0;background:none}
+#s .h{border-color:var(--t)}
 #q span{flex:1}
 #p nav{margin-bottom:8px}
 #q button{display:inline-flex;align-items:center;justify-content:center;flex:none;white-space:nowrap;min-width:72px;padding:5px 14px;line-height:1.25;border-radius:99px;background:#e3ede7}
 #q .h{background:var(--g);color:white}
 #h{height:56px}
 #t{font-size:30px;white-space:nowrap;font-weight:800}
-#i,.av{padding:4px 8px;border:1px solid var(--b);border-radius:8px;background:#d4e7dd;color:var(--e);font-weight:600}
+#rulesBtn,#i,.av{border:1px solid #b8d4c6;background:#dcebe3;color:#1b4332}
+#i,.av{padding:4px 8px;border-radius:8px;font-weight:600}
 .av{margin-top:8px;padding:6px 10px;font-size:13.5px}
-.b{display:grid;grid-template-columns:minmax(0,1fr) 30px 96px 30px;align-items:center;justify-items:center;padding:3px 0}
-.b span{justify-self:start}
+.b{display:grid;grid-template-columns:minmax(0,1fr) 30px 96px 30px;align-items:center;padding:3px 0}
+.b b{justify-self:center}
 .b+.b,.e+.e{border-top:1px solid var(--b)}
-.b button{width:30px;height:30px;padding:0;border-radius:8px;background:#d4e6dc;font-weight:700}
+.b button{width:30px;height:30px;padding:0;border-radius:8px;background:#d8e8e0;font-weight:700}
 .c{display:grid;grid-template-columns:1fr 1fr;gap:4px}
-.c button,.r button{background:#e0ece5}
-.c .h,.r .h{background:#cfe4d8;border:2px solid var(--g)}
+.pl{margin:12px 0;font-size:14.5px;line-height:1.4;color:#2b3830}
+.pl,.pl+.b,.pl+.b b{font-weight:500}.pl+.b{font-size:15px}
 .e{font-size:15px;line-height:1.45;font-weight:500;padding:8px 0}
 .x .e{line-height:16px;padding:0}
 .x .av{margin-top:4px}
 .e b{white-space:nowrap}
 .j .e:last-of-type{font-size:17px;font-weight:700;color:var(--e);padding-top:10px}
 .f{padding:8px;white-space:pre-line}
-[data-a=z1]{width:100%;margin-top:10px;background:#e1ece6}
+[data-a=z1]{width:100%;margin-top:10px}
 [data-a=z1] b{font-size:12px;white-space:nowrap}
-[data-a=z1].h{background:#cfe4d8;border:1.5px solid var(--g)}
 #apply{height:46px;background:var(--e);color:white;border:0;font-size:15px;font-weight:700}
 #n:empty,#e:empty,#h[hidden]{display:none}
 </style><main>
@@ -95,7 +95,7 @@ if(page===0)body+='<div class=j>'+(stay?row(L[7],date(d[7]),7)+row(L[8],d[9],9)+
 if(page===1){if(stay)body+='<div class=c>'+L.slice(15,18).map((s,i)=>button(s,'f'+i,d[10]>>i&1)).join('')+'</div>';
 else{body+='<nav>'+choose(L.slice(18,20),'k',addonTab)+'</nav>';
 if(!addonTab)body+='<div class=c>'+C.t.map((x,i)=>button('<b>'+x[0]+'</b><small>'+money(P[2][i])+' '+x[1]+'</small>','t'+i,d[4]===i)).join('')+'</div>';
-else{body+='<div class="a r">'+choose(C.r.map(x=>x[0]),'r',d[5])+'</div><small class=pl>'+C.r[d[5]][1]+' · '+money(P[3][d[5]])+(d[5]?C.x[6]:'')+'</small>';if(d[5])body+=row(L[20],d[6],6);}}}
+else{body+='<div class=a>'+choose(C.r.map(x=>x[0]),'r',d[5])+'</div><small class=pl>'+C.r[d[5]][1]+' · '+money(P[3][d[5]])+(d[5]?C.x[6]:'')+'</small>';if(d[5])body+=row(L[20],d[6],6);}}}
 if(page===2){if(sent){body='<h2>'+U[4]+sent+'</h2><p>'+L[33]+'</p>';}
 else if(review){body='<div class=f></div>';if(!contact)extra=button(L[22],'back');}
 else{const line=([a,b])=>'<div class=e>'+a+'<b>'+money(b)+'</b></div>';
