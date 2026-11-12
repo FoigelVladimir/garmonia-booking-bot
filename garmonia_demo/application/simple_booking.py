@@ -14,9 +14,14 @@ LABELS = {
     'cottage_day': 'Введите желаемую дату заезда в формате ДД.ММ.ГГГГ. Например: 21.11.2026.',
     'nights': 'На сколько ночей нужен коттедж? От 1 до 30.',
     'party': 'Сколько гостей будет в коттедже? Напишите число. Тариф на сайте рассчитан на 10 гостей с доплатой за дополнительных; вместимость подтвердит администратор.',
-    'note': 'Хотите чан, парение или другие дополнения? Напишите пожелания (до 1 000 символов) или пропустите.',
 }
 CATEGORIES = ('Только баня', 'Только коттедж', 'Баня и коттедж')
+CONTACT_PROMPT = (
+    'При записи без виджета все дополнительные услуги (банный чан, программы парения и детали размещения) '
+    'согласовываются напрямую с менеджером.\n\n'
+    'Напишите одним сообщением ваше Имя и номер телефона (например: Иван +79991234567), '
+    'чтобы мы передали заявку менеджеру для уточнения деталей:'
+)
 
 
 def summary(values):
@@ -30,8 +35,9 @@ def summary(values):
         checkout = date.fromisoformat(values['cottage_day']) + timedelta(days=values['nights'])
         lines += [f"Коттедж: заезд {values['cottage_day']}, выезд {checkout.isoformat()}",
                   f"Ночей: {values['nights']}, гостей: {values['party']}"]
-    lines += [f"Пожелания: {values.get('note') or 'Нет'}",
-              'Даты и время желаемые. Стоимость и свободное время подтвердит администратор.']
+    if note := values.get('note'):
+        lines.append(f'Пожелания: {note}')
+    lines.append('Даты и время желаемые. Стоимость и свободное время подтвердит администратор.')
     return '\n'.join(lines)
 
 
@@ -51,6 +57,8 @@ class SimpleBooking:
 
     def load(self, row):
         row['values'] = json.loads(row['data'])
+        if row['step'] == 'note':
+            row['step'] = 'contact'
         return row
 
     def button(self, row, text, action):
@@ -81,7 +89,7 @@ class SimpleBooking:
     def steps(self, values):
         mode = values.get('mode', 0)
         return ['category'] + (['bath_day', 'time', 'hours', 'guests'] if mode != 1 else []) + (
-            ['cottage_day', 'nights', 'party'] if mode else []) + ['note', 'contact']
+            ['cottage_day', 'nights', 'party'] if mode else []) + ['contact']
 
     def render(self, db, ctx, row):
         step, v = row['step'], row['values']
@@ -94,8 +102,6 @@ class SimpleBooking:
             choices = [(label, 'mode' + str(n)) for n, label in enumerate(CATEGORIES)]
         elif step in ('bath_day', 'cottage_day'):
             text += '\nЭто желаемая дата, а не подтверждение наличия мест.'
-        elif step == 'note':
-            choices = [('Пропустить', 'skip')]
         elif step == 'party':
             checkout = date.fromisoformat(v['cottage_day']) + timedelta(days=v['nights'])
             text += f'\nЖелаемый выезд: {checkout.isoformat()}. Заезд с 16:00, выезд до 12:00.'
@@ -142,14 +148,14 @@ class SimpleBooking:
         head = db.execute('SELECT current_revision FROM quotes WHERE id=?', (qid,)).fetchone()[0]
         price = manual_estimate([None] * 4, ['fallback'])
         revision = self.i.quotes.save(db, qid, head, DEFAULT_SELECTION, ctx[2], price)
+        v.pop('note', None)
         snapshot = {'mode': v['mode'], 'is_fallback': True, 'simple_visit': dict(v),
-                    'price': price, 'note': v.get('note', '')}
+                    'price': price, 'note': ''}
         self.save(db, row)
         token = secrets.token_urlsafe(12)
         text = (summary(v) + f"\nИмя: {v['client_name']}\nТелефон: {v['client_phone']}" if v.get('client_name') and v.get('client_phone')
-                else 'Напишите имя и телефон одним сообщением. Например: Анна +79991234567.')
-        job = self.i.message(db, ctx, row['chat_id'], text, qid,
-                            {'inline_keyboard': [[self.button(row, 'Назад', 'back'), self.button(row, 'Отменить', 'cancel')]]})
+                else CONTACT_PROMPT)
+        job = self.i.message(db, ctx, row['chat_id'], text, qid, self.i.simple_navigation(db, row['chat_id']))
         db.execute("INSERT INTO inquiry_prompts(token,job_id,quote_id,actor_id,chat_id,kind,data,expires_at) VALUES(?,?,?,?,?,?,?,?)",
                    (token, job, qid, row['chat_id'], row['chat_id'], 'contact_details',
                     json.dumps({'revision': revision, 'snapshot': snapshot, 'prior': None}, ensure_ascii=False), ctx[2] + 86400))
@@ -173,8 +179,10 @@ class SimpleBooking:
         row = self.current(db, chat)
         if not row or len(parts) != 3 or parts[:2] != [row['token'], str(row['version'])]:
             return 'Кнопка устарела. Откройте /simple.'
-        row = self.load(row)
         action = parts[2]
+        if row['step'] == 'note' and action == 'skip':
+            action = 'resume'
+        row = self.load(row)
         if action in ('new',):
             self.new(db, ctx, chat)
             return ''
@@ -215,8 +223,6 @@ class SimpleBooking:
                 row['step'] = next((s for s in self.steps(row['values'])[1:-1] if s not in row['values']), 'contact')
             else:
                 row['step'] = self.steps(row['values'])[1]
-        elif action == 'skip' and row['step'] == 'note':
-            return self.answer(db, ctx, row, '')
         else:
             return 'Действие недоступно.'
         self.save(db, row)
@@ -230,6 +236,9 @@ class SimpleBooking:
         row = self.current(db, chat['id'])
         if not row or row['step'] == 'contact':
             return False
+        if row['step'] == 'note':
+            self.render(db, ctx, self.load(row))
+            return True
         row = self.load(row)
         if not message.get('text', '').strip():
             self.i.message(db, ctx, chat['id'], 'Ответьте текстом или используйте кнопки ниже.')
@@ -259,10 +268,6 @@ class SimpleBooking:
                         raise ValueError('Введите целое число от 1 до 30.')
                     raise ValueError(f'Введите целое число от {low}, не более 6 цифр.')
                 value = int(text)
-            elif step == 'note':
-                if len(text) > 1000:
-                    raise ValueError('Пожелания длиннее 1 000 символов. Сократите сообщение — текст не сохранён.')
-                value = text
             else:
                 raise ValueError('Выберите действие кнопкой ниже.')
         except ValueError as error:

@@ -75,6 +75,7 @@ def build_sheet_row(inquiry_id, created_at, snapshot, username=None, *, bath_adv
     note = safe_text(snapshot.get("note") or "Нет комментария")
     if visit := snapshot.get('simple_visit'):
         mode = visit['mode']
+        extras = 'Уточнить по пожеланиям' if snapshot.get('note') else 'Согласовать с менеджером'
         stay = 'Не выбран'
         if mode:
             checkout = date.fromisoformat(visit['cottage_day']) + timedelta(days=visit['nights'])
@@ -82,7 +83,7 @@ def build_sheet_row(inquiry_id, created_at, snapshot, username=None, *, bath_adv
         return [*identity, BOOKING_LABELS[mode],
                 f"{visit['bath_day']} в {visit['time']}" if mode != 1 else 'Не выбрана',
                 visit['hours'] if mode != 1 else '', visit['guests'] if mode != 1 else '',
-                'Уточнить по пожеланиям', 'Уточнить по пожеланиям', stay, 'Уточнить по пожеланиям',
+                extras, extras, stay, extras,
                 'Уточняет администратор', *(['Уточняет администратор'] * 3), note]
     if snapshot.get("is_fallback"):
         mode = snapshot["mode"]

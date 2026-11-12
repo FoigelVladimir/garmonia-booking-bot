@@ -63,7 +63,7 @@ class SimpleBookingTests(unittest.TestCase):
     def confirm_button(self):
         return self.messages()[-1]['reply_markup']['inline_keyboard'][0][0]['callback_data']
 
-    def fill(self, mode=2, note='Нужен чан'):
+    def fill(self, mode=2):
         self.update('/simple')
         self.click('mode' + str(mode))
         if mode != 1:
@@ -72,7 +72,21 @@ class SimpleBookingTests(unittest.TestCase):
         if mode:
             for text in ('20.11.2026', '3', '8'):
                 self.update(text)
-        self.update(note)
+        self.assertEqual(self.row()['step'], 'contact')
+        prompt = self.messages()[-1]
+        self.assertEqual(prompt['text'], (
+            'При записи без виджета все дополнительные услуги (банный чан, программы парения и детали размещения) '
+            'согласовываются напрямую с менеджером.\n\n'
+            'Напишите одним сообщением ваше Имя и номер телефона (например: Иван +79991234567), '
+            'чтобы мы передали заявку менеджеру для уточнения деталей:'
+        ))
+        self.assertEqual([[button['text'] for button in row] for row in prompt['reply_markup']['inline_keyboard']],
+                         [['Назад']])
+        with self.repo.connect() as db:
+            draft = db.execute("SELECT kind,data FROM inquiry_prompts WHERE result_id IS NULL "
+                               "AND expires_at>? ORDER BY rowid DESC LIMIT 1", (self.now,)).fetchone()
+        self.assertEqual(draft['kind'], 'contact_details')
+        self.assertEqual(json.loads(draft['data'])['snapshot']['note'], '')
         self.update('Анна +79991234567')
 
     def test_all_modes_confirm_once_structured_crm_and_status(self):
@@ -106,7 +120,8 @@ class SimpleBookingTests(unittest.TestCase):
                 row = self.crm.rows[-1]
                 self.assertEqual(len(row), 19)
                 self.assertEqual(row[15:18], ['Уточняет администратор'] * 3)
-                self.assertEqual(row[18], 'Нужен чан')
+                self.assertEqual(row[18], 'Нет комментария')
+                self.assertEqual([row[10], row[11], row[13]], ['Согласовать с менеджером'] * 3)
                 if mode != 1:
                     self.assertEqual(row[8:10], [4, 6])
                 self.crm.rows[-1][2] = CONFIRMED
@@ -138,13 +153,35 @@ class SimpleBookingTests(unittest.TestCase):
         self.click('resume')
         self.assertEqual(self.row()['step'], 'hours')
         self.update('5'); self.update('6')
-        self.update('x' * 1001)
-        self.assertEqual(self.row()['step'], 'note')
-        self.click('skip')
+        self.assertEqual(self.row()['step'], 'contact')
+        self.click('back')
+        self.assertEqual(self.row()['step'], 'guests')
+        self.update('6')
         self.update('Без номера')
         self.assertNotIn('Подтвердите', self.messages()[-1]['text'])
         self.update('Анна +79991234567')
         self.assertIn('Телефон:', self.messages()[-1]['text'])
+
+    def test_legacy_wishes_step_resumes_at_contact(self):
+        for old_button in (True, False):
+            with self.subTest(old_button=old_button):
+                self.update('/simple')
+                if self.row()['step'] != 'category':
+                    self.click('new')
+                self.click('mode0')
+                for text in ('21.11.2026', '18:00', '4'):
+                    self.update(text)
+                values = json.loads(self.row()['data'])
+                values.update(guests=6, note='Старый черновик')
+                with self.repo.write() as db:
+                    db.execute("UPDATE simple_bookings SET step='note',data=? WHERE chat_id=42", (json.dumps(values),))
+                if old_button:
+                    self.click('skip')
+                else:
+                    self.update('Пожелания из старого приглашения')
+                self.assertEqual(self.row()['step'], 'contact')
+                self.assertIn('Напишите одним сообщением ваше Имя и номер телефона', self.messages()[-1]['text'])
+                self.assertNotIn('note', json.loads(self.row()['data']))
 
     def test_edit_preserves_contacts_and_invalidates_confirmation(self):
         self.fill()
@@ -211,7 +248,7 @@ class SimpleBookingTests(unittest.TestCase):
 
     def test_expired_time_cannot_be_submitted(self):
         self.update('/simple'); self.click('mode0'); self.update('12.11.2026')
-        for text in ('11:00', '3', '4', 'Без пожеланий', 'Анна +79991234567'):
+        for text in ('11:00', '3', '4', 'Анна +79991234567'):
             self.update(text)
         button = self.confirm_button()
         self.now += 2 * 3600
@@ -222,10 +259,10 @@ class SimpleBookingTests(unittest.TestCase):
 
     def test_maximum_values_and_cancelled_confirmation(self):
         self.update('/simple'); self.click('mode2'); self.update('13.11.2026')
-        for text in ('23:59', '8', '8', '20.11.2026', '30', '99', 'x' * 1000, 'Анна +79991234567'):
+        for text in ('23:59', '8', '8', '20.11.2026', '30', '99', 'Анна +79991234567'):
             self.update(text)
         card = self.messages()[-1]['text']
-        self.assertIn('x' * 1000, card)
+        self.assertNotIn('Пожелания', card)
         button = self.confirm_button()
         self.click('cancel')
         self.update(data=button)
@@ -273,7 +310,7 @@ class SimpleBookingTests(unittest.TestCase):
 
     def test_typed_hours_and_guests_above_old_demo_limits(self):
         self.update('/simple'); self.click('mode2')
-        for value in ('21.11.2026', '18:00', '12', '15', '20.11.2026', '2', '120', 'Нужен чан', 'Анна +79991234567'):
+        for value in ('21.11.2026', '18:00', '12', '15', '20.11.2026', '2', '120', 'Анна +79991234567'):
             self.update(value)
         self.assertIn('12 ч', self.messages()[-1]['text'])
         self.assertIn('больше рекомендованных 8', self.messages()[-1]['text'])

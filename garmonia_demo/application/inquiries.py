@@ -295,7 +295,7 @@ class Inquiries:
         from garmonia_demo.application.simple_booking import SimpleBooking
         dialog = SimpleBooking(self)
         row = dialog.current(db, chat)
-        return {'inline_keyboard': [[dialog.button(row, 'Назад', 'back'), dialog.button(row, 'Отменить', 'cancel')]]} if row else {'inline_keyboard': []}
+        return {'inline_keyboard': [[dialog.button(row, 'Назад', 'back')]]} if row else None
 
     @staticmethod
     def abort_contact_input(db, chat, now):
@@ -1329,7 +1329,11 @@ class Inquiries:
                 if choice == "edit_contact":
                     prompt_text = "Напишите одним сообщением ваше имя и номер телефона (например: Иван +79991234567):"
                     snapshot = json.loads(prompt['data'])['snapshot']
-                    markup = self.simple_navigation(db, chat_id) if snapshot.get('simple_visit') else None
+                    markup = None
+                    if snapshot.get('simple_visit'):
+                        from garmonia_demo.application.simple_booking import CONTACT_PROMPT
+                        prompt_text = CONTACT_PROMPT
+                        markup = self.simple_navigation(db, chat_id)
                     job_id = self.message(db, ctx, chat_id, prompt_text, prompt["quote_id"], markup)
                     db.execute("UPDATE inquiry_prompts SET kind='contact_details', job_id=? WHERE token=?",
                                (job_id, prompt["token"]))
