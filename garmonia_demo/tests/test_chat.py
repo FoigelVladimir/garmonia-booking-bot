@@ -140,10 +140,13 @@ class ChatWidgetTests(unittest.TestCase):
             self.assertEqual([method for method, _ in calls], ["sendMessage", "sendWidget"] * 2)
             for _, welcome in calls[::2]:
                 self.assertEqual(welcome["text"], (
-                    "🌲 Добро пожаловать в «Гармонию»!\n"
-                    "Соберите свой идеальный отдых в калькуляторе ниже — выберите дату, баню, чан или коттедж, "
-                    "чтобы сразу увидеть точную стоимость и оставить заявку 👇"
+                    "Гармония · баня и коттедж\n"
+                    "Соберите свой визит в конструкторе ниже — выберите дату, часы и дополнения, "
+                    "чтобы сразу увидеть расчёт стоимости и отправить заявку."
                 ))
+                self.assertEqual(welcome["entities"], [
+                    {"type": "bold", "offset": 0, "length": len("Гармония · баня и коттедж")},
+                ])
                 self.assertEqual(welcome["reply_markup"], {"remove_keyboard": True})
 
     def test_booking_review_and_submission_stay_in_widget(self):

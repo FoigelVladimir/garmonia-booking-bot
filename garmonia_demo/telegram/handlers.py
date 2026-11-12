@@ -3,7 +3,7 @@ import json
 from garmonia_demo.domain.pricing import BATH_RULES_TEXT
 from garmonia_demo.storage.repository import encode
 from garmonia_demo.telegram.entry import (
-    CALCULATE_BUTTON, FALLBACK_BUTTON, NEW_CALCULATION, REQUESTS_BUTTON, WELCOME_MESSAGE,
+    CALCULATE_BUTTON, FALLBACK_BUTTON, NEW_CALCULATION, REQUESTS_BUTTON, WELCOME_MESSAGE, WELCOME_TITLE,
 )
 from garmonia_demo.telegram.widget_adapter import queue
 
@@ -25,6 +25,7 @@ class QuoteHandlers:
             return outbound
         queue(db, ctx[0], ctx[1], "sendMessage", {
             "chat_id": chat, "text": WELCOME_MESSAGE, "reply_markup": {"remove_keyboard": True},
+            "entities": [{"type": "bold", "offset": 0, "length": len(WELCOME_TITLE)}],
         }, None)
         _, token = outbound
         source = db.execute("SELECT * FROM sessions WHERE token=?", (token,)).fetchone()

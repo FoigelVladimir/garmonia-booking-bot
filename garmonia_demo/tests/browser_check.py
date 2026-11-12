@@ -80,6 +80,7 @@ def main():
     maximum = [2, day('2026-11-14'), 45, 8, 3, 2, 8, day('2026-11-13'), 99, 30, 7, 1, 1, 8]
     errors = []
     request_bytes = {}
+    heights = []
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=os.environ.get("GARMONIA_CHROMIUM"))
 
@@ -100,17 +101,19 @@ def main():
 
         def fits(page):
             card = page.locator('main').bounding_box()
-            assert card and 0 < card['height'] <= 600, f"Unexpected widget bounds: {card}"
+            assert card and 0 < card['height'] <= 595, f"Unexpected widget bounds: {card}"
+            heights.append(card['height'])
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             box = page.locator('#apply').bounding_box()
             assert box and box['y'] + box['height'] <= card['y'] + card['height'], box
+            assert box['height'] == 46, box
             spacing = page.locator('#apply').evaluate("""button => {
                 let previous = button.previousElementSibling;
                 while (!previous.getClientRects().length) previous = previous.previousElementSibling;
                 const content = previous.id === 'p' ? previous.lastElementChild : previous;
                 return button.getBoundingClientRect().top - content.getBoundingClientRect().bottom;
             }""")
-            assert 12 <= spacing <= 14, f'Action spacing {spacing}px'
+            assert spacing == 10, f'Action spacing {spacing}px'
             # Footer position alone must not hide overflow inside the content area.
             overflow = page.locator('#p').evaluate('(e)=>e.scrollHeight-e.clientHeight')
             if overflow > 1:
@@ -127,7 +130,15 @@ def main():
                         draft[12] = 0 if mode == 0 else 1
                         h = Harness(td, draft)
                         page = page_for(h, width, theme, viewport_height)
+                        expect(page.locator('#s button')).to_have_text(['1. Визит', '2. Дополнения', '3. Расчёт'])
+                        total = page.locator('#t').bounding_box()
                         badge = page.locator('#i')
+                        assert badge.bounding_box()['x'] >= total['x'] + total['width']
+                        assert page.locator('#t').evaluate("""element => {
+                            const text = document.createRange();
+                            text.selectNodeContents(element);
+                            return text.getClientRects().length === 1 && element.scrollWidth <= element.clientWidth;
+                        }"""), 'Total must fit on a single line'
                         if mode == 2:
                             expect(badge).to_contain_text('баня (на 8)')
                             expect(badge).to_contain_text('дом (на 99)')
@@ -136,10 +147,19 @@ def main():
                         for step in (0, 1, 2):
                             click(page, 'p'+str(step)); fits(page)
                             if step == 0:
-                                controls = page.locator('.j .b').evaluate_all('rows=>rows.map(r=>[...r.children].slice(1).map(e=>e.getBoundingClientRect().x))')
-                                assert all(row == controls[0] for row in controls), controls
+                                controls = page.locator('.j .b').evaluate_all("""rows => rows.map(row =>
+                                    [...row.children].slice(1).map(element => {
+                                        const {x, width} = element.getBoundingClientRect();
+                                        return x + width / 2;
+                                    }))""")
+                                assert all(abs(a - b) < .1 for row in controls
+                                           for a, b in zip(row, controls[0])), controls
+                                if mode != 1:
+                                    expect(page.locator('[data-a=z1] b')).to_have_text('✓ Применено · −15%')
                             if step == 1 and mode != 1:
-                                click(page, 'k1'); fits(page); click(page, 'k0'); fits(page)
+                                click(page, 'k1')
+                                expect(page.locator('.pl')).to_have_text('Прогрев и парение с мёдом (20 мин) · 5 000 ₽ за гостя')
+                                fits(page); click(page, 'k0'); fits(page)
                             if mode == 2 and step < 2:
                                 click(page, 'c1'); fits(page); click(page, 'c0'); fits(page)
                         click(page, 'p2')
@@ -161,6 +181,7 @@ def main():
                         assert h.requests[-1].startswith('b5R')
                         reviewed = h.requests[-1]
                         expect(page.locator('#p')).to_contain_text('Предварительно:')
+                        expect(page.locator('#h')).to_be_hidden()
                         fits(page)
                         if width == 320 and theme == 'light' and mode == 2:
                             screenshot = Path(__file__).resolve().parents[1] / 'var' / 'ux-review.png'
@@ -191,11 +212,24 @@ def main():
             expect(page.locator('#t')).to_have_text('9 000 ₽')
             assert '1800' in ''.join(page.locator('#i').inner_text().split())
             fits(page)
+            birthday = page.locator('[data-a=z1]')
+            expect(birthday.locator('b')).to_have_text('Выбрать · −15%')
+            assert birthday.evaluate('e => e.offsetTop - (e.previousElementSibling.offsetTop + e.previousElementSibling.offsetHeight)') == 10
+            birthday.click()
+            expect(birthday.locator('b')).to_have_text('✓ Применено · −15%')
+            expect(birthday).to_have_css('border-top-color', 'rgb(230, 190, 138)')
+            birthday.click()
+            expect(birthday.locator('b')).to_have_text('Выбрать · −15%')
             for action, combined in (('m1', True), ('m0', False), ('m0', True), ('m1', False)):
                 click(page, action)
                 assert page.locator('[data-a=c1]').count() == int(combined)
                 fits(page)
-            click(page, 'p1'); click(page, 't2')
+            click(page, 'p1'); click(page, 'k1')
+            expect(page.locator('.pl')).to_have_text('Самостоятельное парение без пармейстера · 0 ₽')
+            click(page, 'r1')
+            expect(page.locator('.pl')).to_have_text('Прогрев дубовыми вениками (15 мин) · 3 500 ₽ за гостя')
+            fits(page)
+            click(page, 'k0'); click(page, 't2')
             # A server push of a different draft must not destroy the local tub choice.
             push = h.state(); push['u'] += 1
             page.evaluate('(n)=>{TelegramWidget.chatData=JSON.stringify(n);TelegramWidget.changed()}', push)
@@ -246,6 +280,7 @@ def main():
         assert not errors, errors
         browser.close()
     print('PASS: clean noon default and unsaved draft protected from push; no browser JS errors')
+    print('Maximum rendered widget height:', max(heights))
     print('Largest real browser requests:', request_bytes)
 
 
