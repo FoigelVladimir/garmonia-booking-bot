@@ -161,7 +161,7 @@ def main():
                         }"""), 'Total must fit on a single line'
                         if mode == 2:
                             expect(badge).to_contain_text('баня (на 8)')
-                            expect(badge).to_contain_text('дом (на 99)')
+                            expect(badge).to_contain_text('коттедж (на 99)')
                         else:
                             expect(badge).to_contain_text('с гостя')
                         for step in (0, 1, 2):
@@ -314,7 +314,10 @@ def main():
             expect(page.locator('.e').first).to_have_css('font-size', '15px')
             expect(page.locator('.e').first).to_have_css('padding-top', '8px')
             expect(page.locator('.e').last).to_have_css('font-size', '17px')
-            expect(page.locator('.av')).to_have_css('font-size', '13.5px')
+            expect(page.locator('.av')).to_have_css('font-size', '12.5px')
+            expect(page.locator('.av')).to_have_css('text-align', 'center')
+            expect(page.locator('.av')).to_have_css('background-color', 'rgb(227, 232, 227)')
+            expect(page.locator('#p .a + .j')).to_have_css('margin-top', '10px')
             fits(page)
             page.close()
         with tempfile.TemporaryDirectory() as td:

@@ -41,7 +41,7 @@ const badge=(bath,cottage,bg,cg)=>runInContext(
   `guest(${bath+cottage},${bath},${bg},${cg})`,context
 ).replaceAll('\u00a0',' ');
 assert.equal(badge(2470000,5330000,8,8),'≈ 9 750 ₽ с гостя');
-assert.equal(badge(2470000,5330000,10,6),'≈ 2 470 ₽ баня (на 10) + 8 883 ₽ дом (на 6)');
+assert.equal(badge(2470000,5330000,10,6),'≈ 2 470 ₽ баня (на 10) + 8 883 ₽ коттедж (на 6)');
 // Compiled production JS must boot with the same bridge, not just the source oracle.
 runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/)[1],{document,window});
 console.log(fixtures.length);
