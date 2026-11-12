@@ -4,7 +4,7 @@ import argparse
 import re
 import threading
 from pathlib import Path
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from garmonia_demo.domain.pricing import visit_totals
@@ -73,6 +73,17 @@ def build_sheet_row(inquiry_id, created_at, snapshot, username=None, *, bath_adv
         safe_text("@" + valid_username) if valid_username else "Скрыт (связь по телефону)",
     ]
     note = safe_text(snapshot.get("note") or "Нет комментария")
+    if visit := snapshot.get('simple_visit'):
+        mode = visit['mode']
+        stay = 'Не выбран'
+        if mode:
+            checkout = date.fromisoformat(visit['cottage_day']) + timedelta(days=visit['nights'])
+            stay = f"Заезд {visit['cottage_day']}, выезд {checkout}, ночей: {visit['nights']}, гостей: {visit['party']}"
+        return [*identity, BOOKING_LABELS[mode],
+                f"{visit['bath_day']} в {visit['time']}" if mode != 1 else 'Не выбрана',
+                visit['hours'] if mode != 1 else '', visit['guests'] if mode != 1 else '',
+                'Уточнить по пожеланиям', 'Уточнить по пожеланиям', stay, 'Уточнить по пожеланиям',
+                'Уточняет администратор', *(['Уточняет администратор'] * 3), note]
     if snapshot.get("is_fallback"):
         mode = snapshot["mode"]
         comment = "Указано в комментарии (старая версия ТГ)"

@@ -17,6 +17,9 @@ class Repository:
         with self.connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(MIGRATION.read_text(encoding="utf-8"))
+            db.execute("CREATE TABLE IF NOT EXISTS simple_bookings (chat_id INTEGER PRIMARY KEY, "
+                       "token TEXT NOT NULL, version INTEGER NOT NULL, step TEXT NOT NULL, "
+                       "data TEXT NOT NULL, status TEXT NOT NULL)")
             columns = {row["name"] for row in db.execute("PRAGMA table_info(delivery_jobs)")}
             if "remote_message_id" not in columns:
                 db.execute("ALTER TABLE delivery_jobs ADD COLUMN remote_message_id INTEGER")

@@ -1,0 +1,258 @@
+import asyncio
+import json
+import tempfile
+import unittest
+from datetime import datetime
+from pathlib import Path
+from unittest.mock import patch
+
+from garmonia_demo.application.inquiries import Inquiries
+from garmonia_demo.application.quotes import Quotes
+from garmonia_demo.application.simple_booking import SimpleBooking
+from garmonia_demo.delivery.worker import Worker
+from garmonia_demo.storage.repository import Repository
+from garmonia_demo.storage.sheets_crm import MemoryCRM, CONFIRMED
+from garmonia_demo.telegram.handlers import QuoteHandlers
+from garmonia_demo.telegram.widget_adapter import WidgetAdapter
+
+
+class SimpleBookingTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / 'db.sqlite3'
+        self.repo = Repository(self.path)
+        self.q = Quotes()
+        self.now = int(datetime(2026, 11, 12, 10, tzinfo=self.q.timezone).timestamp())
+        self.crm = MemoryCRM()
+        self.i = Inquiries(self.q, crm=self.crm)
+        self.handlers = QuoteHandlers(self.q, WidgetAdapter(self.q, '<html>', self.i), self.i)
+        self.dialog = SimpleBooking(self.i)
+        self.seq = 0
+
+    def update(self, text=None, data=None, actor=42, asynchronous=False):
+        self.seq += 1
+        sender = {'id': actor, 'username': 'anna'}
+        message = {'message_id': self.seq, 'chat': {'id': 42, 'type': 'private'}, 'from': sender}
+        update = {'update_id': self.seq}
+        if data is not None:
+            update['callback_query'] = {'id': str(self.seq), 'from': sender, 'message': message, 'data': data}
+        else:
+            message['text'] = text
+            update['message'] = message
+        with self.repo.write() as db:
+            if asynchronous:
+                result = asyncio.run(self.handlers.handle_async(db, 0, update, self.now))
+            else:
+                result = self.handlers(db, 0, update, self.now)
+            db.execute('UPDATE delivery_jobs SET released=1 WHERE epoch=0 AND update_id=?', (self.seq,))
+            return result
+
+    def row(self):
+        with self.repo.connect() as db:
+            return self.dialog.current(db, 42)
+
+    def click(self, action, **kwargs):
+        row = self.row()
+        return self.update(data=self.dialog.button(row, '', action)['callback_data'], **kwargs)
+
+    def messages(self):
+        with self.repo.connect() as db:
+            return [json.loads(row[0]) for row in db.execute("SELECT payload FROM delivery_jobs WHERE method='sendMessage' ORDER BY id")]
+
+    def confirm_button(self):
+        return self.messages()[-1]['reply_markup']['inline_keyboard'][0][0]['callback_data']
+
+    def fill(self, mode=2, note='Нужен чан'):
+        self.update('/simple')
+        self.click('mode' + str(mode))
+        if mode != 1:
+            for text in ('21.11.2026', '18:00', '4', '6'):
+                self.update(text)
+        if mode:
+            for text in ('20.11.2026', '3', '8'):
+                self.update(text)
+        self.update(note)
+        self.update('Анна +79991234567')
+
+    def test_all_modes_confirm_once_structured_crm_and_status(self):
+        for mode in (0, 1, 2):
+            with self.subTest(mode=mode):
+                self.fill(mode)
+                before = len(self.crm.rows)
+                button = self.confirm_button()
+                with self.repo.connect() as db:
+                    count = db.execute('SELECT count(*) FROM inquiries').fetchone()[0]
+                self.assertEqual(count, mode)
+                card = self.messages()[-1]['text']
+                self.assertIn('Проверьте заявку', card)
+                self.assertIn('Анна', card)
+                if mode != 1:
+                    self.assertIn('18:00', card)
+                if mode:
+                    self.assertIn('2026-11-23', card)
+                self.update(data=button)
+                self.update(data=button)
+                with self.repo.connect() as db:
+                    self.assertEqual(db.execute('SELECT count(*) FROM inquiries').fetchone()[0], mode + 1)
+                self.assertEqual(len(self.crm.rows), before)
+                worker = Worker(self.repo, lambda *args, **kwargs: {'message_id': 55}, lambda: self.now,
+                                crm=self.crm, telegram_admin=False)
+                while worker.send_one():
+                    pass
+                self.assertEqual(len(self.crm.rows), before + 1)
+                if before:
+                    self.assertIn('Заменена новой заявкой', self.crm.rows[before - 1][2])
+                row = self.crm.rows[-1]
+                self.assertEqual(len(row), 19)
+                self.assertEqual(row[15:18], ['Уточняет администратор'] * 3)
+                self.assertEqual(row[18], 'Нужен чан')
+                if mode != 1:
+                    self.assertEqual(row[8:10], [4, 6])
+                self.crm.rows[-1][2] = CONFIRMED
+                self.update('/my')
+                self.assertIn('Бронь подтверждена', self.messages()[-1]['text'])
+
+    def test_validation_back_restart_and_stale_buttons(self):
+        self.update('/simple')
+        old = self.dialog.button(self.row(), '', 'mode0')['callback_data']
+        self.update(data=old, actor=7)
+        self.assertEqual(self.row()['step'], 'category')
+        self.update(data=old)
+        self.update(data=old)
+        self.assertEqual(self.row()['step'], 'bath_day')
+        for invalid in ('31.02.2026', '01.01.2020'):
+            self.update(invalid)
+            self.assertEqual(self.row()['step'], 'bath_day')
+        self.click('tomorrow')
+        self.update('28:99')
+        self.assertEqual(self.row()['step'], 'time')
+        self.update('18:00')
+        self.update('9')
+        self.assertEqual(self.row()['step'], 'hours')
+        self.update('4')
+        self.click('back')
+        self.assertEqual(json.loads(self.row()['data'])['hours'], 4)
+        self.repo = Repository(self.path)
+        self.update('/simple')
+        self.click('resume')
+        self.assertEqual(self.row()['step'], 'hours')
+        self.update('5'); self.update('6')
+        self.update('x' * 1001)
+        self.assertEqual(self.row()['step'], 'note')
+        self.click('skip')
+        self.update('Без номера')
+        self.assertNotIn('Подтвердите', self.messages()[-1]['text'])
+        self.update('Анна +79991234567')
+        self.assertIn('Телефон:', self.messages()[-1]['text'])
+
+    def test_edit_preserves_contacts_and_invalidates_confirmation(self):
+        self.fill()
+        old = self.confirm_button()
+        self.click('edit')
+        self.click('edithours')
+        self.update('5')
+        self.assertIn('5 ч', self.messages()[-1]['text'])
+        self.assertIn('Анна', self.messages()[-1]['text'])
+        self.update(data=old)
+        with self.repo.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM inquiries').fetchone()[0], 0)
+        new = self.confirm_button()
+        self.update(data=new)
+        with self.repo.connect() as db:
+            snapshot = json.loads(db.execute('SELECT snapshot FROM inquiries').fetchone()[0])
+        self.assertEqual(snapshot['simple_visit']['hours'], 5)
+        self.assertEqual(snapshot['simple_visit']['party'], 8)
+
+    def test_widget_guard_cancel_and_async_routing(self):
+        self.update('/simple', asynchronous=True)
+        self.click('mode1', asynchronous=True)
+        self.update('/start', asynchronous=True)
+        self.assertIn('Запись ещё не завершена', self.messages()[-1]['text'])
+        self.click('resume', asynchronous=True)
+        self.assertEqual(self.row()['step'], 'cottage_day')
+        self.click('cancel', asynchronous=True)
+        self.assertIsNone(self.row())
+        self.update('/simple')
+        self.update('/start')
+        self.click('widget')
+        self.assertIsNone(self.row())
+        with self.repo.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM delivery_jobs WHERE method='sendWidget'").fetchone()[0], 1)
+        self.update('/simple'); self.click('resume')
+        self.assertEqual(self.row()['step'], 'category')
+
+    def test_delivery_failure_retries_without_false_success(self):
+        self.fill(0)
+        self.update(data=self.confirm_button())
+        telegram = []
+        worker = Worker(self.repo, lambda method, payload, **kwargs: telegram.append(payload) or {'message_id': 1},
+                        lambda: self.now, crm=self.crm, telegram_admin=False)
+        with patch.object(self.crm, 'append', side_effect=TimeoutError):
+            while worker.send_one():
+                pass
+        self.assertFalse(any('Доставлена' in p.get('text', '') for p in telegram))
+        self.assertFalse(any('уже получил' in p.get('text', '') for p in telegram))
+        self.now += 100
+        while worker.send_one():
+            pass
+        self.assertEqual(len(self.crm.rows), 1)
+
+    def test_category_edit_collects_only_missing_fields(self):
+        self.fill(0)
+        self.click('edit'); self.click('editcategory'); self.click('mode2')
+        self.assertEqual(self.row()['step'], 'cottage_day')
+        for text in ('20.11.2026', '2', '9'):
+            self.update(text)
+        self.assertIn('2026-11-22', self.messages()[-1]['text'])
+        values = json.loads(self.row()['data'])
+        self.assertEqual((values['guests'], values['party']), (6, 9))
+        self.assertIn('Анна', self.messages()[-1]['text'])
+
+    def test_expired_time_cannot_be_submitted(self):
+        self.update('/simple'); self.click('mode0'); self.click('today')
+        for text in ('11:00', '3', '4', 'Без пожеланий', 'Анна +79991234567'):
+            self.update(text)
+        button = self.confirm_button()
+        self.now += 2 * 3600
+        self.update(data=button)
+        self.assertEqual(self.row()['step'], 'time')
+        with self.repo.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM inquiries').fetchone()[0], 0)
+
+    def test_maximum_values_and_cancelled_confirmation(self):
+        self.update('/simple'); self.click('mode2'); self.click('tomorrow')
+        for text in ('23:59', '8', '8', '20.11.2026', '30', '99', 'x' * 1000, 'Анна +79991234567'):
+            self.update(text)
+        card = self.messages()[-1]['text']
+        self.assertIn('x' * 1000, card)
+        button = self.confirm_button()
+        self.click('cancel')
+        self.update(data=button)
+        with self.repo.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM inquiries').fetchone()[0], 0)
+
+    def test_new_dialog_revokes_previous_confirmation(self):
+        self.fill(0)
+        old = self.confirm_button()
+        self.update('/simple'); self.click('new')
+        self.update(data=old)
+        self.assertEqual(self.row()['step'], 'category')
+        with self.repo.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM inquiries').fetchone()[0], 0)
+
+    def test_resume_never_reuses_another_owners_quote(self):
+        self.fill(0)
+        quote_id = json.loads(self.row()['data'])['quote_id']
+        with self.repo.write() as db:
+            db.execute('UPDATE quotes SET owner_id=7 WHERE id=?', (quote_id,))
+            revision = db.execute('SELECT current_revision FROM quotes WHERE id=?', (quote_id,)).fetchone()[0]
+        self.update('/simple'); self.click('resume')
+        new_quote = json.loads(self.row()['data'])['quote_id']
+        self.assertNotEqual(new_quote, quote_id)
+        with self.repo.connect() as db:
+            self.assertEqual(db.execute('SELECT current_revision FROM quotes WHERE id=?', (quote_id,)).fetchone()[0], revision)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -284,11 +284,18 @@ class Inquiries:
         job_id = queue(db, ctx[0], ctx[1], "sendMessage", {
             "chat_id": chat,
             "text": prompt_text,
+            **({'reply_markup': self.simple_navigation(db, chat)} if snapshot.get('simple_visit') else {}),
         }, quote_id)
         db.execute(
             "UPDATE inquiry_prompts SET kind='contact_details', job_id=?, data=? WHERE token=?",
             (job_id, encode(data), prompt["token"]),
         )
+
+    def simple_navigation(self, db, chat):
+        from garmonia_demo.application.simple_booking import SimpleBooking
+        dialog = SimpleBooking(self)
+        row = dialog.current(db, chat)
+        return {'inline_keyboard': [[dialog.button(row, 'Назад', 'back'), dialog.button(row, 'Отменить', 'cancel')]]} if row else {'inline_keyboard': []}
 
     @staticmethod
     def abort_contact_input(db, chat, now):
@@ -300,28 +307,15 @@ class Inquiries:
         )
 
     def fallback(self, db, ctx, chat, action):
-        categories = tuple(FALLBACK_CATEGORIES)
-        if action == ["start"]:
-            buttons = [[{"text": f"{FALLBACK_CATEGORIES[key]} {label}", "callback_data": f"fallback:cat:{key}"}]
-                       for key, label in zip(categories, BOOKING_LABELS, strict=True)]
-            self.message(db, ctx, chat, (
-                "Если у вас старая версия Telegram и интерактивный калькулятор не отображается, "
-                "выберите, что вы хотите забронировать:"
-            ), markup={"inline_keyboard": buttons})
-            return ""
-        if len(action) != 2 or action[0] != "cat" or action[1] not in categories:
-            return "Выберите услугу из списка."
-
-        self.abort_contact_input(db, chat, ctx[2])
-        mode = categories.index(action[1])
-        price = manual_estimate([None] * 4, ["fallback"])
-        quote_id = self.quotes.create(db, chat, ctx[2], product="cottage" if mode == 1 else "bath")
-        revision = self.quotes.save(db, quote_id, None, DEFAULT_SELECTION, ctx[2], price)
-        snapshot = {"mode": mode, "is_fallback": True, "price": price}
-        self.request_contact(db, ctx, chat, quote_id, revision, snapshot, None)
-        return ""
+        from garmonia_demo.application.simple_booking import SimpleBooking
+        if action != ["start"]:
+            return "Кнопка устарела. Откройте /simple."
+        return SimpleBooking(self).start(db, ctx, chat)
 
     def reply(self, db, ctx, message):
+        from garmonia_demo.application.simple_booking import SimpleBooking
+        if SimpleBooking(self).reply(db, ctx, message):
+            return True
         chat = message.get("chat", {}).get("id")
         actor = message.get("from", {}).get("id")
         text = message.get("text", "")
@@ -401,6 +395,11 @@ class Inquiries:
                 self.message(db, ctx, chat, hint, quote_id)
                 return True
 
+            if snapshot.get('simple_visit') and len(name) > 100:
+                self.message(db, ctx, chat, 'Имя слишком длинное. Укажите имя до 100 символов и телефон.', quote_id,
+                             self.simple_navigation(db, chat))
+                return True
+
             data["snapshot"]["client_name"] = name
             data["snapshot"]["client_phone"] = clean_phone
             if username := message.get("from", {}).get("username"):
@@ -463,6 +462,9 @@ class Inquiries:
         text = ("Проверьте, пожалуйста, всё ли верно указано:\n"
                 f"Имя: {snapshot['client_name']}\nТелефон: {snapshot['client_phone']}\n\n"
                 "Вы уверены, что правильно ввели данные?")
+        if snapshot.get('simple_visit'):
+            from garmonia_demo.application.simple_booking import summary
+            text = summary(snapshot['simple_visit']) + f"\nИмя: {snapshot['client_name']}\nТелефон: {snapshot['client_phone']}"
         if previous:
             text += (f"\n\nℹ️ Обратите внимание: у вас уже есть активная заявка №{previous['id']}. "
                      "При подтверждении нового расчёта старая заявка будет заменена новой.")
@@ -471,6 +473,13 @@ class Inquiries:
             [{"text": "✅ Да, отправить заявку", "callback_data": f"i:{token}:confirm_contact"}],
             [{"text": "✏️ Изменить имя/телефон", "callback_data": f"i:{token}:edit_contact"}],
         ]
+        if snapshot.get('simple_visit'):
+            from garmonia_demo.application.simple_booking import SimpleBooking
+            dialog = SimpleBooking(self)
+            row = dialog.current(db, chat)
+            if row:
+                buttons += [[dialog.button(row, 'Изменить визит', 'edit')],
+                            [dialog.button(row, 'Назад', 'back'), dialog.button(row, 'Отменить', 'cancel')]]
         if active:
             buttons.extend(my_requests_markup(len(active))["inline_keyboard"])
         job_id = self.message(db, ctx, chat, text, prompt["quote_id"], {"inline_keyboard": buttons})
@@ -494,6 +503,21 @@ class Inquiries:
         name = snapshot["client_name"]
         clean_phone = snapshot["client_phone"]
         username = username or data.get("username")
+
+        if visit := snapshot.get('simple_visit'):
+            now = datetime.fromtimestamp(ctx[2], self.quotes.timezone)
+            horizon = self.quotes.catalog['proposed_design_defaults']['date_horizon_days']
+            invalid_day = any(not now.date() <= date.fromisoformat(visit[key]) <= now.date() + timedelta(days=horizon)
+                              for key in ('bath_day', 'cottage_day') if key in visit and (key != 'bath_day' or visit['mode'] != 1) and (key != 'cottage_day' or visit['mode']))
+            invalid_time = visit['mode'] != 1 and datetime.fromisoformat(visit['bath_day'] + 'T' + visit['time']).replace(tzinfo=now.tzinfo) <= now
+            if invalid_day or invalid_time:
+                from garmonia_demo.application.simple_booking import SimpleBooking
+                dialog = SimpleBooking(self)
+                row = dialog.current(db, chat)
+                if row:
+                    self.abort_contact_input(db, chat, ctx[2])
+                    dialog.contact(db, ctx, dialog.load(row))
+                return True
 
         kind = "manual" if snapshot["price"]["tot"] is None else "priced"
         product = {0: "bath", 1: "cottage", 2: "combo"}.get(
@@ -527,6 +551,8 @@ class Inquiries:
         db.execute("INSERT INTO inquiry_events VALUES(?,1,'submitted',?,?,?)",
                    (inquiry_id, chat, ctx[2], "{}"))
         db.execute("UPDATE inquiry_prompts SET result_id=? WHERE token=?", (inquiry_id, prompt["token"]))
+        if snapshot.get('simple_visit'):
+            db.execute("UPDATE simple_bookings SET status='submitted',version=version+1 WHERE chat_id=?", (chat,))
 
         if self.legacy_telegram:
             summary = self.visit_summary(snapshot)
@@ -902,6 +928,9 @@ class Inquiries:
 
     @staticmethod
     def visit_summary(snapshot, *, compact=False):
+        if snapshot.get('simple_visit'):
+            from garmonia_demo.application.simple_booking import summary
+            return summary(snapshot['simple_visit'])
         if snapshot.get("is_fallback"):
             note = snapshot["note"]
             if len(note) > 500:
@@ -1294,7 +1323,9 @@ class Inquiries:
                     return ""
                 if choice == "edit_contact":
                     prompt_text = "Напишите одним сообщением ваше имя и номер телефона (например: Иван +79991234567):"
-                    job_id = self.message(db, ctx, chat_id, prompt_text, prompt["quote_id"])
+                    snapshot = json.loads(prompt['data'])['snapshot']
+                    markup = self.simple_navigation(db, chat_id) if snapshot.get('simple_visit') else None
+                    job_id = self.message(db, ctx, chat_id, prompt_text, prompt["quote_id"], markup)
                     db.execute("UPDATE inquiry_prompts SET kind='contact_details', job_id=? WHERE token=?",
                                (job_id, prompt["token"]))
                     return ""

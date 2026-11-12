@@ -16,6 +16,10 @@ class QuoteHandlers:
         self.bot_username = bot_username
 
     def calculator(self, db, ctx, chat, *, new=False):
+        if self.inquiries:
+            from garmonia_demo.application.simple_booking import SimpleBooking
+            if SimpleBooking(self.inquiries).widget_guard(db, ctx, chat):
+                return None
         outbound = self.quotes.open(db, chat, ctx[2], new=new)
         if not self.widget:
             return outbound
@@ -44,8 +48,6 @@ class QuoteHandlers:
     def fallback_action(self, db, ctx, chat, actor, action):
         if (self.inquiries and not self.inquiries.legacy_telegram and chat.get("type") == "private"
                 and actor == chat.get("id")):
-            if action == ["start"]:
-                self.inquiries.abort_contact_input(db, actor, ctx[2])
             return self.inquiries.fallback(db, ctx, actor, action)
         return "Действие недоступно."
 
@@ -64,6 +66,15 @@ class QuoteHandlers:
             message = callback.get("message") or {}
             chat = message.get("chat") or {}
             parts = (callback.get("data") or "").split(":")
+            if parts[0] == "simple" and self.inquiries:
+                if chat.get("type") != "private" or callback["from"]["id"] != chat.get("id"):
+                    return callback_id, "Forbidden"
+                from garmonia_demo.application.simple_booking import SimpleBooking
+                answer = SimpleBooking(self.inquiries).callback(db, ctx, chat["id"], parts[1:])
+                if answer == "widget":
+                    self.calculator(db, ctx, chat["id"])
+                    answer = ""
+                return callback_id, answer
             if self.inquiries and parts[0] in ("i", "adm"):
                 return callback_id, self.inquiries.callback(db, ctx, callback)
             if parts[0] == "fallback":
@@ -75,7 +86,9 @@ class QuoteHandlers:
                 elif parts in (["start_widget"], [NEW_CALCULATION]) and self.widget:
                     fresh = parts == [NEW_CALCULATION]
                     if fresh and self.inquiries:
-                        self.inquiries.abort_contact_input(db, chat["id"], now)
+                        from garmonia_demo.application.simple_booking import SimpleBooking
+                        if not SimpleBooking(self.inquiries).current(db, chat["id"]):
+                            self.inquiries.abort_contact_input(db, chat["id"], now)
                     self.calculator(db, ctx, chat["id"], new=fresh)
                 return callback_id, ""
             if (parts == ["buttons"] and chat.get("type") == "private"
@@ -85,6 +98,10 @@ class QuoteHandlers:
                     and parts[0] == "q" and chat.get("type") == "private"
                     and callback["from"]["id"] == chat["id"]):
                 if parts[2] == "return_widget":
+                    if self.inquiries:
+                        from garmonia_demo.application.simple_booking import SimpleBooking
+                        if SimpleBooking(self.inquiries).widget_guard(db, ctx, chat["id"]):
+                            return callback_id, ""
                     token = parts[1]
                     session = db.execute(
                         "SELECT s.* FROM sessions s JOIN quotes q ON q.id=s.quote_id "
@@ -158,7 +175,9 @@ class QuoteHandlers:
                 self.fallback_action(db, ctx, chat, actor, ["start"])
             elif action in ("/start", "/new", "/buttons", "/my", "/requests", "/rules"):
                 if self.inquiries:
-                    self.inquiries.abort_contact_input(db, actor, now)
+                    from garmonia_demo.application.simple_booking import SimpleBooking
+                    if not SimpleBooking(self.inquiries).current(db, actor):
+                        self.inquiries.abort_contact_input(db, actor, now)
                 if action in ("/my", "/requests"):
                     if self.inquiries:
                         self.inquiries.customer_list(db, ctx, actor)
@@ -215,6 +234,15 @@ class QuoteHandlers:
             message = callback.get("message") or {}
             chat = message.get("chat") or {}
             parts = (callback.get("data") or "").split(":")
+            if parts[0] == "simple" and self.inquiries:
+                if chat.get("type") != "private" or callback["from"]["id"] != chat.get("id"):
+                    return callback_id, "Forbidden"
+                from garmonia_demo.application.simple_booking import SimpleBooking
+                answer = SimpleBooking(self.inquiries).callback(db, ctx, chat["id"], parts[1:])
+                if answer == "widget":
+                    self.calculator(db, ctx, chat["id"])
+                    answer = ""
+                return callback_id, answer
             if self.inquiries and parts[0] in ("i", "adm"):
                 return callback_id, self.inquiries.callback(db, ctx, callback)
             if parts[0] == "fallback":
@@ -229,7 +257,9 @@ class QuoteHandlers:
                 elif parts in (["start_widget"], [NEW_CALCULATION]) and self.widget:
                     fresh = parts == [NEW_CALCULATION]
                     if fresh and self.inquiries:
-                        self.inquiries.abort_contact_input(db, chat["id"], now)
+                        from garmonia_demo.application.simple_booking import SimpleBooking
+                        if not SimpleBooking(self.inquiries).current(db, chat["id"]):
+                            self.inquiries.abort_contact_input(db, chat["id"], now)
                     self.calculator(db, ctx, chat["id"], new=fresh)
                 return callback_id, ""
             if (parts == ["buttons"] and chat.get("type") == "private"
@@ -239,6 +269,10 @@ class QuoteHandlers:
                     and parts[0] == "q" and chat.get("type") == "private"
                     and callback["from"]["id"] == chat["id"]):
                 if parts[2] == "return_widget":
+                    if self.inquiries:
+                        from garmonia_demo.application.simple_booking import SimpleBooking
+                        if SimpleBooking(self.inquiries).widget_guard(db, ctx, chat["id"]):
+                            return callback_id, ""
                     token = parts[1]
                     session = db.execute(
                         "SELECT s.* FROM sessions s JOIN quotes q ON q.id=s.quote_id "
@@ -315,7 +349,9 @@ class QuoteHandlers:
                 self.fallback_action(db, ctx, chat, actor, ["start"])
             elif action in ("/start", "/new", "/buttons", "/my", "/requests", "/rules"):
                 if self.inquiries:
-                    self.inquiries.abort_contact_input(db, actor, now)
+                    from garmonia_demo.application.simple_booking import SimpleBooking
+                    if not SimpleBooking(self.inquiries).current(db, actor):
+                        self.inquiries.abort_contact_input(db, actor, now)
                 if action in ("/my", "/requests"):
                     if self.inquiries:
                         if statuses is not None:
