@@ -32,10 +32,13 @@ class ChatWidgetTests(unittest.TestCase):
         self.assertEqual([req.full_url.rsplit("/", 1)[-1] for req in requests], [
             "setMyCommands", "setChatMenuButton", "setMyDescription", "setMyShortDescription",
         ])
-        self.assertEqual([item["command"] for item in json.loads(requests[0].data)["commands"]],
-                         ["start", "my", "rules"])
+        self.assertEqual(json.loads(requests[0].data)["commands"], [
+            {"command": "start", "description": "🔥 Открыть калькулятор отдыха"},
+            {"command": "my", "description": "📋 Мои заявки и статус брони"},
+            {"command": "rules", "description": "📜 Правила отдыха"},
+            {"command": "simple", "description": "⚙️ Оформить в 2 клика (если не открылся калькулятор)"},
+        ])
         self.assertEqual(json.loads(requests[1].data)["menu_button"]["type"], "commands")
-        self.assertEqual(json.loads(requests[0].data)["commands"][-1]["description"], "📜 Правила отдыха")
 
     def test_widget_save_replay_and_reopen_after_restart(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -110,7 +113,7 @@ class ChatWidgetTests(unittest.TestCase):
             with repo.connect() as db:
                 self.assertEqual(db.execute("SELECT count(*) FROM quote_revisions").fetchone()[0], 1)
 
-    def test_start_and_calculator_button_send_only_keyboard_then_widget(self):
+    def test_start_and_calculator_button_remove_old_keyboard_before_widget(self):
         with tempfile.TemporaryDirectory() as directory:
             repo = Repository(Path(directory) / "demo.sqlite3")
             quotes = Quotes()
@@ -141,11 +144,7 @@ class ChatWidgetTests(unittest.TestCase):
                     "Соберите свой идеальный отдых в калькуляторе ниже — выберите дату, баню, чан или коттедж, "
                     "чтобы сразу увидеть точную стоимость и оставить заявку 👇"
                 ))
-                self.assertEqual(welcome["reply_markup"], {
-                    "keyboard": [[{"text": "🔥 Калькулятор"}, {"text": "📋 Мои заявки"}],
-                                 [{"text": "⚙️ Не открылся калькулятор? Оформить в 2 клика"}]],
-                    "resize_keyboard": True, "is_persistent": True,
-                })
+                self.assertEqual(welcome["reply_markup"], {"remove_keyboard": True})
 
     def test_booking_review_and_submission_stay_in_widget(self):
         with tempfile.TemporaryDirectory() as directory:

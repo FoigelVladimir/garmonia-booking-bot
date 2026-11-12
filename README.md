@@ -5,7 +5,7 @@
 [![Node.js](https://img.shields.io/badge/Node.js-24+-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![SQLite WAL](https://img.shields.io/badge/Storage-SQLite_WAL-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
 [![Google Sheets API](https://img.shields.io/badge/CRM-Google_Sheets_API_(gspread_%3E=_6.0)-34A853?logo=googlesheets&logoColor=white)](https://developers.google.com/sheets/api)
-[![Widget Payload](https://img.shields.io/badge/zlib_payload-3995_B_%2F_4032_B-success)](garmonia_demo/var/widget-sizes.json)
+[![Widget Payload](https://img.shields.io/badge/zlib_payload-3976_B_%2F_4032_B-success)](garmonia_demo/var/widget-sizes.json)
 [![Request Payload](https://img.shields.io/badge/request_payload-56_B_%2F_64_B-success)](garmonia_demo/var/widget-sizes.json)
 [![Tests](https://img.shields.io/badge/tests-61_passed_(100%25)-brightgreen)](garmonia_demo/tests/)
 
@@ -37,7 +37,7 @@
 
 ### 1. Сверхкомпактный нативный HTML-виджет (`WidgetSandbox`)
 Вся разметка, изолированные стили CSS Grid/Flexbox, поддержка темной и светлой темы оформления (`color-scheme: light dark`) и реактивная клиентская математика упакованы в ультра-строгий лимит Telegram Bot API 10.4:
-* **Сжатый виджет (`zlib` level 9):** **3 995 B** (при строгом лимите `4 032 B`, технологический запас 37 B).
+* **Сжатый виджет (`zlib` level 9):** **3 976 B** (при лимите `4 032 B`, запас 56 B).
 * **Полезная нагрузка запроса к боту (`widget_query`):** **56 B** (при лимите `64 B`).
 * **Размер исходного HTML:** **8 207 B** (при лимите `32 768 B`).
 * **Конвейер сборки:** Двухэтапная оптимизация: многопроходный AST-минификатор **Terser** (`passes=5, toplevel=true`, агрессивный манглинг переменных, dead code elimination) + Rust-компилятор **`minify-html`** для CSS и HTML-дерева.
@@ -77,10 +77,14 @@
 * **Автоматический суперсединг (Superseding):** Если у гостя уже есть активная заявка №12 и он подтверждает новый расчёт, прошлая заявка автоматически переводится в статус `superseded`, а в Google Таблице её статус перезаписывается на `Заменена новой заявкой №13`.
 
 ### 5. Отказоустойчивая навигация и Fallback для старых версий Telegram
-* **Постоянная нижняя клавиатура (`ReplyKeyboardMarkup`):** Быстрый доступ к кнопкам `[🌿 Рассчитать отдых]`, `[📋 Мои заявки]` и `[📜 Правила отдыха]`.
-* **Меню системных команд:** Нативные команды Telegram `/start`, `/my` и `/rules`, регистрируемые через Bot API (`setup_profile` / `register_menu`).
-* **Перехват произвольных сообщений:** Любое входящее текстовое сообщение в чате (если бот не ожидает ввода комментария или контактов) мгновенно открывает актуальный калькулятор.
-* **Резервная воронка (Legacy Fallback):** Для клиентов со старыми версиями приложений Telegram, не поддерживающими HTML-виджеты Bot API 10.4, реализована текстовая кнопка `[⚙️ Не открылся калькулятор? Оформить в 2 клика]`. Она запускает пошаговый кнопочный выбор категории визита («Баня», «Коттедж», «Баня + Коттедж»), сбор пожеланий и контактов, отправляя заявку в ту же очередь доставки.
+* **Системная синяя кнопка «Меню» (`set_my_commands`):** Всегда доступна слева от поля ввода текста в Telegram и не отнимает полезную высоту экрана у интерактивного HTML-виджета на смартфонах. Меню консолидирует 4 ключевые команды:
+  * `/start` — «🔥 Открыть калькулятор отдыха»
+  * `/my` — «📋 Мои заявки и статус брони»
+  * `/rules` — «📜 Правила отдыха»
+  * `/simple` — «⚙️ Оформить в 2 клика (если не открылся калькулятор)»
+* **Catch-All перехват текста:** Любое текстовое сообщение в пустом чате (когда не активен шаг ввода комментария или контактов) автоматически запускает приветствие комплекса и открывает актуальный калькулятор визита.
+* **Нижняя клавиатура:** При открытии калькулятора бот убирает ранее показанную кнопочную панель. Имя и телефон гость вводит обычным сообщением.
+* **Резервная воронка (Legacy Fallback в 2 клика):** Пользователи устаревших версий Telegram без поддержки виджетов Bot API 10.4 запускают резервное оформление напрямую через команду `/simple` в синей кнопке «Меню» (`⚙️ Оформить в 2 клика (если не открылся калькулятор)`). Воронка предлагает пошаговый кнопочный выбор категории отдыха («Баня», «Коттедж», «Баня + Коттедж»), сбор пожеланий и контактов, направляя заявку в общую очередь доставки `delivery_jobs`.
 
 ### 6. Высокая конкурентность и отказоустойчивость (Hardened Concurrency)
 * **SQLite в режиме высокой конкурентности (WAL):**
@@ -110,9 +114,9 @@
 │                                 TELEGRAM CLIENT (GUEST)                                 │
 │                                                                                         │
 │   ┌─────────────────────────────────────────┐   ┌───────────────────────────────────┐   │
-│   │   HTML Widget (Bot API 10.4 Webview)    │   │      Legacy Fallback (Chat UI)    │   │
+│   │   HTML Widget (Bot API 10.4 Webview)    │   │      Legacy Fallback (/simple)    │   │
 │   │   • Reactive pricing engine (JS)        │   │      • 2-click button category    │   │
-│   │   • zlib compressed: 3 995 B <= 4 032 B │   │      • Freeform date & guests     │   │
+│   │   • zlib compressed: 3 976 B <= 4 032 B │   │      • Freeform date & guests     │   │
 │   │   • Screen State Memory (Share/Rules)   │   │      • Direct contact input       │   │
 │   └────────────────────┬────────────────────┘   └─────────────────┬─────────────────┘   │
 └────────────────────────┼──────────────────────────────────────────┼─────────────────────┘
@@ -122,7 +126,7 @@
 │                             TELEGRAM POLLING & HANDLERS LAYER                           │
 │                                                                                         │
 │   • Poller (recover & long-polling loop with exponential backoff)                       │
-│   • QuoteHandlers (Command routing: /start, /my, /rules, widget queries, text routing)  │
+│   • QuoteHandlers (Commands: /start, /my, /rules, /simple; widget queries and text)     │
 │   • Smart Contact Parser (regex phone normalization + formula protection '+7...)        │
 │   • Contact Confirmation Step ([✅ Да, отправить] / [✏️ Изменить])                      │
 └────────────────────────────────────────────┬────────────────────────────────────────────┘
@@ -270,7 +274,7 @@ ulti/
 │   │   ├── repository.py              # Репозиторий SQLite (WAL, busy_timeout=15000, транзакции записи)
 │   │   └── sheets_crm.py              # Интеграция с Google Sheets API (gspread), форматирование, потокобезопасность
 │   ├── telegram/                      # Адаптер протокола Telegram Bot API
-│   │   ├── entry.py                   # Системное меню, клавиатуры Reply/Inline, описание профиля бота
+│   │   ├── entry.py                   # Системное меню («Меню»), инлайн-кнопки, описание профиля бота
 │   │   ├── handlers.py                # Маршрутизация текстовых сообщений, команд и callback-запросов
 │   │   ├── polling.py                 # Отказоустойчивый цикл Long-Polling с сохранением контрольных точек
 │   │   ├── transport.py               # Сетевой HTTP-транспорт к Bot API с разбором ошибок и retry_after
@@ -374,8 +378,8 @@ python -m garmonia_demo.build_widget
 Вывод команды отобразит точные размеры полезной нагрузки:
 ```json
 {
-  "html": 8207,
-  "zlib": 3995,
+  "html": 8167,
+  "zlib": 3976,
   "request_fixture": 56,
   "answer_fixture": 561,
   "chat_data_fixture": 1020,
@@ -411,7 +415,7 @@ python -m garmonia_demo.app
 Бот запускает цикл Long-Polling, фоновый воркер очереди `delivery_jobs` и начинает приём входящих запросов.
 
 #### Первичная настройка профиля бота:
-Для установки команд системного меню (`/start`, `/my`, `/rules`) и описания бота выполните:
+Для установки команд системного меню (`/start`, `/my`, `/rules`, `/simple`) и описания бота выполните:
 ```bash
 python -m garmonia_demo.app --setup-profile
 ```

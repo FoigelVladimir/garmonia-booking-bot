@@ -77,24 +77,40 @@ class SheetsCRMTests(unittest.TestCase):
                 self.assertEqual(len(messages), len(expected_methods))
                 if mode == "cottage":
                     click("fallback:start")
+                    callback_prompt = messages[-1][1]
+                    send("/fallback")
+                    self.assertEqual(messages[-1][1], callback_prompt)
+                elif mode == "bath":
+                    send("⚙️ Не открылся калькулятор? Оформить в 2 клика")
                 else:
-                    trigger = messages[0][1]["reply_markup"]["keyboard"][1][0]["text"]
-                    self.assertEqual(trigger, "⚙️ Не открылся калькулятор? Оформить в 2 клика")
-                    send(trigger)
+                    send("/simple")
                 categories = [row[0]["callback_data"] for row in messages[-1][1]["reply_markup"]["inline_keyboard"]]
                 self.assertEqual(categories, ["fallback:cat:bath", "fallback:cat:cottage", "fallback:cat:both"])
                 click(f"fallback:cat:{mode}")
                 self.assertIn("желаемую дату", messages[-1][1]["text"])
+                self.assertNotIn("reply_markup", messages[-1][1])
                 note = "Суббота к 18:00 на 4 часа, 6 человек, нужен чан"
                 if mode == "both":
                     note += ". Номер для домофона +79997654321"
                 send(note)
                 self.assertIn("Имя и номер телефона", messages[-1][1]["text"])
+                self.assertNotIn("reply_markup", messages[-1][1])
                 send("Анна +79991234567")
                 confirmation = messages[-1][1]["reply_markup"]["inline_keyboard"][0][0]
                 self.assertEqual(confirmation["text"], "✅ Да, отправить заявку")
                 with repo.connect() as db:
                     self.assertEqual(db.execute("SELECT COUNT(*) FROM inquiries").fetchone()[0], 0)
+                if mode == "both":
+                    send("/simple")
+                    menu = messages[-1][1]["reply_markup"]["inline_keyboard"]
+                    self.assertEqual(menu[2][0]["callback_data"], "fallback:cat:both")
+                    click(confirmation["callback_data"])
+                    with repo.connect() as db:
+                        self.assertEqual(db.execute("SELECT COUNT(*) FROM inquiries").fetchone()[0], 0)
+                    click("fallback:cat:both")
+                    send(note)
+                    send("Анна +79991234567")
+                    confirmation = messages[-1][1]["reply_markup"]["inline_keyboard"][0][0]
                 click(confirmation["callback_data"])
                 click(confirmation["callback_data"])
 

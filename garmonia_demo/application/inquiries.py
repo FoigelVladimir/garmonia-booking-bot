@@ -8,7 +8,7 @@ from garmonia_demo.application.quotes import DEFAULT_SELECTION, TREATMENTS, TUBS
 from garmonia_demo.domain.pricing import calculate, cottage_rate, manual_estimate, visit_totals
 from garmonia_demo.storage.repository import encode
 from garmonia_demo.storage.sheets_crm import BOOKING_LABELS, MemoryCRM, build_sheet_row, status_badge
-from garmonia_demo.telegram.entry import new_calculation_row, reply_keyboard
+from garmonia_demo.telegram.entry import new_calculation_row
 from garmonia_demo.telegram.widget_adapter import queue
 
 
@@ -283,7 +283,6 @@ class Inquiries:
         job_id = queue(db, ctx[0], ctx[1], "sendMessage", {
             "chat_id": chat,
             "text": prompt_text,
-            "reply_markup": reply_keyboard(),
         }, quote_id)
         db.execute(
             "UPDATE inquiry_prompts SET kind='contact_details', job_id=?, data=? WHERE token=?",
@@ -350,7 +349,7 @@ class Inquiries:
             snapshot = data["snapshot"]
             if snapshot.get("is_fallback"):
                 if not text.strip():
-                    self.message(db, ctx, chat, FALLBACK_COMMENT, row["quote_id"], reply_keyboard())
+                    self.message(db, ctx, chat, FALLBACK_COMMENT, row["quote_id"])
                     return True
                 snapshot["note"] = text.strip()
                 self.prompt_contact_details(db, ctx, row, snapshot)
@@ -398,7 +397,7 @@ class Inquiries:
 
             if not clean_phone or len(name) < 2 or not any(c.isalpha() for c in name):
                 hint = "Пожалуйста, укажите в одном сообщении и имя, и корректный номер телефона (например: Анна 89991234567)."
-                self.message(db, ctx, chat, hint, quote_id, reply_keyboard())
+                self.message(db, ctx, chat, hint, quote_id)
                 return True
 
             data["snapshot"]["client_name"] = name
@@ -828,7 +827,7 @@ class Inquiries:
             prompt_text = "Оставьте комментарий или задайте вопрос к заявке (или нажмите «Пропустить»):"
             markup = {"inline_keyboard": [[{"text": "Пропустить", "callback_data": f"i:{token}:skip_comment"}]]}
             if snapshot.get("is_fallback"):
-                prompt_text, markup = FALLBACK_COMMENT, reply_keyboard()
+                prompt_text, markup = FALLBACK_COMMENT, None
             job_id = self.message(db, ctx, chat, prompt_text, quote_id, markup)
             db.execute(
                 "INSERT INTO inquiry_prompts(token,job_id,quote_id,actor_id,chat_id,kind,data,expires_at) "
@@ -1260,7 +1259,7 @@ class Inquiries:
                     return ""
                 if choice == "edit_contact":
                     prompt_text = "Напишите одним сообщением ваше имя и номер телефона (например: Иван +79991234567):"
-                    job_id = self.message(db, ctx, chat_id, prompt_text, prompt["quote_id"], reply_keyboard())
+                    job_id = self.message(db, ctx, chat_id, prompt_text, prompt["quote_id"])
                     db.execute("UPDATE inquiry_prompts SET kind='contact_details', job_id=? WHERE token=?",
                                (job_id, prompt["token"]))
                     return ""

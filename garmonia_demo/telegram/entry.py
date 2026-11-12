@@ -9,23 +9,16 @@ WELCOME_MESSAGE = (
 )
 
 
-def reply_keyboard():
-    return {
-        "keyboard": [[{"text": CALCULATE_BUTTON}, {"text": REQUESTS_BUTTON}], [{"text": FALLBACK_BUTTON}]],
-        "resize_keyboard": True,
-        "is_persistent": True,
-    }
-
-
 def new_calculation_row():
     return [{"text": "🔄 Сделать новый расчёт", "callback_data": NEW_CALCULATION}]
 
 
 def register_menu(call):
     call("setMyCommands", {"commands": [
-        {"command": "start", "description": "🔥 Открыть калькулятор бани и коттеджа"},
+        {"command": "start", "description": "🔥 Открыть калькулятор отдыха"},
         {"command": "my", "description": "📋 Мои заявки и статус брони"},
         {"command": "rules", "description": "📜 Правила отдыха"},
+        {"command": "simple", "description": "⚙️ Оформить в 2 клика (если не открылся калькулятор)"},
     ]})
     call("setChatMenuButton", {"menu_button": {"type": "commands"}})
 

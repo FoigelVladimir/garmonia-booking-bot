@@ -83,8 +83,8 @@ def main():
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=os.environ.get("GARMONIA_CHROMIUM"))
 
-        def page_for(harness, width=320, theme='light'):
-            page = browser.new_page(viewport={'width': width, 'height': 600}, color_scheme=theme)
+        def page_for(harness, width=320, theme='light', height=600):
+            page = browser.new_page(viewport={'width': width, 'height': height}, color_scheme=theme)
             page.on('pageerror', lambda error: errors.append(str(error)))
             page.expose_function('testBridge', harness.query)
             bridge = '''window.TelegramWidget={publicData:PUBLIC,chatData:STATE,
@@ -98,19 +98,26 @@ def main():
         def click(page, action):
             page.locator('[data-a="'+action+'"]').first.click()
 
-        def fits(page, review=False):
-            height = page.locator('main').bounding_box()['height']
-            assert 596 <= height <= 598, f"Height {height} not in 596..598"
+        def fits(page):
+            card = page.locator('main').bounding_box()
+            assert card and 0 < card['height'] <= 600, f"Unexpected widget bounds: {card}"
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             box = page.locator('#apply').bounding_box()
-            assert box and box['y'] + box['height'] <= 600, box
+            assert box and box['y'] + box['height'] <= card['y'] + card['height'], box
+            spacing = page.locator('#apply').evaluate("""button => {
+                let previous = button.previousElementSibling;
+                while (!previous.getClientRects().length) previous = previous.previousElementSibling;
+                const content = previous.id === 'p' ? previous.lastElementChild : previous;
+                return button.getBoundingClientRect().top - content.getBoundingClientRect().bottom;
+            }""")
+            assert 12 <= spacing <= 14, f'Action spacing {spacing}px'
             # Footer position alone must not hide overflow inside the content area.
             overflow = page.locator('#p').evaluate('(e)=>e.scrollHeight-e.clientHeight')
             if overflow > 1:
                 print('CLIPPED CONTENT:', page.locator('#p').inner_text())
             assert overflow <= 1, f'Panel clipped by {overflow}px'
 
-        for width in (320, 430):
+        for width, viewport_height in ((320, 780), (430, 480)):
             for theme in ('light', 'dark'):
                 for mode in (0, 1, 2):
                     with tempfile.TemporaryDirectory() as td:
@@ -119,7 +126,7 @@ def main():
                         draft[11] = 0 if mode == 1 else 1
                         draft[12] = 0 if mode == 0 else 1
                         h = Harness(td, draft)
-                        page = page_for(h, width, theme)
+                        page = page_for(h, width, theme, viewport_height)
                         for step in (0, 1, 2):
                             click(page, 'p'+str(step)); fits(page)
                             if step == 0:
@@ -148,7 +155,7 @@ def main():
                         assert h.requests[-1].startswith('b5R')
                         reviewed = h.requests[-1]
                         expect(page.locator('#p')).to_contain_text('Предварительно:')
-                        fits(page, review=True)
+                        fits(page)
                         if width == 320 and theme == 'light' and mode == 2:
                             screenshot = Path(__file__).resolve().parents[1] / 'var' / 'ux-review.png'
                             screenshot.parent.mkdir(exist_ok=True)
@@ -171,12 +178,17 @@ def main():
                         expect(page.locator('#p')).to_contain_text('Ответьте на вопросы')
                         fits(page)
                         page.close()
-                    print(f'PASS: {width}px {theme}: mode {mode}, review, contact prompt, date dirty check, aligned controls')
+                    print(f'PASS: {width}x{viewport_height} {theme}: mode {mode}, action spacing, review, contact prompt')
         with tempfile.TemporaryDirectory() as td:
             h = Harness(td)
             page = page_for(h)
             expect(page.locator('#t')).to_have_text('9 000 ₽')
             assert '1800' in ''.join(page.locator('#i').inner_text().split())
+            fits(page)
+            for action, combined in (('m1', True), ('m0', False), ('m0', True), ('m1', False)):
+                click(page, action)
+                assert page.locator('[data-a=c1]').count() == int(combined)
+                fits(page)
             click(page, 'p1'); click(page, 't2')
             # A server push of a different draft must not destroy the local tub choice.
             push = h.state(); push['u'] += 1

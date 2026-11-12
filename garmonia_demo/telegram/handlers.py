@@ -3,7 +3,7 @@ import json
 from garmonia_demo.domain.pricing import BATH_RULES_TEXT
 from garmonia_demo.storage.repository import encode
 from garmonia_demo.telegram.entry import (
-    CALCULATE_BUTTON, FALLBACK_BUTTON, NEW_CALCULATION, REQUESTS_BUTTON, WELCOME_MESSAGE, reply_keyboard,
+    CALCULATE_BUTTON, FALLBACK_BUTTON, NEW_CALCULATION, REQUESTS_BUTTON, WELCOME_MESSAGE,
 )
 from garmonia_demo.telegram.widget_adapter import queue
 
@@ -20,7 +20,7 @@ class QuoteHandlers:
         if not self.widget:
             return outbound
         queue(db, ctx[0], ctx[1], "sendMessage", {
-            "chat_id": chat, "text": WELCOME_MESSAGE, "reply_markup": reply_keyboard(),
+            "chat_id": chat, "text": WELCOME_MESSAGE, "reply_markup": {"remove_keyboard": True},
         }, None)
         _, token = outbound
         source = db.execute("SELECT * FROM sessions WHERE token=?", (token,)).fetchone()
@@ -33,6 +33,8 @@ class QuoteHandlers:
             return "/new"
         if text == REQUESTS_BUTTON:
             return "/my"
+        if text == FALLBACK_BUTTON:
+            return "/simple"
         command = text.split(maxsplit=1)[0]
         name, separator, target = command.partition("@")
         if separator and (not self.bot_username or target.lower() != self.bot_username.lower()):
@@ -42,6 +44,8 @@ class QuoteHandlers:
     def fallback_action(self, db, ctx, chat, actor, action):
         if (self.inquiries and not self.inquiries.legacy_telegram and chat.get("type") == "private"
                 and actor == chat.get("id")):
+            if action == ["start"]:
+                self.inquiries.abort_contact_input(db, actor, ctx[2])
             return self.inquiries.fallback(db, ctx, actor, action)
         return "Действие недоступно."
 
@@ -150,7 +154,7 @@ class QuoteHandlers:
                     "text": f"DEMO_ADMIN_CHAT_ID={chat['id']}\nDEMO_ADMIN_USER_IDS={actor}",
                 }, None)
                 return None, ""
-            if private and message_text == FALLBACK_BUTTON:
+            if action in ("/simple", "/fallback"):
                 self.fallback_action(db, ctx, chat, actor, ["start"])
             elif action in ("/start", "/new", "/buttons", "/my", "/requests", "/rules"):
                 if self.inquiries:
@@ -160,7 +164,7 @@ class QuoteHandlers:
                         self.inquiries.customer_list(db, ctx, actor)
                 elif action == "/rules":
                     queue(db, epoch, update["update_id"], "sendMessage", {
-                        "chat_id": actor, "text": BATH_RULES_TEXT, "reply_markup": reply_keyboard(),
+                        "chat_id": actor, "text": BATH_RULES_TEXT,
                     }, None)
                 elif action == "/buttons":
                     outbound = self.quotes.open(db, actor, now)
@@ -307,7 +311,7 @@ class QuoteHandlers:
                     "text": f"DEMO_ADMIN_CHAT_ID={chat['id']}\nDEMO_ADMIN_USER_IDS={actor}",
                 }, None)
                 return None, ""
-            if private and message_text == FALLBACK_BUTTON:
+            if action in ("/simple", "/fallback"):
                 self.fallback_action(db, ctx, chat, actor, ["start"])
             elif action in ("/start", "/new", "/buttons", "/my", "/requests", "/rules"):
                 if self.inquiries:
@@ -320,7 +324,7 @@ class QuoteHandlers:
                             await self.inquiries.async_customer_list(db, ctx, actor)
                 elif action == "/rules":
                     queue(db, epoch, update["update_id"], "sendMessage", {
-                        "chat_id": actor, "text": BATH_RULES_TEXT, "reply_markup": reply_keyboard(),
+                        "chat_id": actor, "text": BATH_RULES_TEXT,
                     }, None)
                 elif action == "/buttons":
                     outbound = self.quotes.open(db, actor, now)
