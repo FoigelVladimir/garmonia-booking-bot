@@ -1,6 +1,7 @@
 """Run the persistent chat version of the Garmonia demo."""
 
 import argparse
+import asyncio
 import sqlite3
 import sys
 import threading
@@ -12,6 +13,7 @@ from garmonia_demo.application.quotes import Quotes
 from garmonia_demo.application.inquiries import Inquiries
 from garmonia_demo.build_widget import render_widget
 from garmonia_demo.delivery.worker import Worker
+from garmonia_demo.storage.maintenance import maintenance_loop
 from garmonia_demo.storage.repository import Repository
 from garmonia_demo.storage.sheets_crm import MemoryCRM, exporter_from_settings
 from garmonia_demo.telegram.entry import register_menu, setup_profile
@@ -78,6 +80,9 @@ def main():
                                telegram_enabled=False, telegram_admin=False)
         threads.append(threading.Thread(target=run_worker, args=(sheets_worker, stop),
                                         kwargs={"purge": False}, daemon=True))
+    if not options.fresh_demo:
+        threads.append(threading.Thread(target=lambda: asyncio.run(maintenance_loop(repository, crm, stop)),
+                                        name="garmonia-maintenance", daemon=True))
     print("Listening as @" + me["username"], flush=True)
     if not sheets_enabled:
         print("Google Таблицы не настроены. Заявки сохраняются в очереди.", flush=True)

@@ -1421,8 +1421,8 @@ class Inquiries:
             if row["assigned_admin_id"] is not None:
                 return "Запрос уже в работе."
             db.execute(
-                "UPDATE delivery_jobs SET status='sent',remote_message_id=? WHERE id=?",
-                (message_id, row["job_id"]),
+                "UPDATE delivery_jobs SET status='sent',remote_message_id=?,updated_at=? WHERE id=?",
+                (message_id, ctx[2], row["job_id"]),
             )
             version = self.transition(db, ctx, row, actor, "in_review", assigned=actor)
             self.message(db, ctx, row["owner_id"], f"Администратор взял запрос №{inquiry_id} в работу.",

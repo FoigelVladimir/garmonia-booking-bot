@@ -12,7 +12,7 @@ from garmonia_demo.application.quotes import Quotes
 from garmonia_demo.delivery.worker import Worker
 from garmonia_demo.storage.repository import Repository
 from garmonia_demo.storage.sheets_crm import (
-    CHECK, CONFIRMED, HEADERS, IN_PROGRESS, MOSCOW, NEW, MemoryCRM, SheetsCRM, build_sheet_row,
+    APPLICATION_HEADERS, CHECK, CONFIRMED, HEADERS, IN_PROGRESS, MOSCOW, NEW, MemoryCRM, SheetsCRM, build_sheet_row,
 )
 from garmonia_demo.telegram.handlers import QuoteHandlers
 from garmonia_demo.telegram.polling import Poller
@@ -42,7 +42,7 @@ class SheetsCRMTests(unittest.TestCase):
             "note": "  +FORMULA()",
         }
         row = build_sheet_row(6, now.timestamp(), snapshot, "anna")
-        self.assertEqual(len(row), len(HEADERS))
+        self.assertEqual(len(row), len(APPLICATION_HEADERS))
         self.assertEqual(row[:8], [6, "11.11.2026 в 11:00", NEW, "'=Анна", "'+79991234567",
                                   "'@anna", "Баня и коттедж", "14.11.2026 в 15:00"])
         self.assertEqual(row[8:15], [3, 5, "Гармония (6 500 ₽)", "Классика (участников: 2)",
@@ -60,12 +60,12 @@ class SheetsCRMTests(unittest.TestCase):
         spreadsheet = client.open_by_key.return_value
         spreadsheet.worksheet.side_effect = gspread.WorksheetNotFound("Заявки")
         sheet = spreadsheet.add_worksheet.return_value
+        sheet.col_count = 20
+        sheet.row_count = 1000
         sheet.row_values.return_value = []
         exporter = SheetsCRM("example", "service_account.json", "Заявки")
-        diagnostic = SimpleNamespace(row=2)
-        earlier = SimpleNamespace(row=3)
-        new = SimpleNamespace(row=4)
-        sheet.findall.side_effect = [[diagnostic], [new], [diagnostic, earlier]]
+        sheet.col_values.side_effect = [[HEADERS[0], "1"], [HEADERS[0], "1", "1", "2"],
+                                        [HEADERS[0], "1", "1", "2"]]
         sheet.cell.side_effect = [SimpleNamespace(value=CHECK), SimpleNamespace(value=CHECK),
                                   SimpleNamespace(value=NEW), SimpleNamespace(value=IN_PROGRESS)]
         sheet.append_row.return_value = {"updates": {"updatedRange": "'Заявки'!A4:S4"}}
@@ -75,11 +75,12 @@ class SheetsCRMTests(unittest.TestCase):
         self.assertEqual(exporter.append(row, replaces=1), 4)
         service_account.assert_called_once_with(filename="service_account.json")
         spreadsheet.add_worksheet.assert_called_once_with(title="Заявки", rows=1000, cols=20)
-        sheet.update.assert_called_once_with(values=[HEADERS], range_name="A1:S1", value_input_option="RAW")
+        sheet.update.assert_called_once_with(values=[HEADERS], range_name="A1:T1", value_input_option="RAW")
         sheet.freeze.assert_called_once_with(rows=1)
         self.assertTrue(sheet.format.call_args.args[1]["textFormat"]["bold"])
         sheet.append_row.assert_called_once()
         self.assertEqual(sheet.append_row.call_args.kwargs["value_input_option"], "USER_ENTERED")
+        self.assertEqual(sheet.append_row.call_args.kwargs["table_range"], "A1:S1")
         sheet.add_validation.assert_called_once()
         self.assertIn(CONFIRMED, sheet.add_validation.call_args.args[2])
         sheet.update_cell.assert_called_once_with(3, 3, IN_PROGRESS + " -> Заменена новой заявкой №2")

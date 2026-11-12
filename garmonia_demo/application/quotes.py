@@ -152,8 +152,8 @@ class Quotes:
              encode({"d": visit_draft, "snapshot": visit_snapshot}) if visit_draft is not None else None),
         )
         changed = db.execute(
-            "UPDATE quotes SET current_revision=? WHERE id=? AND current_revision IS ?",
-            (next_revision, quote_id, revision),
+            "UPDATE quotes SET current_revision=?,updated_at=? WHERE id=? AND current_revision IS ?",
+            (next_revision, now, quote_id, revision),
         )
         if changed.rowcount != 1:
             raise RuntimeError("Quote head changed inside write transaction")

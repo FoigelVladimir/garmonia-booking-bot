@@ -79,8 +79,8 @@ class Worker:
                     retry_at = int(self.clock()) + delay
             remote_id = sent.get("message_id") if isinstance(sent, dict) else None
             cursor = db.execute(
-                "UPDATE delivery_jobs SET status=?,remote_message_id=? WHERE id=? AND status='in_flight'",
-                (status, remote_id, job["id"]),
+                "UPDATE delivery_jobs SET status=?,remote_message_id=?,updated_at=? WHERE id=? AND status='in_flight'",
+                (status, remote_id, int(self.clock()), job["id"]),
             )
             if cursor.rowcount and retry_at is not None:
                 db.execute("UPDATE inquiry_cards SET attempts=attempts+1,due_at=? WHERE job_id=?",
@@ -152,8 +152,8 @@ class Worker:
                     retry_at = int(self.clock()) + delay
             remote_id = sent.get("message_id") if isinstance(sent, dict) else None
             cursor = db.execute(
-                "UPDATE delivery_jobs SET status=?,remote_message_id=? WHERE id=? AND status='in_flight'",
-                (status, remote_id, job["id"]),
+                "UPDATE delivery_jobs SET status=?,remote_message_id=?,updated_at=? WHERE id=? AND status='in_flight'",
+                (status, remote_id, int(self.clock()), job["id"]),
             )
             if cursor.rowcount and retry_at is not None:
                 db.execute("UPDATE inquiry_cards SET attempts=attempts+1,due_at=? WHERE job_id=?",
@@ -168,6 +168,10 @@ class Worker:
         return True
 
     def send_sheet(self, job):
+        with self.repository.sheet_write():
+            self.deliver_sheet_job(job)
+
+    def deliver_sheet_job(self, job):
         payload = json.loads(job["payload"])
         try:
             if job["method"] == "appendSheetRow":
@@ -187,9 +191,14 @@ class Worker:
             return
         with self.repository.write() as db:
             changed = db.execute(
-                "UPDATE delivery_jobs SET status='sent',remote_message_id=? WHERE id=? AND status='in_flight'",
-                (index, job["id"]),
+                "UPDATE delivery_jobs SET status='sent',remote_message_id=?,updated_at=? "
+                "WHERE id=? AND status='in_flight'",
+                (index, int(self.clock()), job["id"]),
             ).rowcount
+            if changed and job["method"] == "updateSheetStatus":
+                db.execute("UPDATE delivery_jobs SET remote_message_id=? WHERE method='appendSheetRow' "
+                           "AND id=(SELECT job_id FROM inquiry_cards WHERE inquiry_id=?)",
+                           (index, payload["inquiry_id"]))
             inquiry_id = job["inquiry_id"]
             if changed and inquiry_id:
                 delivered = db.execute("UPDATE inquiries SET status='delivered' WHERE id=? AND status='queued'",
