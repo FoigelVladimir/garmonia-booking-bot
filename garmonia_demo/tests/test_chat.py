@@ -95,6 +95,7 @@ class ChatWidgetTests(unittest.TestCase):
             self.assertTrue(worker.send_one())
             method, reopened = calls[-1]
             self.assertEqual(method, "sendWidget")
+            self.assertEqual(reopened["height"], 588)
             state = json.loads(reopened["chat_data"])
             for key in ("qr", "d"):
                 self.assertEqual(state[key], saved["state"][key])

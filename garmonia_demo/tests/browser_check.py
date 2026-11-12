@@ -50,7 +50,7 @@ class Harness:
     def query(self, raw):
         self.requests.append(raw)
         if raw.startswith('b5'):
-            assert len(raw.encode()) <= 64, raw
+            assert len(raw.encode()) <= 58, raw
         with self.repo.write() as db:
             result = self.widget.handle(db, 0, len(self.requests)+1, {'id': 'test', 'from': {'id': 42},
                 'chat': {'id': 42, 'type': 'private'}, 'message_id': 1,
@@ -84,15 +84,19 @@ def main():
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=os.environ.get("GARMONIA_CHROMIUM"))
 
-        def page_for(harness, width=320, theme='light', height=600):
+        def page_for(harness, width=320, theme='light', height=600, broken_events=False, active_requests=None):
             page = browser.new_page(viewport={'width': width, 'height': height}, color_scheme=theme)
             page.on('pageerror', lambda error: errors.append(str(error)))
             page.expose_function('testBridge', harness.query)
             bridge = '''window.TelegramWidget={publicData:PUBLIC,chatData:STATE,
-              onEvent(n,f){this.changed=f},ready(){},
+              onEvent(n,f){SUBSCRIBE},ready(){this.drawn=!!document.querySelector('#p .j')},
               async request(raw){return {result:JSON.stringify(await window.testBridge(raw))}}};'''
+            bridge = bridge.replace('SUBSCRIBE', 'throw Error("events unavailable")' if broken_events else 'this.changed=f')
             bridge = bridge.replace('PUBLIC', json.dumps(json.dumps(widget_public_data(), ensure_ascii=False)))
-            bridge = bridge.replace('STATE', json.dumps(json.dumps(harness.state(), ensure_ascii=False)))
+            state = harness.state()
+            if active_requests is not None:
+                state['ac'] = active_requests
+            bridge = bridge.replace('STATE', json.dumps(json.dumps(state, ensure_ascii=False)))
             page.set_content(html.replace('<script>', '<script>'+bridge+'</script><script>', 1))
             return page
 
@@ -109,14 +113,14 @@ def main():
             assert box and box['height'] == 46 and box['y'] - card['y'] == 534, box
             panel = page.locator('#p')
             assert panel.evaluate('el => el.scrollWidth <= el.clientWidth')
-            if panel.evaluate('el => el.scrollHeight > el.clientHeight'):
-                assert panel.evaluate('el => { el.scrollTop = el.scrollHeight; return el.scrollTop > 0 }')
-                panel.evaluate('el => { el.scrollTop = 0 }')
+            assert panel.evaluate('el => el.scrollHeight <= el.clientHeight')
 
         def service_tabs(page, mode, active):
             tabs = page.locator('#q')
+            if mode != 2:
+                expect(tabs).to_have_count(0)
+                return
             expect(tabs).to_be_visible()
-            expect(tabs).to_have_css('height', '30px')
             expect(tabs).to_have_css('margin-bottom', '8px')
             expect(tabs).to_have_css('background-color', 'rgba(0, 0, 0, 0)')
             expect(tabs).to_have_css('border-top-width', '0px')
@@ -124,22 +128,18 @@ def main():
             for index in (0, 1):
                 tab = tabs.locator(f'[data-a=c{index}]')
                 expect(tab).to_have_text(('Баня', 'Коттедж')[index])
-                expect(tab).to_have_css('height', '26px')
-                if mode == 2 or mode == index:
-                    expect(tab).to_be_enabled()
-                    expect(tab).to_have_css('opacity', '1')
-                else:
-                    expect(tab).to_be_disabled()
-                    expect(tab).to_have_css('opacity', '0.35')
-                    expect(tab).to_have_css('pointer-events', 'none')
+                expect(tab).to_be_enabled()
+                expect(tab).to_have_css('display', 'flex')  # Inline-flex is blockified inside the flex row.
+                expect(tab).to_have_css('min-width', '72px')
+                expect(tab).to_have_css('white-space', 'nowrap')
+                assert tab.evaluate('el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight')
                 if index == active:
                     expect(tab).to_have_class('h')
-                    expect(tab).to_have_css('background-color', 'rgb(250, 246, 240)')
-                    expect(tab).to_have_css('border-top-color', 'rgb(200, 191, 168)')
+                    expect(tab).to_have_css('background-color', 'rgb(37, 88, 66)')
                 else:
-                    expect(tab).to_have_css('background-color', 'rgba(0, 0, 0, 0)')
+                    expect(tab).to_have_css('background-color', 'rgb(227, 237, 231)')
 
-        for width, viewport_height in ((320, 780), (430, 480)):
+        for width, viewport_height in ((320, 780), (375, 700), (430, 480), (800, 700)):
             for theme in ('light', 'dark'):
                 for mode in (0, 1, 2):
                     with tempfile.TemporaryDirectory() as td:
@@ -233,27 +233,46 @@ def main():
                     print(f'PASS: {width}x{viewport_height} {theme}: mode {mode}, fixed height, review, contact prompt')
                 with tempfile.TemporaryDirectory() as td:
                     page = page_for(Harness(td), width, theme, viewport_height)
-                    row_top = page.locator('#p .j').evaluate('el => el.getBoundingClientRect().top + scrollY')
                     for action, mode, active in (('m1', 2, 0), ('c1', 2, 1), ('m0', 1, 1),
                                                  ('m0', 2, 1), ('m1', 0, 0)):
                         click(page, action)
                         service_tabs(page, mode, active)
                         fits(page)
-                        assert page.locator('#p .j').evaluate('el => el.getBoundingClientRect().top + scrollY') == row_top
                     page.close()
+        with tempfile.TemporaryDirectory() as td:
+            desktop = page_for(Harness(td), 800, broken_events=True)
+            assert desktop.evaluate('TelegramWidget.drawn')
+            expect(desktop.locator('#apply')).to_have_text('Далее →')
+            desktop.locator('#apply').click()
+            expect(desktop.locator('#apply')).to_have_text('К расчёту →')
+            fits(desktop)
+            desktop.close()
+        fallback = browser.new_page(viewport={'width': 800, 'height': 700})
+        fallback.on('pageerror', lambda error: errors.append(str(error)))
+        fallback.set_content(html)
+        expect(fallback.locator('#n')).to_have_text('/start')
+        expect(fallback.locator('#apply')).to_be_disabled()
+        fits(fallback)
+        fallback.close()
+        with tempfile.TemporaryDirectory() as td:
+            page = page_for(Harness(td, maximum), active_requests=1)
+            expect(page.locator('#y')).to_have_text('Мои заявки (1)')
+            click(page, 'p2')
+            fits(page)
+            page.close()
         with tempfile.TemporaryDirectory() as td:
             h = Harness(td)
             page = page_for(h)
             for selector, property_name, expected in (
-                ('body', 'background-color', 'rgb(242, 236, 225)'),
-                ('#p .j', 'background-color', 'rgb(250, 246, 240)'),
-                ('#p .j', 'border-top-color', 'rgb(226, 217, 200)'),
-                ('#m', 'background-color', 'rgb(229, 222, 201)'),
-                ('#apply', 'background-color', 'rgb(35, 61, 50)'),
-                ('#apply', 'color', 'rgb(250, 246, 240)'),
+                ('body', 'background-color', 'rgb(243, 240, 232)'),
+                ('#rulesBtn', 'background-color', 'rgb(216, 232, 224)'),
+                ('#p .j', 'background-color', 'rgb(234, 242, 237)'),
+                ('#p .j', 'border-top-color', 'rgb(200, 221, 209)'),
+                ('#m', 'background-color', 'rgb(219, 232, 225)'),
+                ('#apply', 'background-color', 'rgb(29, 63, 47)'),
                 ('#t', 'font-size', '30px'),
-                ('#i', 'background-color', 'rgb(227, 232, 227)'),
-                ('.b button:first-of-type', 'background-color', 'rgb(235, 228, 213)'),
+                ('#i', 'background-color', 'rgb(212, 231, 221)'),
+                ('.b button:first-of-type', 'background-color', 'rgb(212, 230, 220)'),
                 ('.b b', 'background-color', 'rgba(0, 0, 0, 0)'),
             ):
                 expect(page.locator(selector).first).to_have_css(property_name, expected)
@@ -268,7 +287,7 @@ def main():
             assert birthday.evaluate('e => e.offsetTop - (e.previousElementSibling.offsetTop + e.previousElementSibling.offsetHeight)') == 10
             birthday.click()
             expect(birthday.locator('b')).to_have_text('✓ Применено · −15%')
-            expect(birthday).to_have_css('border-top-color', 'rgb(184, 93, 59)')
+            expect(birthday).to_have_css('border-top-color', 'rgb(37, 88, 66)')
             birthday.click()
             expect(birthday.locator('b')).to_have_text('Выбрать · −15%')
             for action, mode in (('m1', 2), ('m0', 1), ('m0', 2), ('m1', 0)):
@@ -281,12 +300,18 @@ def main():
             expect(page.locator('.pl')).to_have_text('Прогрев дубовыми вениками (15 мин) · 3 500 ₽ за гостя')
             fits(page)
             click(page, 'k0'); click(page, 't2')
+            expect(page.locator('[data-a=t2]')).to_have_css('background-color', 'rgb(207, 228, 216)')
             # A server push of a different draft must not destroy the local tub choice.
             push = h.state(); push['u'] += 1
             page.evaluate('(n)=>{TelegramWidget.chatData=JSON.stringify(n);TelegramWidget.changed()}', push)
             expect(page.locator('[data-a=t2]')).to_have_class('h')
             expect(page.locator('[data-a=keep]')).to_be_visible()
             click(page, 'keep'); click(page, 'p2')
+            expect(page.locator('#p [data-a=p0]')).to_have_css('background-color', 'rgb(219, 232, 225)')
+            expect(page.locator('.e').first).to_have_css('font-size', '15px')
+            expect(page.locator('.e').first).to_have_css('padding-top', '8px')
+            expect(page.locator('.e').last).to_have_css('font-size', '17px')
+            expect(page.locator('.av')).to_have_css('font-size', '13.5px')
             fits(page)
             page.close()
         with tempfile.TemporaryDirectory() as td:

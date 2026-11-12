@@ -118,7 +118,7 @@ class WidgetAdapter:
         if page is not None:
             state["p"] = page
         queue(db, epoch, update_id, "sendWidget", {
-            "chat_id": chat, "html": self.html, "height": 0, "allow_queries": True,
+            "chat_id": chat, "html": self.html, "height": 588, "allow_queries": True,
             "chat_data": self.chat_data(state), "public_data": encode(widget_public_data(self.quotes.catalog)),
         }, quote_id, token)
 

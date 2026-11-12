@@ -128,7 +128,7 @@ def render_widget(template_name="widget/skeleton.html"):
         "chat_data_fixture": len(compact(widget_chat_state(state, catalog)).encode()),
         "public_data": len(compact(widget_public_data(catalog)).encode()),
     }
-    limits = (32768, 4032, 64, 1024, 1024, 1024)
+    limits = (32768, 4032, 58, 1024, 1024, 1024)
     for (name, size), limit in zip(sizes.items(), limits, strict=True):
         if size > limit:
             raise ValueError(f"{name} exceeds {limit} bytes: {size}")
