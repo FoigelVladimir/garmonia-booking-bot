@@ -102,11 +102,11 @@ def main():
         def fits(page):
             card = page.locator('main').bounding_box()
             height = page.evaluate('document.body.scrollHeight')
-            assert card and card['height'] == height == 584, f"Unexpected widget bounds: {card}, body={height}"
+            assert card and card['height'] == height == 588, f"Unexpected widget bounds: {card}, body={height}"
             heights.append(height)
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             box = page.locator('#apply').bounding_box()
-            assert box and box['height'] == 46 and box['y'] - card['y'] == 530, box
+            assert box and box['height'] == 46 and box['y'] - card['y'] == 534, box
             panel = page.locator('#p')
             assert panel.evaluate('el => el.scrollWidth <= el.clientWidth')
             if panel.evaluate('el => el.scrollHeight > el.clientHeight'):
@@ -116,18 +116,28 @@ def main():
         def service_tabs(page, mode, active):
             tabs = page.locator('#q')
             expect(tabs).to_be_visible()
-            expect(tabs).to_have_css('height', '36px')
-            expect(tabs).to_have_css('margin-bottom', '10px')
+            expect(tabs).to_have_css('height', '30px')
+            expect(tabs).to_have_css('margin-bottom', '8px')
+            expect(tabs).to_have_css('background-color', 'rgba(0, 0, 0, 0)')
+            expect(tabs).to_have_css('border-top-width', '0px')
+            expect(tabs.locator('span')).to_have_text('Параметры:')
             for index in (0, 1):
                 tab = tabs.locator(f'[data-a=c{index}]')
                 expect(tab).to_have_text(('Баня', 'Коттедж')[index])
+                expect(tab).to_have_css('height', '26px')
                 if mode == 2 or mode == index:
                     expect(tab).to_be_enabled()
+                    expect(tab).to_have_css('opacity', '1')
                 else:
                     expect(tab).to_be_disabled()
-                    expect(tab).to_have_css('opacity', '0.32')
+                    expect(tab).to_have_css('opacity', '0.35')
                     expect(tab).to_have_css('pointer-events', 'none')
-                expect(tab).to_have_class('h' if index == active else '')
+                if index == active:
+                    expect(tab).to_have_class('h')
+                    expect(tab).to_have_css('background-color', 'rgb(250, 246, 240)')
+                    expect(tab).to_have_css('border-top-color', 'rgb(200, 191, 168)')
+                else:
+                    expect(tab).to_have_css('background-color', 'rgba(0, 0, 0, 0)')
 
         for width, viewport_height in ((320, 780), (430, 480)):
             for theme in ('light', 'dark'):
@@ -143,6 +153,7 @@ def main():
                         total = page.locator('#t').bounding_box()
                         badge = page.locator('#i')
                         assert badge.bounding_box()['x'] >= total['x'] + total['width']
+                        assert badge.bounding_box()['height'] <= page.locator('#h').bounding_box()['height']
                         assert page.locator('#t').evaluate("""element => {
                             const text = document.createRange();
                             text.selectNodeContents(element);
@@ -233,6 +244,22 @@ def main():
         with tempfile.TemporaryDirectory() as td:
             h = Harness(td)
             page = page_for(h)
+            for selector, property_name, expected in (
+                ('body', 'background-color', 'rgb(242, 236, 225)'),
+                ('#p .j', 'background-color', 'rgb(250, 246, 240)'),
+                ('#p .j', 'border-top-color', 'rgb(226, 217, 200)'),
+                ('#m', 'background-color', 'rgb(229, 222, 201)'),
+                ('#apply', 'background-color', 'rgb(35, 61, 50)'),
+                ('#apply', 'color', 'rgb(250, 246, 240)'),
+                ('#t', 'font-size', '30px'),
+                ('#i', 'background-color', 'rgb(227, 232, 227)'),
+                ('.b button:first-of-type', 'background-color', 'rgb(235, 228, 213)'),
+                ('.b b', 'background-color', 'rgba(0, 0, 0, 0)'),
+            ):
+                expect(page.locator(selector).first).to_have_css(property_name, expected)
+            for selector in ('body', '#apply'):
+                assert page.locator(selector).evaluate('el => getComputedStyle(el).fontFamily.startsWith("ui-rounded")')
+                expect(page.locator(selector)).to_have_css('font-variant-numeric', 'tabular-nums')
             expect(page.locator('#t')).to_have_text('9 000 ₽')
             assert '1800' in ''.join(page.locator('#i').inner_text().split())
             fits(page)
@@ -241,7 +268,7 @@ def main():
             assert birthday.evaluate('e => e.offsetTop - (e.previousElementSibling.offsetTop + e.previousElementSibling.offsetHeight)') == 10
             birthday.click()
             expect(birthday.locator('b')).to_have_text('✓ Применено · −15%')
-            expect(birthday).to_have_css('border-top-color', 'rgb(230, 190, 138)')
+            expect(birthday).to_have_css('border-top-color', 'rgb(184, 93, 59)')
             birthday.click()
             expect(birthday.locator('b')).to_have_text('Выбрать · −15%')
             for action, mode in (('m1', 2), ('m0', 1), ('m0', 2), ('m1', 0)):

@@ -1,48 +1,45 @@
 <!doctype html><html lang=ru><style>
 *{box-sizing:border-box}
-body{--c:#1e1b18;--s:#ffffff14;--g:#e6be8a;margin:0;font-size:14px;line-height:20px;color:#f5efe6;background:#141210}
-main{height:584px;padding:8px;display:flex;flex-direction:column;gap:4px}
+body{--c:#faf6f0;--s:#ebe4d5;--g:#b85d3b;--m:#6e675f;--b:#e2d9c8;--e:#233d32;margin:0;font-size:14px;line-height:20px;color:#1c1917;background:#f2ece1;-webkit-font-smoothing:antialiased;letter-spacing:-.015em}
+main{height:588px;padding:8px;display:flex;flex-direction:column;gap:4px}
 #p{flex:1;overflow:auto}
 .a,header,nav,#h,[data-a=z1]{display:flex;align-items:center;gap:4px}
-button{border:0;border-radius:10px;padding:6px 8px;background:var(--s);font:inherit;color:inherit}
-body,button{font-family:ui-rounded,"SF Pro Rounded",Bahnschrift,"Trebuchet MS",system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased;letter-spacing:-.015em;font-variant-numeric:tabular-nums}
-b{font-weight:600}
+button{border:1px solid transparent;border-radius:10px;padding:6px 8px;background:var(--s);font:inherit;color:inherit;letter-spacing:inherit}
+body,button{font-family:ui-rounded,"SF Pro Rounded",Bahnschrift,"Trebuchet MS",system-ui,-apple-system,sans-serif;font-variant-numeric:tabular-nums}
 :disabled{opacity:.5}
-:focus-visible{outline:2px solid var(--g)}
-small{display:block;color:#c4b8a8;font-size:12px;line-height:16px}
-button.h,#m .h{background:#42362b}
-header button{padding:4px 10px;font-size:12px;background:#ffffff12;border-radius:99px}
-nav,.j,.f,[data-a=z1]{background:var(--c);border-radius:16px;border:1px solid #ffffff12}
-nav{padding:4px}
+small{display:block;color:var(--m);font-size:12px;line-height:16px}
+button.h{background:#f5eae4;border-color:var(--g)}
+header button{font-size:12px}
+nav,.j,.f,[data-a=z1]{background:var(--c);border-radius:16px;border:1px solid var(--b)}
+nav{padding:4px;background:#e5dec9}
 .a button,nav button{flex:1}
-nav button{padding:6px 2px}
-#m button,#s button{background:none}
+nav button{padding:6px 2px;background:none}
 #s{padding:0;background:none;border:0;font-size:12px}
-#s button{border-bottom:2px solid var(--s);border-radius:0}
-#s .h,[data-a=z1].h{border-color:var(--g)}
-header,#h,[data-a=z1]{justify-content:space-between}
+#s button{border:0;border-bottom:2px solid var(--s);border-radius:0;background:none}
+#s .h{border-color:var(--g)}
+header,#h,#q,[data-a=z1]{justify-content:space-between}
 header,#m,#s,#h,#p .a{margin-bottom:4px}
-nav+nav{margin-bottom:8px}
-#q{height:36px;margin-bottom:10px;padding:0 4px}
-#q>:disabled{opacity:.32;pointer-events:none;border-color:transparent}
-#h{height:40px}
-#t{font-size:24px;white-space:nowrap;font-weight:800;letter-spacing:-.03em}
-#i{padding:2px 6px;border-radius:8px;background:#e6be8a20;color:var(--g)}
-.ib,.pl,.ds{margin-top:4px}
+nav+nav,#q{margin-bottom:8px}
+#q{height:30px;padding:0 2px;gap:6px;background:none;border:0;color:var(--m);font-size:12px;font-weight:500}
+#q span{flex:1}
+#q button{flex:none;height:26px;padding:0 12px;border-radius:99px;font-weight:600}
+#q .h,#m .h{background:var(--c);border-color:#c8bfa8;color:#1c1917;font-weight:700}
+#q>:disabled{opacity:.35;pointer-events:none}
+#h{height:56px}
+#t{font-size:30px;white-space:nowrap;font-weight:800;letter-spacing:-.03em}
+#i{padding:4px 8px;border-radius:8px;background:#e3e8e3;color:var(--e);font-weight:700}
 .b{display:grid;grid-template-columns:minmax(0,1fr) 30px 96px 30px;align-items:center;justify-items:center;padding:3px 0}
 .b span{justify-self:start}
-.b button{width:30px;height:30px;padding:0;border-radius:8px;color:var(--g)}
+.b button{width:30px;height:30px;padding:0;border-radius:8px;border:1px solid #dcd3c2;font-weight:700}
 .c{display:grid;grid-template-columns:1fr 1fr;gap:4px}
-.c button{text-align:left}
 .j{padding:4px 8px}
 .e{display:flex;justify-content:space-between;gap:4px;font-size:13px;line-height:16px}
 .e b{white-space:nowrap}
-.tot{border-top:1px solid #fff2;margin-top:4px;padding-top:4px;font-size:14px}
-.f{padding:8px 12px;white-space:pre-line}
+.tot{border-top:1px solid var(--b);padding-top:4px}
+.f{padding:8px;white-space:pre-line}
 [data-a=z1]{width:100%;margin-top:10px;text-align:left}
 [data-a=z1] b{color:var(--g);font-size:12px;white-space:nowrap}
-#n{text-align:center}
-#apply{margin-top:6px;height:46px;background:linear-gradient(#e6be7a,#cfa052);color:#211a12;font-size:15px;font-weight:600}
+#apply{height:46px;background:var(--e);color:var(--c);border:0;border-radius:12px;font-size:15px;font-weight:700}
 #n:empty,#e:empty,[hidden]{display:none!important}
 </style><main>
 <header><b id=title></b><button id=rulesBtn data-a=rules></button><button id=y data-a=status hidden></button></header>
@@ -56,7 +53,7 @@ const W=window.TelegramWidget,J=JSON.parse,$=id=>document.getElementById(id);
 const C=J(W.publicData,(_,v)=>typeof v==='string'?v.replace(/~(.)|[@-_]/g,(c,l)=>l||String.fromCharCode(c.charCodeAt(0)+1008)):v);
 const P=C.p,U=C.u,L=J(W.chatData).l.split('|');
 $('title').textContent=L[0];$('rulesBtn').textContent=L[1];
-let state,d,remote,page=0,ret=0,part=0,addonTab=0,busy=false,reviewed='',review='',sent=0,note='',contact=false;
+let state,d,remote,page=0,ret=0,part=0,addonTab=0,busy,reviewed,review,sent,note,contact;
 const json=JSON.stringify,stamp=()=>json(d),dirty=()=>!state.full||stamp()!==json(state.d),nonce=()=>Math.random().toString(36).slice(2,10),money=n=>(n<0?'−':'')+Math.round(Math.abs(n||0)/100).toLocaleString('ru-RU')+' ₽';
 const date=n=>new Date(n*864e5).toLocaleDateString('ru-RU',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'}),time=n=>(n>>1)+':'+(n%2?'30':'00');
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,Math.trunc(v)||a));
@@ -87,14 +84,14 @@ const [x,y,z]=C.x[7];return '≈ '+(d[0]===2&&bg!==cg?money(b/bg)+x+bg+') + '+mo
 function render(){
 const price=estimate();
 const badge=$('y');badge.hidden=!state.ac;badge.textContent=L[21]+' ('+state.ac+')';badge.disabled=busy;
-const hasBath=d[0]!==1,hasStay=!!d[0],focus=page===2&&(review||sent);$('h').hidden=!!focus;
+const hasBath=d[0]!==1,hasStay=!!d[0];$('h').hidden=page===2&&!!(review||sent);
 $('m').innerHTML=button((hasBath?'✓ ':'')+L[2],'m0',hasBath)+button((hasStay?'✓ ':'')+L[3],'m1',hasStay);
 $('s').innerHTML=choose(L.slice(4,7),'p',page);
 $('t').textContent=money(price.total);$('i').textContent=guest(price.total,price.bath,d[3],d[8]);
 if(d[0]<2)part=d[0];
-const stay=part===1;
-let body=page<2?'<nav id=q>'+button(L[2],'c0',!stay,!hasBath)+button(L[3],'c1',stay,!hasStay)+'</nav>':'',extra='';
-if(page===0)body+='<div class=j>'+(stay?row(L[7],date(d[7]),7)+row(L[8],d[9],9)+row(L[9],d[8],8):row(L[10],date(d[1]),1)+row(L[11],d[13]+' ч',13)+row(L[12],time(d[2]),2)+row(L[13],d[3],3))+'</div>'+(stay?'<small class=ib>'+U[7]+'</small>':button(L[14]+'<b>'+C.x[5][+(d[11]===1)]+' · −15%</b>','z1',d[11]===1));
+const stay=part;
+let body=page<2?'<nav id=q><span>'+U[14]+'</span>'+button(L[2],'c0',!stay,!hasBath)+button(L[3],'c1',stay,!hasStay)+'</nav>':'',extra='';
+if(page===0)body+='<div class=j>'+(stay?row(L[7],date(d[7]),7)+row(L[8],d[9],9)+row(L[9],d[8],8):row(L[10],date(d[1]),1)+row(L[11],d[13]+' ч',13)+row(L[12],time(d[2]),2)+row(L[13],d[3],3))+'</div>'+(stay?'<small>'+U[7]+'</small>':button(L[14]+'<b>'+C.x[5][+(d[11]===1)]+' · −15%</b>','z1',d[11]===1));
 if(page===1){if(stay)body+='<div class=c>'+L.slice(15,18).map((s,i)=>button(s,'f'+i,d[10]>>i&1)).join('')+'</div>';
 else{body+='<nav>'+choose(L.slice(18,20),'k',addonTab)+'</nav>';
 if(!addonTab)body+='<div class=c>'+C.t.map((x,i)=>button('<b>'+x[0]+'</b><small>'+money(P[2][i])+' '+x[1]+'</small>','t'+i,d[4]===i)).join('')+'</div>';
@@ -103,7 +100,7 @@ if(page===2){if(sent){body='<h2>'+U[4]+sent+'</h2><p>'+L[33]+'</p>';}
 else if(review){body='<div class=f></div>';if(!contact)extra=button(L[22],'back');}
 else{const line=([a,b,c])=>'<div class="e '+(c||'')+'"><span>'+a+'</span><b>'+money(b)+'</b></div>';
 const adv=(hasBath?C.x[10]:'')+(hasBath&&hasStay?' · ':'')+(hasStay?U[8]+money(P[4][3]+(d[10]&1&&P[4][2])):'');
-body='<div class=a>'+choose(L.slice(23,25),'p',-1)+'</div><div class=j>'+[...price.lines,[U[9],price.total,'tot']].map(line).join('')+(adv?'<small class=ib>'+adv+'</small>':'')+'</div><small class=ds>'+C.x[4]+'</small>';extra=button(L[25],'save')+button(L[26],'share',0,dirty());}}
+body='<div class=a>'+choose(L.slice(23,25),'p',-1)+'</div><div class=j>'+[...price.lines,[U[9],price.total,'tot']].map(line).join('')+(adv?'<small>'+adv+'</small>':'')+'</div><small>'+C.x[4]+'</small>';extra=button(L[25],'save')+button(L[26],'share',0,dirty());}}
 $('p').innerHTML=body;if(review&&!sent&&page===2)$('p').firstChild.textContent=review;
 if(remote)extra=button(U[5],'reload')+button(U[6],'keep');$('e').innerHTML=extra;
 $('n').textContent=note||((dirty()&&state.qr)?C.x[3]:'');
