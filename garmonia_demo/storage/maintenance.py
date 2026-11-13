@@ -119,13 +119,17 @@ def maintain_sqlite(repository, now):
     return {"drafts_deleted": prompts + quotes + simple, "jobs_deleted": jobs, "inquiries_anonymized": anonymized}
 
 
-def archive_sheet(repository, crm, now):
+def archive_sheet(repository, crm, now, *, unparseable_rows=None):
     with repository.sheet_write():
         with repository.connect() as db:
             jobs = db.execute(
                 "SELECT method,payload FROM delivery_jobs WHERE status IN ('ready','in_flight') "
                 "AND method IN ('appendSheetRow','updateSheetStatus')",
             ).fetchall()
+            fallback_rows = {row["id"]: {"created_at": row["created_at"], "snapshot": json.loads(row["snapshot"]),
+                                         "visit_date_key": row["visit_date_key"]}
+                             for row in db.execute("SELECT i.id,i.snapshot,i.visit_date_key,coalesce(i.created_at,e.created_at) AS created_at "
+                                                   "FROM inquiries i JOIN inquiry_events e ON e.inquiry_id=i.id AND e.version=1")}
         pending = set()
         for job in jobs:
             payload = json.loads(job["payload"])
@@ -134,13 +138,14 @@ def archive_sheet(repository, crm, now):
             else:
                 pending.add(payload["inquiry_id"])
         count, indices = crm.archive_completed_sheet_rows(now=datetime.fromtimestamp(now, MOSCOW),
-                                                          pending_ids=pending)
+                                                          pending_ids=pending, fallback_rows=fallback_rows,
+                                                          unparseable_rows=unparseable_rows)
         with repository.write() as db:
             jobs = db.execute("SELECT c.job_id,c.inquiry_id FROM inquiry_cards c JOIN delivery_jobs j "
                               "ON j.id=c.job_id WHERE j.method='appendSheetRow' AND j.status='sent'")
             db.executemany("UPDATE delivery_jobs SET remote_message_id=? WHERE id=?",
                            [(indices.get(row["inquiry_id"]), row["job_id"]) for row in jobs])
-        crm.scrub_archives(now=datetime.fromtimestamp(now, MOSCOW), excluded_ids=pending | indices.keys())
+        crm.scrub_archives(now=datetime.fromtimestamp(now, MOSCOW), excluded_ids=pending | indices.keys(), fallback_rows=fallback_rows)
         return count
 
 
@@ -149,15 +154,20 @@ def compact_and_backup(repository, directory, today):
     directory.mkdir(parents=True, exist_ok=True)
     target = directory / f"garmonia_{today.isoformat()}.db"
     with repository.connect() as db:
-        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        db.execute("VACUUM")
-        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        mode = db.execute("PRAGMA auto_vacuum").fetchone()[0]
+        if mode != 2:
+            db.execute("PRAGMA auto_vacuum=INCREMENTAL")
+            if mode == 0:
+                # One-time file-format conversion; subsequent maintenance never runs a full VACUUM.
+                db.execute("VACUUM")
+        db.execute("PRAGMA incremental_vacuum(2000)").fetchall()
+        db.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchall()
         with NamedTemporaryFile(dir=directory, prefix=".garmonia-", suffix=".tmp", delete=False) as file:
             temporary = Path(file.name)
         try:
             backup = sqlite3.connect(temporary)
             try:
-                db.backup(backup)
+                db.backup(backup, pages=200, sleep=0.01)
             finally:
                 backup.close()
             os.replace(temporary, target)
@@ -178,9 +188,10 @@ def run_maintenance_cycle(repository, crm=None, *, now=None, backup_dir="backups
     with repository.sidecar_lock("maintenance"):
         summary = maintain_sqlite(repository, now)
         summary["sheet_rows_archived"] = 0
+        summary["unparseable_rows"] = []
         if crm is not None and not isinstance(crm, MemoryCRM):
             try:
-                summary["sheet_rows_archived"] = archive_sheet(repository, crm, now)
+                summary["sheet_rows_archived"] = archive_sheet(repository, crm, now, unparseable_rows=summary["unparseable_rows"])
             except Exception as error:
                 summary["sheet_error"] = type(error).__name__
         summary["backup_path"] = compact_and_backup(repository, backup_dir,
@@ -192,6 +203,8 @@ async def maintenance_loop(repository, crm, stop):
     while not stop.is_set():
         try:
             result = await asyncio.to_thread(run_maintenance_cycle, repository, crm)
+            if rows := result.get("unparseable_rows"):
+                print(json.dumps({"unparseable_rows": rows}, ensure_ascii=False), flush=True)
             if error := result.get("sheet_error"):
                 print(f"Архивация Google Таблиц не завершена ({error}).", flush=True)
         except Exception as error:

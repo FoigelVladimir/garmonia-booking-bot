@@ -106,12 +106,15 @@ class Repository:
 
     @contextmanager
     def connect(self):
-        db = sqlite3.connect(self.path, timeout=15.0, isolation_level=None)
+        db = sqlite3.connect(self.path, timeout=5.0, isolation_level=None)
         try:
             db.row_factory = sqlite3.Row
+            # Set the file format before WAL creates the first database page.
+            if db.execute("PRAGMA page_count").fetchone()[0] == 0:
+                db.execute("PRAGMA auto_vacuum=INCREMENTAL")
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("PRAGMA synchronous=NORMAL")
-            db.execute("PRAGMA busy_timeout=15000")
+            db.execute("PRAGMA busy_timeout=5000")
             db.execute("PRAGMA foreign_keys=ON")
             yield db
         finally:

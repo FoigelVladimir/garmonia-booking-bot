@@ -7,7 +7,7 @@ import unittest
 from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 from garmonia_demo.application.quotes import DEFAULT_SELECTION, Quotes
 from garmonia_demo.storage.maintenance import ANONYMIZED, DAY, maintenance_loop, run_maintenance_cycle
@@ -217,8 +217,8 @@ class SQLiteLifecycleTests(unittest.TestCase):
         crm.archive_completed_sheet_rows.return_value = (1, {inquiry: 2})
         result = run_maintenance_cycle(self.repo, crm, now=self.now, backup_dir=self.root / "backups")
         self.assertEqual(result["sheet_rows_archived"], 1)
-        crm.archive_completed_sheet_rows.assert_called_once_with(now=NOW, pending_ids={inquiry})
-        crm.scrub_archives.assert_called_once_with(now=NOW, excluded_ids={inquiry})
+        crm.archive_completed_sheet_rows.assert_called_once_with(now=NOW, pending_ids={inquiry}, fallback_rows=ANY, unparseable_rows=[])
+        crm.scrub_archives.assert_called_once_with(now=NOW, excluded_ids={inquiry}, fallback_rows=ANY)
         with self.repo.connect() as db:
             indices = db.execute("SELECT remote_message_id FROM delivery_jobs WHERE id IN (?,?) ORDER BY id",
                                  (job, archived_job)).fetchall()
