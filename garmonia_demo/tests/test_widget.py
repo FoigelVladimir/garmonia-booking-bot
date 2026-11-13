@@ -43,9 +43,11 @@ class WidgetTests(unittest.TestCase):
         const html = fs.readFileSync('garmonia_demo/widget/skeleton.html', 'utf8');
         const script = html.match(/<script>([\\s\\S]*?)<\\/script>/)[1];
         const elements = new Map();
+        const element = () => ({append() {}, replaceChildren() {}, dataset: {}});
         const document = {
+          createElement: element,
           getElementById(id) {
-            if (!elements.has(id)) elements.set(id, {style: {}});
+            if (!elements.has(id)) elements.set(id, element());
             return elements.get(id);
           },
           querySelectorAll() { return []; }

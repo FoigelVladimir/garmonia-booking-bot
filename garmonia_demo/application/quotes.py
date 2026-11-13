@@ -21,11 +21,6 @@ def rubles(kopecks):
     return f"{amount},{remainder:02d} ₽" if remainder else f"{amount} ₽"
 
 
-def local_time_label(moment, pattern):
-    offset = moment.strftime("%z")
-    return f"{moment:{pattern}} (UTC{offset[:3]}:{offset[3:5]})"
-
-
 def pricing_notes(price, selection):
     notes = []
     if "extra_guests" in price["reasons"]:
@@ -228,12 +223,12 @@ class Quotes:
                     + f"\n{self.catalog['label']}")
         price = json.loads(row["breakdown"])
         timestamp = datetime.fromtimestamp(row["created_at"], self.timezone)
-        created_label = local_time_label(timestamp, "%d.%m.%Y %H:%M")
+        created_label = timestamp.strftime("%d.%m.%Y %H:%M")
         visit = "Без даты"
         visit_start = row["visit_start"] or visit_start
         if visit_start:
             start = datetime.fromisoformat(visit_start)
-            visit = f"Желаемое время: {local_time_label(start, '%d.%m.%Y в %H:%M')}"
+            visit = f"Желаемое время: {start:%d.%m.%Y в %H:%M}"
         if "cottage" in price["reasons"]:
             return (f"🌿 Гармония · расчёт №{quote_id}\n🏡 Коттедж · "
                     f"{created_label}\n{visit}\n"

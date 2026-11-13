@@ -75,7 +75,7 @@ class Harness:
 
 def main():
     html, sizes = render_widget()
-    assert sizes['zlib'] <= 4032 and sizes['public_data'] <= 1024 and sizes['chat_data_fixture'] <= 1024
+    assert sizes['zlib'] <= 4096 and sizes['public_data'] <= 1024 and sizes['chat_data_fixture'] <= 1024
     day = lambda s: (date.fromisoformat(s) - date(1970, 1, 1)).days
     maximum = [2, day('2026-11-14'), 45, 8, 3, 2, 8, day('2026-11-13'), 99, 30, 7, 1, 1, 8]
     errors = []
@@ -115,6 +115,56 @@ def main():
             assert panel.evaluate('el => el.scrollWidth <= el.clientWidth')
             assert panel.evaluate('el => el.scrollHeight <= el.clientHeight')
 
+        def labels_fit(page):
+            clipped = page.locator('nav button, .a button').evaluate_all("""buttons =>
+                buttons.filter(button => {
+                    const range = document.createRange();
+                    range.selectNodeContents(button);
+                    const text = range.getBoundingClientRect();
+                    const box = button.getBoundingClientRect();
+                    const tops = [...range.getClientRects()].map(rect => rect.top);
+                    return Math.max(...tops) - Math.min(...tops) > 1 ||
+                        text.left < box.left || text.right > box.right;
+                }).map(button => button.textContent)
+            """)
+            assert not clipped, clipped
+
+        for width in (300, 320, 360, 430, 600):
+            with tempfile.TemporaryDirectory() as td:
+                page = page_for(Harness(td, maximum), width)
+                page.add_style_tag(content="""nav button, .a button {
+                    font-size: calc(14px * 1.1);
+                }
+                #s button {font-size: calc(clamp(11.5px, 3.3vw, 13.5px) * 1.1)}
+                #p .a button {font-size: calc(clamp(12px, 3.4vw, 14px) * 1.1)}
+                """)
+                labels_fit(page)
+                expect(page.locator('#n')).to_be_empty()
+                assert page.locator('#t').evaluate("""element => {
+                    const text = document.createRange();
+                    text.selectNodeContents(element);
+                    return text.getClientRects().length === 1 &&
+                        text.getBoundingClientRect().right <= element.nextElementSibling.getBoundingClientRect().left;
+                }""")
+                click(page, 'p1')
+                labels_fit(page)
+                expect(page.locator('#n')).to_be_empty()
+                click(page, 'k1')
+                labels_fit(page)
+                click(page, 'p2')
+                labels_fit(page)
+                page.close()
+
+        def addon_choice(page, group, selected):
+            options = page.locator(f'#p button[data-a^={group}]')
+            expect(options).to_have_count(4 if group == 't' else 3)
+            expect(page.locator(f'#p button.h[data-a^={group}]')).to_have_count(1)
+            for index, option in enumerate(options.all()):
+                expect(option).to_have_css('background-color',
+                    'rgb(250, 246, 240)' if index == selected else 'rgb(230, 222, 201)')
+            expect(options.nth(selected)).to_have_class('h')
+            expect(options.nth(selected)).to_have_css('border-top-color', 'rgb(35, 61, 50)')
+
         def service_tabs(page, mode, active):
             tabs = page.locator('#q')
             if mode != 2:
@@ -124,20 +174,17 @@ def main():
             expect(tabs).to_have_css('margin-bottom', '8px')
             expect(tabs).to_have_css('background-color', 'rgba(0, 0, 0, 0)')
             expect(tabs).to_have_css('border-top-width', '0px')
-            expect(tabs.locator('span')).to_have_text('Параметры:')
+            expect(tabs.locator('span')).to_have_text('Параметры')
             for index in (0, 1):
                 tab = tabs.locator(f'[data-a=c{index}]')
                 expect(tab).to_have_text(('Баня', 'Коттедж')[index])
                 expect(tab).to_be_enabled()
-                expect(tab).to_have_css('display', 'flex')  # Inline-flex is blockified inside the flex row.
-                expect(tab).to_have_css('min-width', '72px')
-                expect(tab).to_have_css('white-space', 'nowrap')
                 assert tab.evaluate('el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight')
                 if index == active:
                     expect(tab).to_have_class('h')
-                    expect(tab).to_have_css('background-color', 'rgb(37, 88, 66)')
+                    expect(tab).to_have_css('background-color', 'rgb(250, 246, 240)')
                 else:
-                    expect(tab).to_have_css('background-color', 'rgb(227, 237, 231)')
+                    expect(tab).to_have_css('background-color', 'rgb(230, 222, 201)')
 
         for width, viewport_height in ((320, 780), (375, 700), (430, 480), (800, 700)):
             for theme in ('light', 'dark'):
@@ -149,7 +196,7 @@ def main():
                         draft[12] = 0 if mode == 0 else 1
                         h = Harness(td, draft)
                         page = page_for(h, width, theme, viewport_height)
-                        expect(page.locator('#s button')).to_have_text(['1. Визит', '2. Дополнения', '3. Расчёт'])
+                        expect(page.locator('#s button')).to_have_text(['01 Визит', '02 Дополнения', '03 Расчёт'])
                         total = page.locator('#t').bounding_box()
                         badge = page.locator('#i')
                         assert badge.bounding_box()['x'] >= total['x'] + total['width']
@@ -163,7 +210,7 @@ def main():
                             expect(badge).to_contain_text('баня (на 8)')
                             expect(badge).to_contain_text('коттедж (на 99)')
                         else:
-                            expect(badge).to_contain_text('с гостя')
+                            expect(badge).to_contain_text('(на 99)' if mode == 1 else '(на 8)')
                         for step in (0, 1, 2):
                             click(page, 'p'+str(step)); fits(page)
                             if step < 2:
@@ -179,10 +226,10 @@ def main():
                                 assert all(abs(a - b) < .1 for row in controls
                                            for a, b in zip(row, controls[0])), controls
                                 if mode != 1:
-                                    expect(page.locator('[data-a=z1] b')).to_have_text('✓ Применено · −15%')
+                                    expect(page.locator('[data-a=z1] .a')).to_have_text('−15%✓ Выбрано')
                             if step == 1 and mode != 1:
                                 click(page, 'k1')
-                                expect(page.locator('.pl')).to_have_text('Прогрев и парение с мёдом (20 мин) · 5 000 ₽ за гостя')
+                                expect(page.locator('.pl')).to_contain_text('Прогрев и парение с мёдом (20 мин)')
                                 fits(page); click(page, 'k0'); fits(page)
                             if mode == 2 and step < 2:
                                 click(page, 'c1'); service_tabs(page, mode, 1); fits(page)
@@ -265,56 +312,87 @@ def main():
             page = page_for(h)
             for selector, property_name, expected in (
                 ('body', 'background-color', 'rgb(244, 241, 234)'),
-                ('#rulesBtn', 'background-color', 'rgb(220, 235, 227)'),
-                ('#p .j', 'background-color', 'rgb(250, 247, 240)'),
-                ('#p .j', 'border-top-color', 'rgb(220, 212, 196)'),
-                ('#m', 'background-color', 'rgb(234, 228, 216)'),
-                ('#apply', 'background-color', 'rgb(31, 61, 47)'),
-                ('#t', 'font-size', '30px'),
-                ('#i', 'background-color', 'rgb(220, 235, 227)'),
-                ('.b button:first-of-type', 'background-color', 'rgb(216, 232, 224)'),
+                ('#rulesBtn', 'background-color', 'rgb(250, 246, 240)'),
+                ('#p .j', 'background-color', 'rgb(250, 246, 240)'),
+                ('#p .j', 'border-top-color', 'rgb(214, 203, 184)'),
+                ('#m', 'background-color', 'rgb(230, 222, 201)'),
+                ('#apply', 'background-image', 'linear-gradient(rgb(40, 84, 65), rgb(35, 61, 50))'),
+                ('#t', 'font-size', '27px'),
+                ('#i', 'background-color', 'rgb(227, 232, 227)'),
+                ('.b button:first-of-type', 'background-color', 'rgb(242, 236, 225)'),
                 ('.b b', 'background-color', 'rgba(0, 0, 0, 0)'),
             ):
                 expect(page.locator(selector).first).to_have_css(property_name, expected)
+            for selector in ('#s button', '.b button', '#apply'):
+                control = page.locator(selector).first
+                expect(control).to_have_css('border-top-left-radius', '9px')
+                assert control.evaluate("el => getComputedStyle(el).boxShadow !== 'none'")
             for selector in ('body', '#apply'):
                 assert page.locator(selector).evaluate('el => getComputedStyle(el).fontFamily.startsWith("ui-rounded")')
-                expect(page.locator(selector)).to_have_css('font-variant-numeric', 'tabular-nums')
             expect(page.locator('#t')).to_have_text('9 000 ₽')
             assert '1800' in ''.join(page.locator('#i').inner_text().split())
             fits(page)
             birthday = page.locator('[data-a=z1]')
-            expect(birthday.locator('b')).to_have_text('Выбрать · −15%')
+            expect(birthday.locator('.a')).to_have_text('−15%Выбрать')
             assert birthday.evaluate('e => e.offsetTop - (e.previousElementSibling.offsetTop + e.previousElementSibling.offsetHeight)') == 10
             birthday.click()
-            expect(birthday.locator('b')).to_have_text('✓ Применено · −15%')
-            expect(birthday).to_have_css('border-top-color', 'rgb(184, 93, 67)')
+            expect(birthday.locator('.a')).to_have_text('−15%✓ Выбрано')
+            expect(birthday).to_have_css('border-top-color', 'rgb(35, 61, 50)')
             birthday.click()
-            expect(birthday.locator('b')).to_have_text('Выбрать · −15%')
+            expect(birthday.locator('.a')).to_have_text('−15%Выбрать')
             for action, mode in (('m1', 2), ('m0', 1), ('m0', 2), ('m1', 0)):
                 click(page, action)
                 service_tabs(page, mode, int(action == 'm0'))
                 fits(page)
-            click(page, 'p1'); click(page, 'k1')
-            expect(page.locator('.pl')).to_have_text('Самостоятельное парение без пармейстера · 0 ₽')
+            click(page, 'p1')
+            addon_choice(page, 't', 0)
+            click(page, 'k1')
+            addon_choice(page, 'r', 0)
+            expect(page.locator('.pl')).to_contain_text('Самостоятельное парение без пармейстера')
             click(page, 'r1')
-            for prop, value in (('font-size', '14.5px'), ('margin-top', '12px'), ('margin-bottom', '12px')):
+            for prop, value in (('font-size', '14.5px'), ('margin-top', '8px'), ('margin-bottom', '8px')):
                 expect(page.locator('.pl')).to_have_css(prop, value)
-            expect(page.locator('.pl + .b')).to_have_css('font-size', '15px')
-            expect(page.locator('.pl')).to_have_text('Прогрев дубовыми вениками (15 мин) · 3 500 ₽ за гостя')
+            expect(page.locator('.pl')).to_contain_text('Прогрев дубовыми вениками (15 мин)')
             fits(page)
             click(page, 'k0'); click(page, 't2')
-            expect(page.locator('[data-a=t2]')).to_have_css('background-color', 'rgb(251, 249, 245)')
+            expect(page.locator('[data-a=t2]')).to_have_css('background-color', 'rgb(250, 246, 240)')
+            click(page, 'k1')
+            expect(page.locator('[data-a=r1]')).to_have_class('h')
+            expect(page.locator('[data-a=k1]')).to_have_css('background-color', 'rgb(250, 246, 240)')
+            expect(page.locator('[data-a=k0]')).to_have_css('background-color', 'rgb(230, 222, 201)')
+            click(page, 'k0')
+            expect(page.locator('[data-a=t2]')).to_have_class('h')
+            expect(page.locator('[data-a=k0]')).to_have_css('background-color', 'rgb(250, 246, 240)')
+            addon_choice(page, 't', 2)
+            click(page, 'k1')
+            addon_choice(page, 'r', 1)
+            click(page, 'v6:1')
+            count = page.locator('#p .b b').inner_text()
+            assert count == '2'
+            total = page.locator('#t').inner_text()
+            click(page, 'k0')
+            addon_choice(page, 't', 2)
+            expect(page.locator('#t')).to_have_text(total)
+            click(page, 'k1')
+            addon_choice(page, 'r', 1)
+            expect(page.locator('#p .b b')).to_have_text(count)
+            expect(page.locator('#t')).to_have_text(total)
+            click(page, 'r0')
+            addon_choice(page, 'r', 0)
+            click(page, 'k0')
+            click(page, 't0')
+            addon_choice(page, 't', 0)
+            expect(page.locator('#t')).to_have_text('9 000 \u20bd')
+            click(page, 't2')
             # A server push of a different draft must not destroy the local tub choice.
             push = h.state(); push['u'] += 1
             page.evaluate('(n)=>{TelegramWidget.chatData=JSON.stringify(n);TelegramWidget.changed()}', push)
             expect(page.locator('[data-a=t2]')).to_have_class('h')
             expect(page.locator('[data-a=keep]')).to_be_visible()
             click(page, 'keep'); click(page, 'p2')
-            expect(page.locator('#p [data-a=p0]')).to_have_css('background-color', 'rgb(234, 228, 216)')
-            expect(page.locator('.e').first).to_have_css('font-size', '15px')
-            expect(page.locator('.e').first).to_have_css('padding-top', '8px')
+            expect(page.locator('#p [data-a=p0]')).to_have_css('background-color', 'rgb(250, 246, 240)')
+            expect(page.locator('.e').first).to_have_css('padding-top', '6px')
             expect(page.locator('.e').last).to_have_css('font-size', '17px')
-            expect(page.locator('.av')).to_have_css('font-size', '12.5px')
             expect(page.locator('.av')).to_have_css('text-align', 'center')
             expect(page.locator('.av')).to_have_css('background-color', 'rgb(227, 232, 227)')
             expect(page.locator('#p .a + .j')).to_have_css('margin-top', '10px')

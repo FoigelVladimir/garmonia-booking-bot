@@ -65,6 +65,7 @@ class VisitTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT count(*) FROM inquiries').fetchone()[0], 0)
         self.assertEqual(state['d'], self.draft)
         self.assertIn('14.11.2026', text)
+        self.assertNotIn('(UTC', text)
         self.assertIn('13.11.2026', text)
         self.assertIn('78 500', text)
         self.assertIn('≈ 4 295 ₽ баня (на 5) + 5 500 ₽ дом (на 10)', text)

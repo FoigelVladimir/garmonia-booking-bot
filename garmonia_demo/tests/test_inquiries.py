@@ -74,7 +74,7 @@ class InquiryTests(unittest.TestCase):
         self.click(5)
         self.click(5)
         card_id = next(index for index, msg in enumerate(self.sent, 1) if msg["chat_id"] == -100)
-        self.assertIn("14.11.2026 в 15:00 (UTC+03:00)", self.sent[card_id - 1]["text"])
+        self.assertIn("14.11.2026 в 15:00", self.sent[card_id - 1]["text"])
         self.assertTrue(any("Telegram принял" in msg["text"] for msg in self.sent))
         self.click(card_id, actor=99, chat=-100)
         self.click(card_id, actor=77, chat=-100)
@@ -90,7 +90,7 @@ class InquiryTests(unittest.TestCase):
             self.assertEqual(json.loads(rows[0]["snapshot"])["price"]["tot"], 1350000)
 
         self.click(len(self.sent))  # Accept the proposed time.
-        self.assertIn("16.11.2026 в 19:00 (UTC+03:00)", self.sent[-1]["text"])
+        self.assertIn("16.11.2026 в 19:00", self.sent[-1]["text"])
         sent_count = len(self.sent)
         self.reply("/queue", chat=-100, actor=99)
         self.assertEqual(len(self.sent), sent_count)
@@ -111,7 +111,7 @@ class InquiryTests(unittest.TestCase):
         saved = next(index for index, message in enumerate(self.sent, 1)
                      if "Ожидает доставки" in message["text"])
         self.click(saved)
-        self.assertIn("Желаемое время: 12.11.2026 в 10:00 (UTC+03:00)", self.sent[-1]["text"])
+        self.assertIn("Желаемое время: 12.11.2026 в 10:00", self.sent[-1]["text"])
         self.assertIn("9 000 ₽", self.sent[-1]["text"])
         self.assertNotIn("Ожидает доставки", self.sent[-1]["text"])
         self.assertNotIn("reply_markup", self.sent[-1])
@@ -131,7 +131,7 @@ class InquiryTests(unittest.TestCase):
         self.click(5, row=1)
         self.reply("13.11", message_id=6)
         self.click(7)
-        self.assertIn("13.11.2026 в 10:00 (UTC+03:00)", self.sent[-1]["text"])
+        self.assertIn("13.11.2026 в 10:00", self.sent[-1]["text"])
         self.assertIn("Баня на 3 часа · 5 взрослых", self.sent[-1]["text"])
 
     def test_editing_visit_invalidates_the_previous_send_confirmation(self):
@@ -151,7 +151,7 @@ class InquiryTests(unittest.TestCase):
         self.click(8)  # Explicitly send the corrected visit.
         cards = [message["text"] for message in self.sent if message["chat_id"] == -100]
         self.assertEqual(len(cards), 1)
-        self.assertIn("12.11.2026 в 15:00 (UTC+03:00)", cards[0])
+        self.assertIn("12.11.2026 в 15:00", cards[0])
 
     def test_configured_venue_timezone_controls_day_boundary_and_display(self):
         with patch("garmonia_demo.application.quotes.load_catalog",
@@ -160,7 +160,7 @@ class InquiryTests(unittest.TestCase):
         now = int(datetime(2026, 11, 10, 19, 30, tzinfo=UTC).timestamp())
         result = estimate_date(other_venue, "сегодня 10:00", [0, 5, 0, 0, 0], now)
         self.assertEqual(result["start"], "2026-11-11T10:00:00+06:00")
-        self.assertEqual(date_label(result), "11.11.2026 в 10:00 (UTC+06:00)")
+        self.assertEqual(date_label(result), "11.11.2026 в 10:00")
         with self.assertRaises(ValueError):
             estimate_date(self.quotes, "сегодня 10:00", [0, 5, 0, 0, 0], now)
 
@@ -182,7 +182,7 @@ class InquiryTests(unittest.TestCase):
         self.click(3, column=1)  # Tomorrow
         self.assertIn("12.11.2026", self.sent[-1]["text"])
         self.click(4)  # 10:00
-        self.assertIn("12.11.2026 в 10:00 (UTC+03:00)", self.sent[-1]["text"])
+        self.assertIn("12.11.2026 в 10:00", self.sent[-1]["text"])
         self.assertIn("Отправить заявку", self.sent[-1]["text"])
         self.assertTrue(all(message["chat_id"] == 42 for message in self.sent))
 
@@ -194,7 +194,7 @@ class InquiryTests(unittest.TestCase):
         self.reply("12/11", message_id=4)
         self.click(5, row=1)  # Another time
         self.reply("14.30", message_id=6)
-        self.assertIn("12.11.2026 в 14:30 (UTC+03:00)", self.sent[-1]["text"])
+        self.assertIn("12.11.2026 в 14:30", self.sent[-1]["text"])
         self.assertIn("9 000 ₽", self.sent[-1]["text"])
 
     def test_cottage_request_keeps_details_and_has_no_bath_total(self):
@@ -219,7 +219,7 @@ class InquiryTests(unittest.TestCase):
         self.click(widget_id + 4)
         card = next(message["text"] for message in self.sent if message["chat_id"] == -100)
         self.assertIn("4 взрослых, 2 ночи", card)
-        self.assertIn("16:00 (UTC+03:00)", card)
+        self.assertIn("16:00", card)
         self.assertNotIn("₽", card)
         self.assertNotIn("Базовое посещение", card)
         self.reply("/start")
@@ -373,7 +373,7 @@ class InquiryTests(unittest.TestCase):
         self.assertEqual(len(notices), 1)
         self.reply("/delivery", chat=-100, actor=77)
         self.click(len(self.sent), chat=-100, actor=77)
-        self.assertIn("12.11.2026 в 10:00 (UTC+03:00)", self.sent[-1]["text"])
+        self.assertIn("12.11.2026 в 10:00", self.sent[-1]["text"])
         self.assertIn("9 000 ₽", self.sent[-1]["text"])
 
     def test_late_delivery_acknowledgement_cannot_revive_cancelled_inquiry(self):

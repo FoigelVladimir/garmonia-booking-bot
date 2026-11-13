@@ -4,7 +4,7 @@ import re
 import secrets
 from datetime import date, datetime, timedelta
 
-from garmonia_demo.application.quotes import DEFAULT_SELECTION, TREATMENTS, TUBS, local_time_label, pricing_notes, rubles
+from garmonia_demo.application.quotes import DEFAULT_SELECTION, TREATMENTS, TUBS, pricing_notes, rubles
 from garmonia_demo.domain.pricing import calculate, cottage_rate, manual_estimate, visit_subtotals, visit_totals
 from garmonia_demo.domain.visit import VisitDraft
 from garmonia_demo.storage.repository import encode
@@ -102,7 +102,9 @@ def amount(price):
 
 
 def date_label(snapshot):
-    return local_time_label(datetime.fromisoformat(snapshot["start"]), "%d.%m.%Y в %H:%M")
+    start = datetime.fromisoformat(snapshot["start"])
+    pattern = "%d.%m.%Y в %H:%M"
+    return start.strftime(pattern)
 
 
 def package_label(selection):

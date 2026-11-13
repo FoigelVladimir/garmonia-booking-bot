@@ -15,7 +15,8 @@ copy.probe=copy_probe;
 const day=Date.UTC(2026,10,12)/86400000;
 const initial={l:labels.join('|'),s:2,v:3,u:0,qr:1,full:true,day:day-1,horizon:90,slots:'1'.repeat(91),can_date:true,d:[0,day,24,5,0,0,0,day,2,1,0,0,0]};
 const elements=new Map();
-const document={getElementById(id){if(!elements.has(id))elements.set(id,{});return elements.get(id)},querySelectorAll(){return []}};
+const element=()=>({append(){},replaceChildren(){},dataset:{}});
+const document={createElement:element,getElementById(id){if(!elements.has(id))elements.set(id,element());return elements.get(id)}};
 const window={TelegramWidget:{publicData:JSON.stringify(copy),chatData:JSON.stringify(initial),onEvent(){},ready(){}}};
 const context=createContext({document,window});
 runInContext(source.match(/<script>([\s\S]*?)<\/script>/)[1],context);
@@ -40,8 +41,12 @@ assert.deepEqual(Array.from(runInContext(
 const badge=(bath,cottage,bg,cg)=>runInContext(
   `guest(${bath+cottage},${bath},${bg},${cg})`,context
 ).replaceAll('\u00a0',' ');
-assert.equal(badge(2470000,5330000,8,8),'≈ 9 750 ₽ с гостя');
+assert.equal(badge(2470000,5330000,8,8),'≈ 3 088 ₽ баня (на 8) + 6 663 ₽ коттедж (на 8)');
 assert.equal(badge(2470000,5330000,10,6),'≈ 2 470 ₽ баня (на 10) + 8 883 ₽ коттедж (на 6)');
+runInContext('d[0]=0',context);
+assert.equal(badge(1350000,0,5,2),'≈ 2 700 ₽ (на 5)');
+runInContext('d[0]=1',context);
+assert.equal(badge(0,2850000,5,2),'≈ 14 250 ₽ (на 2)');
 // Compiled production JS must boot with the same bridge, not just the source oracle.
 runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/)[1],{document,window});
 console.log(fixtures.length);
