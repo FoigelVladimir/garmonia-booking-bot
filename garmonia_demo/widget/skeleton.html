@@ -1,53 +1,51 @@
 <!doctype html><html lang=ru><style>
 *{box-sizing:border-box}
-body{--s:#eae4d8;--g:#255842;--b:#dcd4c4;--e:#1f3d2f;--t:#b85d43;margin:0;font:14px/20px ui-rounded,system-ui;color:var(--e);background:#f4f1ea}
+body{--g:#233d32;--b:#d6cbb8;--c:#faf6f0;--s:#e6dec9;margin:0;font:14px/20px ui-rounded,system-ui;color:#1c1917;background:#f4f1ea}
 main{height:588px;padding:8px;display:flex;flex-direction:column;gap:4px}
 #p{flex:1}
 .a,header,nav,#h,[data-a=z1],.e{display:flex;align-items:center;gap:4px;justify-content:space-between}
-button,.j,.f,nav{border:1px solid var(--b);border-radius:10px;background:var(--s)}
-button{padding:6px 8px;font:inherit;color:var(--e);font-weight:600}
-body,button{font-variant-numeric:tabular-nums}
-:disabled{opacity:.5}
-small{display:block;color:#385c4b;font-size:12px;line-height:15px}
-button.h{background:#fbf9f5;border:1.5px solid var(--t)}
-header{font-size:12px}
-.j,.f{background:#faf7f0;padding:4px 8px}
-nav{padding:4px}
+button,nav,.j,.f{border:1px solid var(--b);border-radius:6px;background:var(--s)}
+button{padding:6px 8px;font:inherit;color:#6e675f;font-weight:600;box-shadow:inset 0 1px #fff}
+button:disabled{opacity:.55}
+button.h,#e button,#p .a button,#rulesBtn{background:var(--c);border-color:#c8bfa8;color:#1c1917;font-weight:700}
+#p .a .h,button.h{border-color:var(--g);color:var(--g)}
+#e button:disabled{background:var(--s);border-color:var(--b)}
+small,header,#s,#q{font-size:12px}
+small{display:block;line-height:15px}
+.j,.f{background:var(--c);padding:4px 8px}
 .a button,nav button{flex:1}
-nav button{padding:6px 2px;background:none;border-color:transparent}
-#m .h{background:white;border:1.5px solid var(--g)}
-#s,#q{padding:0;background:none;border:0;font-size:12px}
-#s button{border:0;border-bottom:2px solid var(--s);border-radius:0;background:none}
-#s .h{border-color:var(--t)}
+nav{padding:4px}
+nav button{padding:5px 2px}
+#s,#q{padding:0;background:none;border:0}
+#s button{border:0;border-bottom:2px solid var(--b);border-radius:0;background:none}
+#s .h{border-color:#b85d43}
 #q span{flex:1}
+#q button{flex:none;min-width:72px;white-space:nowrap;border-radius:99px}
 #p nav{margin-bottom:8px}
-#q button{display:inline-flex;align-items:center;justify-content:center;flex:none;white-space:nowrap;min-width:72px;padding:5px 14px;line-height:1.25;border-radius:99px;background:#e3ede7}
-#q .h{background:var(--g);color:white}
-#h{height:56px}
-#t{font-size:30px;white-space:nowrap;font-weight:800}
-#rulesBtn,#i{border:1px solid #b8d4c6;background:#dcebe3;color:#1b4332}
-#i{padding:4px 8px}
-.av{padding:7px 10px;background:#e3e8e3;color:#233d32;text-align:center;font-size:12.5px;font-weight:700}
-.b{display:grid;grid-template-columns:minmax(0,1fr) 30px 96px 30px;align-items:center;padding:3px 0}
+#h{height:56px;gap:8px}
+#t{white-space:nowrap;flex-shrink:0;font-size:27px;line-height:1.1;font-weight:800}
+#i,.av{background:#e3e8e3;border-radius:6px}
+#i{min-width:0;flex:1;max-width:62%;line-height:1.25;padding:4px}
+.av{text-align:center;padding:7px 10px;font-size:12.5px}
+.b,.c{display:grid}
+.b{grid-template-columns:minmax(0,1fr) 30px 96px 30px;align-items:center;padding:3px 0}
 .b b{text-align:center}
 .b+.b,.e+.e{border-top:1px solid var(--b)}
-.b button{width:30px;height:30px;padding:0;background:#d8e8e0;font-weight:700}
-.c{display:grid;grid-template-columns:1fr 1fr;gap:4px}
-.pl{margin:12px 0;font-size:14.5px;line-height:1.4;color:#2b3830}
-.pl,.pl+.b,.pl+.b b{font-weight:500}.pl+.b{font-size:15px}
-.e{font-size:15px;line-height:1.45;font-weight:500;padding:8px 0}
-.x .e{line-height:16px;padding:0}
-.a+.j{margin-top:10px}
-#i,.av,.b button{border-radius:8px}
+.b button{width:30px;height:30px;padding:0;background:#f2ece1;border-radius:4px;color:inherit}
+.c{grid-template-columns:1fr 1fr;gap:4px}
+.pl{margin:8px 0;font-size:14.5px}.pl+.b{font-size:15px}
+.e{padding:8px 0}
+.x .e{padding:0;line-height:15px}
 .e b{white-space:nowrap}
-.e:last-of-type{font-size:17px;font-weight:700;padding-top:10px}
+.a+.j,[data-a=z1]{margin-top:10px}
+.e:last-of-type{font-size:17px;padding-top:10px}
+[data-a=z1]{width:100%}
+.e:last-of-type,.av,.b button,#apply{font-weight:700}
 .f{white-space:pre-line}
-[data-a=z1]{width:100%;margin-top:10px}
-[data-a=z1] b{font-size:12px;white-space:nowrap}
-#apply{height:46px;background:var(--e);color:white;border:0;font-size:15px;font-weight:700}
+#apply{height:46px;background:var(--g);color:#fff;border:0;font-size:15px}
 #n:empty,#e:empty,#h[hidden]{display:none}
 </style><main>
-<header><b id=title></b><button id=rulesBtn data-a=rules></button><button id=y data-a=status hidden></button></header>
+<header><div><b id=title></b><small>Онлайн-расчёт</small></div><button id=rulesBtn data-a=rules></button><button id=y data-a=status hidden></button></header>
 <nav id=m></nav><nav id=s></nav>
 <div id=h><b id=t></b><small id=i></small></div>
 <section id=p></section><small id=n>/start</small>
@@ -56,15 +54,15 @@ nav button{padding:6px 2px;background:none;border-color:transparent}
 const W=window.TelegramWidget,J=JSON.parse,$=id=>document.getElementById(id);
 // Decode the compact public copy emitted by build_widget.py.
 let C,P,U,L,lo,hi,state,d,remote,page=0,ret=0,part=0,addonTab=0,busy,reviewed,review,sent,note,contact;
-const json=JSON.stringify,stamp=()=>json(d),dirty=()=>!state.full||stamp()!==json(state.d),nonce=()=>Math.random().toString(36).slice(2,10),money=n=>(n<0?'−':'')+Math.round(Math.abs(n||0)/100).toLocaleString('ru-RU')+' ₽';
+const json=JSON.stringify,stamp=()=>json(d),dirty=()=>!state.full||stamp()!==json(state.d),nonce=()=>Math.random().toString(36).slice(2,10),money=n=>(n<0?'−':'')+Math.round(Math.abs(n)/100).toLocaleString('ru-RU')+' ₽';
 const date=n=>new Date(n*864e5).toLocaleDateString('ru-RU',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'}),time=n=>(n>>1)+':'+(n%2?'30':'00');
-const clamp=(v,a,b)=>Math.max(a,Math.min(b,Math.trunc(v)||a));
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v|0||a));
 function bound(){
 lo[1]=lo[7]=state.day;hi[1]=hi[7]=state.day+state.horizon;
 for(let i=0;i<14;i++)d[i]=clamp(d[i],lo[i],i===6?hi[i]=d[3]:hi[i]);
 if(!d[5])d[6]=0;
 }
-const button=(t,a,on=0,off=0)=>'<button data-a="'+a+'"'+(on?' class=h':'')+(off||busy?' disabled':'')+'>'+t+'</button>';
+const button=(t,a,on,off)=>'<button data-a='+a+(on?' class=h':'')+(off||busy?' disabled':'')+'>'+t+'</button>';
 const choose=(names,p,v)=>names.map((n,i)=>button(n,p+i,i===v)).join('');
 const row=(l,v,i)=>'<div class=b><span>'+l+'</span>'+button('−','v'+i+':-1',0,d[i]<=lo[i])+'<b>'+v+'</b>'+button('+','v'+i+':1',0,d[i]>=hi[i])+'</div>';
 function edit(){if(d[0]===1)d[11]=0;d[12]=+(d[0]&&d[9]>=3);reviewed=review=sent=note='';contact=false;}
@@ -88,7 +86,7 @@ const badge=$('y');badge.hidden=!state.ac;badge.textContent=L[21]+' ('+state.ac+
 $('title').textContent=state.ac?L[0].split(' · ')[0]:L[0];
 const hasBath=d[0]!==1,hasStay=!!d[0];$('h').hidden=page===2&&(review||sent);
 $('m').innerHTML=button((hasBath?'✓ ':'')+L[2],'m0',hasBath)+button((hasStay?'✓ ':'')+L[3],'m1',hasStay);
-$('s').innerHTML=choose(L.slice(4,7),'p',page);
+$('s').innerHTML=choose(L.slice(4,7).map(x=>'0'+x.replace('.',' ·')),'p',page);
 $('t').textContent=money(price.total);$('i').textContent=guest(price.total,price.bath,d[3],d[8]);
 const stay=d[0]<2?part=d[0]:part;
 let body=d[0]===2&&page<2?'<nav id=q><span>'+U[14]+'</span>'+choose(L.slice(2,4),'c',stay)+'</nav>':'',extra='';
@@ -96,7 +94,7 @@ if(page===0)body+='<div class=j>'+(stay?row(L[7],date(d[7]),7)+row(L[8],d[9],9)+
 if(page===1){if(stay)body+='<div class=c>'+L.slice(15,18).map((s,i)=>button(s,'f'+i,d[10]>>i&1)).join('')+'</div>';
 else{body+='<nav>'+choose(L.slice(18,20),'k',addonTab)+'</nav>';
 if(!addonTab)body+='<div class=c>'+C.t.map((x,i)=>button('<b>'+x[0]+'</b><small>'+money(P[2][i])+' '+x[1]+'</small>','t'+i,d[4]===i)).join('')+'</div>';
-else{body+='<div class=a>'+choose(C.r.map(x=>x[0]),'r',d[5])+'</div><small class=pl>'+C.r[d[5]][1]+' · '+money(P[3][d[5]])+(d[5]?C.x[6]:'')+'</small>';if(d[5])body+=row(L[20],d[6],6);}}}
+else{body+='<div class=a>'+choose(C.r.map(x=>x[0]),'r',d[5])+'</div><div class=j><small class=pl>'+C.r[d[5]][1]+' · '+money(P[3][d[5]])+(d[5]?C.x[6]:'')+'</small>';if(d[5])body+=row(L[20],d[6],6);body+='</div>';}}}
 if(page===2){if(sent){body='<h2>'+U[4]+sent+'</h2><p>'+L[33]+'</p>';}
 else if(review){body='<div class=f></div>';if(!contact)extra=button(L[22],'back');}
 else{const line=([a,b])=>'<div class=e>'+a+'<b>'+money(b)+'</b></div>';
