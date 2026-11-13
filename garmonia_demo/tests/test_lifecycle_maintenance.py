@@ -33,6 +33,7 @@ class SheetLifecycleTests(unittest.TestCase):
     def test_migrate_header_append_only_bot_columns_and_find_id_after_shift(self):
         crm = SheetsCRM("test", "unused", "Заявки")
         crm.spreadsheet = Mock()
+        crm.spreadsheet.fetch_sheet_metadata.return_value = {"sheets": []}
         sheet = crm.spreadsheet.worksheet.return_value = tab()
         sheet.row_values.return_value = APPLICATION_HEADERS
         sheet.col_values.side_effect = [[HEADERS[0], "42"], [HEADERS[0], "70", "", " 42 "]]
@@ -43,8 +44,10 @@ class SheetLifecycleTests(unittest.TestCase):
         sheet.update.assert_called_once_with(values=[[HEADERS[-1]]], range_name="T1", value_input_option="RAW")
         sheet.freeze.assert_called_once_with(rows=1)
         self.assertEqual(sheet.format.call_args.args[0], "A1:T1")
-        self.assertEqual(sheet.add_validation.call_args.args[0], "C2:C1000")
-        self.assertEqual(sheet.add_validation.call_args.args[2], STATUSES)
+        validation = next(request['setDataValidation'] for call in crm.spreadsheet.batch_update.call_args_list
+                          for request in call.args[0]['requests'] if 'setDataValidation' in request)
+        self.assertEqual(validation['range']['startColumnIndex'], 2)
+        self.assertEqual(validation['rule']['condition']['values'], [{'userEnteredValue': status} for status in STATUSES])
         sheet.append_row.assert_called_once_with(data[:19], value_input_option="USER_ENTERED",
                                                  table_range="A1:S1", insert_data_option="INSERT_ROWS")
         self.assertEqual(crm.update_sheet_status(42, COMPLETED), 4)

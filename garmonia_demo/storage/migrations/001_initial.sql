@@ -112,7 +112,7 @@ CREATE TABLE IF NOT EXISTS inquiries (
     kind TEXT NOT NULL CHECK(kind IN ('priced','manual')),
     attempt_no INTEGER NOT NULL CHECK(attempt_no > 0),
     status TEXT NOT NULL CHECK(status IN ('queued','delivered','in_review','needs_details',
-        'proposal_ready','declined','cancelled','superseded')),
+        'proposal_ready','no_answer','declined','cancelled','superseded')),
     version INTEGER NOT NULL DEFAULT 1,
     assigned_admin_id INTEGER,
     snapshot TEXT NOT NULL CHECK(json_valid(snapshot)),

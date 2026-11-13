@@ -28,10 +28,10 @@ class SheetLayoutTests(unittest.TestCase):
     def test_initialization_wraps_all_columns_and_resizes_rows_after_final_widths(self):
         self.crm.ensure_sheet_initialized()
         self.crm.ensure_sheet_initialized()
-        self.assertEqual(self.book.batch_update.call_count, 2)
-        self.book.fetch_sheet_metadata.assert_called_once()
+        self.assertEqual(self.book.batch_update.call_count, 3)
+        self.assertEqual(self.book.fetch_sheet_metadata.call_count, 2)
         requests = self.requests()
-        repeat = requests[0]['repeatCell']
+        repeat = next(request['repeatCell'] for request in requests if 'repeatCell' in request)
         self.assertEqual(repeat['range'], {'sheetId': 12, 'startColumnIndex': 0, 'endColumnIndex': 20})
         self.assertEqual(repeat['cell']['userEnteredFormat'], {
             'wrapStrategy': 'WRAP', 'verticalAlignment': 'TOP',
@@ -113,7 +113,7 @@ class SheetLayoutTests(unittest.TestCase):
                 'garmonia_demo.storage.sheets_crm', level='WARNING'):
             self.assertEqual(self.crm.append(sheet_row(10)), 4)
         self.assertIn(12, self.crm._layout_dirty)
-        self.assertEqual(self.book.batch_update.call_count, 1)
+        self.assertEqual(self.book.batch_update.call_count, 2)  # Status rules and geometry fail independently.
         self.assertFalse(self.crm._ensure_sheet_columns_layout(self.sheet))
         self.book.batch_update.side_effect = None
         with patch('garmonia_demo.storage.sheets_crm.time.monotonic', return_value=401):

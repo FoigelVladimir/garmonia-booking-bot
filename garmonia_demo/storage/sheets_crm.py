@@ -31,18 +31,19 @@ LONG_COLUMN_WIDTHS = {index: 380 for index in (10, 11, 12, 13, 14, 18, 19)}
 MAX_SHORT_COLUMN_WIDTH = 320
 COLUMN_FILTER_PADDING = 16
 
-NEW = "Новая (позвонить клиенту)"
+NEW = "Новая"
 CHECK = "Проверка подключения таблицы"
 IN_PROGRESS = "В работе"
-CONFIRMED = "Подтверждена (внесена предоплата)"
+CONFIRMED = "Подтверждена"
 COMPLETED = "Визит состоялся"
-DECLINED = "Отказ / Не дозвонились"
+DECLINED = "Отказ"
+NO_ANSWER = "Не дозвонились"
 CANCELLED = "Отменена"
 CANCELLED_BY_CLIENT = "Отменена клиентом"
-REPLACED_LABEL = "Заменена новой заявкой"
+REPLACED_LABEL = "Заменена новой"
 REPLACED = REPLACED_LABEL + " №"
-STATUSES = [NEW, IN_PROGRESS, CONFIRMED, COMPLETED, DECLINED, CANCELLED_BY_CLIENT, REPLACED_LABEL]
-LEGACY_OPEN = ("В работе (связались с клиентом)", "Бронь подтверждена")
+STATUSES = [NEW, NO_ANSWER, IN_PROGRESS, CONFIRMED, DECLINED, CANCELLED_BY_CLIENT, REPLACED_LABEL]
+LEGACY_OPEN = ("В работе (связались с клиентом)", "Бронь подтверждена", "Подтверждена (внесена предоплата)")
 
 
 def replacement_status(current, replacement):
@@ -52,21 +53,93 @@ def replacement_status(current, replacement):
     return replacement
 
 
+NO_ANSWER_HINT = "📞 Администратор не смог дозвониться — пожалуйста, проверьте пропущенные вызовы или напишите в чат"
+NO_ANSWER_ALIASES = ("не дозвонились", "недозвон", "не берет трубку", "не взял", "перезвонить", "no_answer")
+STATUS_COLOR_GROUPS = {
+    "new": ("#E8F0FE", "#1967D2"),
+    "no_answer": ("#FEF3E2", "#C5521F"),
+    "in_review": ("#FEF7E0", "#B06000"),
+    "confirmed": ("#E6F4EA", "#137333"),
+    "closed": ("#F1F3F4", "#5F6368"),
+}
+STATUS_COLOR_GROUP = {"new": "new", "no_answer": "no_answer", "in_review": "in_review",
+                      "confirmed": "confirmed", "completed": "confirmed", "declined": "closed",
+                      "cancelled": "closed", "superseded": "closed", "expired": "closed"}
+# First matching rule wins. Closed/replaced labels must override any preceding working status.
+STATUS_RULE_PATTERNS = (
+    ("closed", r"(^отказ|^отменена|заменена|^(declined|rejected|cancelled|superseded|replaced|expired)$)"),
+    ("no_answer", "^(" + "|".join(NO_ANSWER_ALIASES) + ")$"),
+    ("new", r"^(новая|ожидает звонка|отправлена|new)"),
+    ("in_review", r"^(в работе|ждем аванс|ожидание оплаты|in_review)"),
+    ("confirmed", r"^(подтверждена|бронь подтверждена|аванс внесен|визит состоялся|завершена|confirmed|completed)"),
+)
+
+
+def parse_sheet_status(status):
+    text = " ".join(str(status or "").casefold().replace("ё", "е").split())
+    if "заменена" in text or text in ("superseded", "replaced"):
+        return "superseded"
+    if text.startswith("отменена") or text == "cancelled":
+        return "cancelled"
+    # The historical mixed label was terminal; do not guess which old lead was a genuine refusal.
+    if text.startswith("отказ") or text in ("declined", "rejected"):
+        return "declined"
+    if text in NO_ANSWER_ALIASES:
+        return "no_answer"
+    if text in ("визит состоялся", "завершена", "completed"):
+        return "completed"
+    if text.startswith(("подтверждена", "бронь подтверждена", "аванс внесен")) or text == "confirmed":
+        return "confirmed"
+    if text.startswith(("в работе", "ждем аванс", "ожидание оплаты")) or text == "in_review":
+        return "in_review"
+    if text.startswith(("новая", "ожидает звонка", "отправлена")) or text == "new":
+        return "new"
+    if text in ("expired", "истек", "истекла"):
+        return "expired"
+    return None
+
+
 def status_badge(status):
-    text = (status or "").casefold()
-    if "заменена новой заявкой" in text:
-        return "Заявка заменена новой"
-    if text.startswith("отменена"):
-        return "❌ Заявка отменена"
-    if text == COMPLETED.casefold():
-        return "✅ Визит состоялся"
-    if text == DECLINED.casefold():
-        return "Заявка закрыта администратором"
-    if text.startswith("в работе") or "связались" in text:
-        return "📞 Администратор связался с вами (в обработке)"
-    if text.startswith("бронь подтверждена") or "подтвержден" in text:
-        return "✅ Бронь подтверждена администратором"
-    return "🟢 Доставлена администратору (ожидает звонка)"
+    return {
+        "no_answer": NO_ANSWER_HINT,
+        "superseded": "Заявка заменена новой",
+        "cancelled": "❌ Заявка отменена",
+        "completed": "✅ Визит состоялся",
+        "declined": "Заявка закрыта администратором",
+        "in_review": "📞 Администратор связался с вами (в обработке)",
+        "confirmed": "✅ Бронь подтверждена администратором",
+    }.get(parse_sheet_status(status), "🟢 Доставлена администратору (ожидает звонка)")
+
+
+def status_color_format(group):
+    background, foreground = STATUS_COLOR_GROUPS[group]
+    def rgb(color):
+        return {channel: int(color[offset:offset + 2], 16) / 255
+                for channel, offset in (("red", 1), ("green", 3), ("blue", 5))}
+    return {"backgroundColor": rgb(background), "textFormat": {"foregroundColor": rgb(foreground)}}
+
+
+def status_rule_requests(sheet_id, existing_rules, *, formula_separator=","):
+    def status_only(rule):
+        ranges = rule.get("ranges", [])
+        return bool(ranges) and all(item.get("sheetId") == sheet_id
+                                   and item.get("startColumnIndex", 0) == 2
+                                   and item.get("endColumnIndex") == 3 for item in ranges)
+    requests = [{"deleteConditionalFormatRule": {"sheetId": sheet_id, "index": index}}
+                for index in reversed(range(len(existing_rules))) if status_only(existing_rules[index])]
+    requests.append({"setDataValidation": {
+        "range": {"sheetId": sheet_id, "startRowIndex": 1, "startColumnIndex": 2, "endColumnIndex": 3},
+        "rule": {"condition": {"type": "ONE_OF_LIST", "values": [{"userEnteredValue": status} for status in STATUSES]},
+                 "strict": False, "showCustomUi": True},
+    }})
+    for index, (group, pattern) in enumerate(STATUS_RULE_PATTERNS):
+        formula = f'=REGEXMATCH(LOWER(SUBSTITUTE(TRIM($C2){formula_separator}"ё"{formula_separator}"е")){formula_separator}"{pattern}")'
+        requests.append({"addConditionalFormatRule": {"index": index, "rule": {
+            "ranges": [{"sheetId": sheet_id, "startRowIndex": 1, "startColumnIndex": 2, "endColumnIndex": 3}],
+            "booleanRule": {"condition": {"type": "CUSTOM_FORMULA", "values": [{"userEnteredValue": formula}]},
+                            "format": status_color_format(group)},
+        }}})
+    return requests
 
 MOSCOW = ZoneInfo("Europe/Moscow")
 TUBS = ("Без чана", "База", "Гармония", "Бодрость")
@@ -173,10 +246,8 @@ def archive_dates(row, fallback=None):
 
 
 def archive_year(row, cutoff, *, fallback=None, unparseable_rows=None, row_number=None, worksheet=None):
-    status = str(row[2]).strip()
-    closed = (status in (COMPLETED, DECLINED, CANCELLED, CANCELLED_BY_CLIENT)
-              or REPLACED_LABEL in status)
-    if not closed and status not in (NEW, IN_PROGRESS, CONFIRMED, *LEGACY_OPEN):
+    status = parse_sheet_status(row[2])
+    if status not in ("new", "no_answer", "in_review", "confirmed", "completed", "declined", "cancelled", "superseded"):
         return None
     created, category, bath, leave, missing = archive_dates(row, fallback)
     if missing:
@@ -302,6 +373,9 @@ class SheetsCRM:
         self._layout_initialized = set()
         self._layout_dirty = set()
         self._layout_next_refresh = {}
+        self._status_rules_initialized = set()
+        self._status_rules_next_refresh = {}
+        self._status_formula_separator = None
 
     def ensure_sheet_initialized(self, *, layout=True):
         with self._lock:
@@ -333,12 +407,43 @@ class SheetsCRM:
         sheet.freeze(rows=1)
         sheet.format("A1:T1", {"textFormat": {"bold": True},
                                "backgroundColor": {"red": 0.94, "green": 0.78, "blue": 0.55}})
-        if validate:
-            sheet.add_validation("C2:C1000", gspread.utils.ValidationConditionType.one_of_list,
-                                 STATUSES, strict=False, showCustomUi=True)
         if layout:
+            self._ensure_sheet_status_rules(sheet, force=True)
             self._ensure_sheet_columns_layout(sheet, force=True)
         return sheet
+
+    def _ensure_sheet_status_rules(self, sheet, *, force=False):
+        with self._lock:
+            now = time.monotonic()
+            if not force and sheet.id in self._status_rules_initialized:
+                return True
+            if not force and now < self._status_rules_next_refresh.get(sheet.id, 0):
+                return False
+            self._status_rules_next_refresh[sheet.id] = now + SHEETS_LAYOUT_REFRESH_SEC
+            try:
+                metadata = self.spreadsheet.fetch_sheet_metadata(params={
+                    "fields": "properties(locale),sheets(properties(sheetId),conditionalFormats)",
+                })
+                rules = next((tab.get("conditionalFormats", []) for tab in metadata.get("sheets", [])
+                              if tab.get("properties", {}).get("sheetId") == sheet.id), [])
+                locale = metadata.get("properties", {}).get("locale", "")
+                separator = self._status_formula_separator or (";" if locale.startswith("ru") else ",")
+                for candidate in (separator, ";" if separator == "," else ","):
+                    try:
+                        self.spreadsheet.batch_update({"requests": status_rule_requests(sheet.id, rules, formula_separator=candidate)})
+                    except Exception as error:
+                        # A rejected formula batch is atomic. Retry only a locale syntax error, never an API outage.
+                        if (candidate == separator and getattr(getattr(error, "response", None), "status_code", None) == 400
+                                and "CUSTOM_FORMULA" in str(error)):
+                            continue
+                        raise
+                    self._status_formula_separator = candidate
+                    break
+            except Exception as error:
+                LOGGER.warning("Google Sheets status rules refresh failed (%s); will retry later", type(error).__name__)
+                return False
+            self._status_rules_initialized.add(sheet.id)
+            return True
 
     def _ensure_sheet_columns_layout(self, sheet, *, force=False):
         """Fit A:T without changing values, formulas, number formats or staff notes."""
@@ -401,6 +506,7 @@ class SheetsCRM:
             return True
 
     def _sheet_content_changed(self, sheet):
+        self._ensure_sheet_status_rules(sheet)
         self._layout_dirty.add(sheet.id)
         self._ensure_sheet_columns_layout(sheet)
 
@@ -528,6 +634,7 @@ class SheetsCRM:
                 copied.update({inquiry: row for inquiry, row in rows.items()
                                if inquiry in existing and existing[inquiry][1] == row})
 
+                self._ensure_sheet_status_rules(archive, force=True)
                 self._ensure_sheet_columns_layout(archive, force=True)
 
             # Re-resolve by ID and keep rows edited by staff since the copy.
@@ -550,6 +657,7 @@ class SheetsCRM:
                 self.spreadsheet.batch_update({"requests": requests})
             remaining = indexed_rows(sheet.get("A2:C", value_render_option="UNFORMATTED_VALUE"))
             self.invalidate_statuses()
+            self._ensure_sheet_status_rules(sheet, force=True)
             self._ensure_sheet_columns_layout(sheet, force=True)
             return len(deleted), {inquiry: index for inquiry, (index, _) in remaining.items()}
 
@@ -573,6 +681,7 @@ class SheetsCRM:
                         ranges.append(f"S{index}:T{index}")
                 if ranges:
                     sheet.batch_clear(ranges)
+                self._ensure_sheet_status_rules(sheet, force=time.monotonic() >= self._status_rules_next_refresh.get(sheet.id, 0))
                 self._sheet_content_changed(sheet)
 
 

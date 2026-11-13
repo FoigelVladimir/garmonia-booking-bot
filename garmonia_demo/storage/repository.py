@@ -17,6 +17,7 @@ class Repository:
         with self.connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(MIGRATION.read_text(encoding="utf-8"))
+            self.initialize_inquiry_statuses(db)
             db.execute("CREATE TABLE IF NOT EXISTS simple_bookings (chat_id INTEGER PRIMARY KEY, "
                        "token TEXT NOT NULL, version INTEGER NOT NULL, step TEXT NOT NULL, "
                        "data TEXT NOT NULL, status TEXT NOT NULL)")
@@ -41,6 +42,38 @@ class Repository:
             db.execute("UPDATE inquiry_cards SET action_key=lower(hex(randomblob(8))) WHERE action_key IS NULL")
             self.initialize_inquiry_upsert(db)
             self.initialize_lifecycle(db)
+
+    @staticmethod
+    def initialize_inquiry_statuses(db):
+        """Extend the existing CHECK constraint without losing IDs, relations or audit history."""
+        schema = db.execute("SELECT sql FROM sqlite_schema WHERE type='table' AND name='inquiries'").fetchone()[0]
+        if "'no_answer'" in schema:
+            return
+        indexes = [row[0] for row in db.execute("SELECT sql FROM sqlite_schema WHERE tbl_name='inquiries' "
+                                               "AND type IN ('index','trigger') AND sql IS NOT NULL")]
+        sequence = db.execute("SELECT seq FROM sqlite_sequence WHERE name='inquiries'").fetchone()
+        columns = ','.join('"' + row['name'].replace('"', '""') + '"' for row in db.execute('PRAGMA table_info(inquiries)'))
+        upgraded = schema.replace('inquiries', 'inquiries_status_upgrade', 1).replace(
+            "'proposal_ready'", "'proposal_ready','no_answer'", 1)
+        db.execute("PRAGMA foreign_keys=OFF")
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            db.execute(upgraded)
+            db.execute(f"INSERT INTO inquiries_status_upgrade({columns}) SELECT {columns} FROM inquiries")
+            db.execute("DROP TABLE inquiries")
+            db.execute("ALTER TABLE inquiries_status_upgrade RENAME TO inquiries")
+            if sequence:
+                db.execute("UPDATE sqlite_sequence SET seq=max(seq,?) WHERE name='inquiries'", (sequence[0],))
+            for sql in indexes:
+                db.execute(sql)
+            if db.execute("PRAGMA foreign_key_check").fetchone():
+                raise RuntimeError("Inquiry status migration would break a reference")
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+        finally:
+            db.execute("PRAGMA foreign_keys=ON")
 
     @staticmethod
     def initialize_inquiry_upsert(db):

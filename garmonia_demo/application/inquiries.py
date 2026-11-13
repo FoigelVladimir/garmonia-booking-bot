@@ -8,7 +8,7 @@ from garmonia_demo.application.quotes import DEFAULT_SELECTION, TREATMENTS, TUBS
 from garmonia_demo.domain.pricing import calculate, cottage_rate, manual_estimate, visit_subtotals, visit_totals
 from garmonia_demo.domain.visit import VisitDraft, cottage_min_nights
 from garmonia_demo.storage.repository import encode
-from garmonia_demo.storage.sheets_crm import BOOKING_LABELS, MemoryCRM, build_sheet_row, status_badge
+from garmonia_demo.storage.sheets_crm import BOOKING_LABELS, MemoryCRM, NO_ANSWER_HINT, build_sheet_row, parse_sheet_status, status_badge
 from garmonia_demo.telegram.entry import new_calculation_row
 from garmonia_demo.telegram.widget_adapter import queue
 
@@ -79,10 +79,11 @@ EXPIRED_CONTACT = (
 MAX_ACTIVE_INQUIRIES_PER_USER = 3
 
 
-ACTIVE = ("queued", "delivered", "in_review", "needs_details", "proposal_ready")
+ACTIVE = ("queued", "delivered", "in_review", "needs_details", "proposal_ready", "no_answer")
 REQUEST_STATUS = {
     "queued": "Запрос сохранён",
     "delivered": "Карточка доставлена",
+    "no_answer": NO_ANSWER_HINT,
     "in_review": "Администратор взял запрос в работу",
     "needs_details": "Администратор ждёт уточнения",
     "proposal_ready": "Администратор предложил другое время",
@@ -197,10 +198,7 @@ def visit_date_key(snapshot):
 
 
 def sheet_is_final(status):
-    text = (status or "").casefold()
-    return any(word in text for word in ("подтверждена", "визит состоялся", "отказ", "отменена",
-                                        "заменена", "истек", "истёк", "confirmed", "rejected",
-                                        "cancelled", "expired", "replaced"))
+    return parse_sheet_status(status) in ("confirmed", "completed", "declined", "cancelled", "superseded", "expired")
 
 
 def package_label(selection):
@@ -1261,7 +1259,7 @@ class Inquiries:
             "FROM inquiries i JOIN quotes q ON q.id=i.quote_id "
             "JOIN inquiry_cards c ON c.inquiry_id=i.id JOIN delivery_jobs j ON j.id=c.job_id "
             "WHERE q.owner_id=? AND q.chat_id=? AND q.expires_at>? "
-            "AND i.status IN ('queued','delivered','in_review','needs_details','proposal_ready') "
+            "AND i.status IN ('queued','delivered','in_review','needs_details','proposal_ready','no_answer') "
             "ORDER BY i.created_at ASC,i.id ASC", (chat, chat, now),
         ).fetchall()
 
@@ -1279,16 +1277,22 @@ class Inquiries:
                 statuses = self.crm.fetch_sheet_statuses(ids) if ids else {}
             except Exception:
                 statuses = {}
+        return self.apply_sheet_statuses(db, rows, now, statuses)
+
+    def apply_sheet_statuses(self, db, rows, now, statuses):
         result = []
         for row in rows:
             current = dict(row)
             if status := statuses.get(row["id"]):
                 db.execute("UPDATE inquiries SET sheet_status=? WHERE id=?", (status, row["id"]))
                 current["sheet_status"] = status
-                if status.casefold().startswith("отменена"):
-                    current["version"] = self.transition(db, (0, 0, now), row, 0, "cancelled",
-                                                          {"source": "sheet"})
-                    current["status"] = "cancelled"
+                parsed = parse_sheet_status(status)
+                target = parsed if parsed in ("no_answer", "declined", "cancelled", "superseded") else None
+                if target is None and row["status"] == "no_answer" and parsed:
+                    target = "delivered" if row["delivery"] == "sent" else "queued"
+                if target and target != row["status"]:
+                    current["version"] = self.transition(db, (0, 0, now), row, 0, target, {"source": "sheet"})
+                    current["status"] = target
             result.append(current)
         return result
 
@@ -1355,18 +1359,7 @@ class Inquiries:
             statuses = await asyncio.to_thread(self.crm.fetch_sheet_statuses, ids) if ids else {}
         except Exception:
             statuses = {}
-        result = []
-        for row in rows:
-            current = dict(row)
-            if status := statuses.get(row["id"]):
-                db.execute("UPDATE inquiries SET sheet_status=? WHERE id=?", (status, row["id"]))
-                current["sheet_status"] = status
-                if status.casefold().startswith("отменена"):
-                    current["version"] = self.transition(db, (0, 0, now), row, 0, "cancelled",
-                                                          {"source": "sheet"})
-                    current["status"] = "cancelled"
-            result.append(current)
-        return result
+        return self.apply_sheet_statuses(db, rows, now, statuses)
 
     async def async_customer_requests(self, db, chat, now):
         if not self.legacy_telegram:
@@ -1694,7 +1687,7 @@ class Inquiries:
             "SELECT i.*,c.action_key FROM inquiries i JOIN quotes q ON q.id=i.quote_id "
             "JOIN inquiry_cards c ON c.inquiry_id=i.id "
             "WHERE i.assigned_admin_id=? AND q.expires_at>? "
-            "AND i.status IN ('in_review','needs_details','proposal_ready') ORDER BY i.id DESC LIMIT 5",
+            "AND i.status IN ('in_review','needs_details','proposal_ready','no_answer') ORDER BY i.id DESC LIMIT 5",
             (actor, ctx[2]),
         ).fetchall()
         if not rows:
@@ -1708,7 +1701,7 @@ class Inquiries:
             "SELECT i.id,i.version,c.action_key FROM inquiry_cards c JOIN inquiries i ON i.id=c.inquiry_id "
             "JOIN delivery_jobs j ON j.id=c.job_id JOIN quotes q ON q.id=i.quote_id "
             "WHERE j.status IN ('failed','delivery_uncertain') AND i.status IN "
-            "('queued','delivered','in_review','needs_details','proposal_ready') AND q.expires_at>? "
+            "('queued','delivered','in_review','needs_details','proposal_ready','no_answer') AND q.expires_at>? "
             "ORDER BY i.id DESC LIMIT 10", (ctx[2],),
         ).fetchall()
         buttons = [[{"text": f"Открыть запрос №{r['id']}",

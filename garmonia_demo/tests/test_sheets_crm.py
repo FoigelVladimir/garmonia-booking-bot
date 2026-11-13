@@ -58,6 +58,7 @@ class SheetsCRMTests(unittest.TestCase):
 
         client = service_account.return_value
         spreadsheet = client.open_by_key.return_value
+        spreadsheet.fetch_sheet_metadata.return_value = {"sheets": []}
         spreadsheet.worksheet.side_effect = gspread.WorksheetNotFound("Заявки")
         sheet = spreadsheet.add_worksheet.return_value
         sheet.col_count = 20
@@ -81,9 +82,11 @@ class SheetsCRMTests(unittest.TestCase):
         sheet.append_row.assert_called_once()
         self.assertEqual(sheet.append_row.call_args.kwargs["value_input_option"], "USER_ENTERED")
         self.assertEqual(sheet.append_row.call_args.kwargs["table_range"], "A1:S1")
-        sheet.add_validation.assert_called_once()
-        self.assertIn(CONFIRMED, sheet.add_validation.call_args.args[2])
-        sheet.update_cell.assert_called_once_with(3, 3, IN_PROGRESS + " -> Заменена новой заявкой №2")
+        validations = [request['setDataValidation'] for call in spreadsheet.batch_update.call_args_list
+                       for request in call.args[0]['requests'] if 'setDataValidation' in request]
+        self.assertEqual(len(validations), 1)
+        self.assertIn({'userEnteredValue': CONFIRMED}, validations[0]['rule']['condition']['values'])
+        sheet.update_cell.assert_called_once_with(3, 3, IN_PROGRESS + " -> Заменена новой №2")
 
     def test_contact_exports_through_sqlite_and_retries_without_admin_telegram(self):
         class FlakyCRM(MemoryCRM):
