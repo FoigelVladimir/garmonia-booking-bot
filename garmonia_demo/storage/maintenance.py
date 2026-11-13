@@ -113,8 +113,10 @@ def maintain_sqlite(repository, now):
             "AND NOT EXISTS (SELECT 1 FROM inquiry_prompts WHERE job_id=delivery_jobs.id)",
             (now - 14 * DAY,),
         ).rowcount
+        simple = db.execute("DELETE FROM simple_bookings WHERE status IN ('active','paused','cancelled') "
+                            "AND updated_at<?", (now - 7 * DAY,)).rowcount
         anonymized = scrub_inquiries(db, now)
-    return {"drafts_deleted": prompts + quotes, "jobs_deleted": jobs, "inquiries_anonymized": anonymized}
+    return {"drafts_deleted": prompts + quotes + simple, "jobs_deleted": jobs, "inquiries_anonymized": anonymized}
 
 
 def archive_sheet(repository, crm, now):
@@ -138,6 +140,7 @@ def archive_sheet(repository, crm, now):
                               "ON j.id=c.job_id WHERE j.method='appendSheetRow' AND j.status='sent'")
             db.executemany("UPDATE delivery_jobs SET remote_message_id=? WHERE id=?",
                            [(indices.get(row["inquiry_id"]), row["job_id"]) for row in jobs])
+        crm.scrub_archives(now=datetime.fromtimestamp(now, MOSCOW), excluded_ids=pending | indices.keys())
         return count
 
 

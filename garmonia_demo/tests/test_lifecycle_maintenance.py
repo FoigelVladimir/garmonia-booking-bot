@@ -105,6 +105,24 @@ class SheetLifecycleTests(unittest.TestCase):
         archive.append_rows.assert_not_called()
 
 
+    def test_scrub_archive_preserves_recent_future_and_pending_visits(self):
+        crm = SheetsCRM("test", "unused", "Заявки")
+        crm.spreadsheet = Mock()
+        archive = tab()
+        archive.title = "Архив 2026"
+        archive.row_values.return_value = HEADERS
+        other = tab()
+        other.title = "Заявки"
+        crm.spreadsheet.worksheets.return_value = [archive, other]
+        cleaned = sheet_row(14, notes="")
+        cleaned[3:6] = ["", "", ""]
+        archive.get.return_value = [sheet_row(10), sheet_row(11, bath="01.10.2026 в 18:00"),
+                                    sheet_row(12), sheet_row(13, bath="неизвестно"), cleaned]
+        crm.scrub_archives(now=NOW, excluded_ids={12})
+        archive.batch_clear.assert_called_once_with(["D2:F2", "S2:T2"])
+        other.batch_clear.assert_not_called()
+
+
 class SQLiteLifecycleTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -131,6 +149,21 @@ class SQLiteLifecycleTests(unittest.TestCase):
         ).lastrowid
         db.execute("INSERT INTO inquiry_cards(inquiry_id,job_id) VALUES(?,?)", (inquiry, job))
         return inquiry, job, quote
+
+    def test_expire_only_inactive_simple_drafts(self):
+        with self.repo.write() as db:
+            db.executemany(
+                "INSERT INTO simple_bookings (chat_id,token,version,step,data,status,updated_at) "
+                "VALUES(?,'token',0,'category','{}',?,?)",
+                [(1, "active", self.now - 8 * DAY), (2, "paused", self.now - 8 * DAY),
+                 (3, "cancelled", self.now - 8 * DAY), (4, "submitted", self.now - 8 * DAY),
+                 (5, "active", self.now - 2 * DAY)],
+            )
+        result = run_maintenance_cycle(self.repo, now=self.now, backup_dir=self.root / "backups")
+        self.assertEqual(result["drafts_deleted"], 3)
+        with self.repo.connect() as db:
+            self.assertEqual([row[0] for row in db.execute("SELECT chat_id FROM simple_bookings ORDER BY chat_id")],
+                             [4, 5])
 
     def test_purge_anonymize_keep_financial_fields_and_rotate_hot_backups(self):
         snapshot = {"client_name": "Анна", "client_phone": "+79990000000", "note": "Контакты гостя",
@@ -185,6 +218,7 @@ class SQLiteLifecycleTests(unittest.TestCase):
         result = run_maintenance_cycle(self.repo, crm, now=self.now, backup_dir=self.root / "backups")
         self.assertEqual(result["sheet_rows_archived"], 1)
         crm.archive_completed_sheet_rows.assert_called_once_with(now=NOW, pending_ids={inquiry})
+        crm.scrub_archives.assert_called_once_with(now=NOW, excluded_ids={inquiry})
         with self.repo.connect() as db:
             indices = db.execute("SELECT remote_message_id FROM delivery_jobs WHERE id IN (?,?) ORDER BY id",
                                  (job, archived_job)).fetchall()

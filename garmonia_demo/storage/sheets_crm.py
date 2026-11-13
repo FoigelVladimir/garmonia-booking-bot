@@ -360,6 +360,27 @@ class SheetsCRM:
             return len(deleted), {inquiry: index for inquiry, (index, _) in remaining.items()}
 
 
+    def scrub_archives(self, *, now, excluded_ids=()):
+        cutoff = now.astimezone(MOSCOW) - timedelta(days=60)
+        with self._lock:
+            for sheet in self.spreadsheet.worksheets():
+                if not re.fullmatch(r"Архив [0-9]{4}", sheet.title):
+                    continue
+                if sheet.row_values(1)[:20] != HEADERS:
+                    continue
+                rows = indexed_rows(sheet.get("A2:T", value_render_option="UNFORMATTED_VALUE"))
+                ranges = []
+                for inquiry, (index, row) in rows.items():
+                    if inquiry in excluded_ids or archive_year(row, cutoff) is None:
+                        continue
+                    if any(row[3:6]):
+                        ranges.append(f"D{index}:F{index}")
+                    if any(row[18:20]):
+                        ranges.append(f"S{index}:T{index}")
+                if ranges:
+                    sheet.batch_clear(ranges)
+
+
 class MemoryCRM:
     """Offline recorder with the same append and replacement behavior."""
 

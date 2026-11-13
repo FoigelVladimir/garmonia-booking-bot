@@ -82,7 +82,8 @@ class SimpleBooking:
 
     def new(self, db, ctx, chat):
         self.i.abort_contact_input(db, chat, ctx[2])
-        db.execute("INSERT OR REPLACE INTO simple_bookings VALUES(?,?,0,'category','{}','active')",
+        db.execute("INSERT OR REPLACE INTO simple_bookings (chat_id,token,version,step,data,status) "
+                   "VALUES(?,?,0,'category','{}','active')",
                    (chat, secrets.token_hex(6)))
         self.render(db, ctx, self.load(self.current(db, chat)))
 

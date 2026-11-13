@@ -45,7 +45,7 @@ class Repository:
     def initialize_lifecycle(db):
         db.execute("BEGIN IMMEDIATE")
         try:
-            for table in ("quotes", "delivery_jobs", "inquiry_prompts", "inquiries"):
+            for table in ("quotes", "delivery_jobs", "inquiry_prompts", "inquiries", "simple_bookings"):
                 column = "anonymized_at" if table == "inquiries" else "updated_at"
                 if column not in {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}:
                     db.execute(f"ALTER TABLE {table} ADD COLUMN {column} INTEGER")
@@ -57,13 +57,15 @@ class Repository:
                        "WHERE updated_at IS NULL")
             db.execute("UPDATE inquiry_prompts SET updated_at=min(coalesce((SELECT updated_at FROM delivery_jobs "
                        "WHERE id=inquiry_prompts.job_id),expires_at),expires_at) WHERE updated_at IS NULL")
+            db.execute("UPDATE simple_bookings SET updated_at=unixepoch() WHERE updated_at IS NULL")
             for table, fields, timestamp in (
                 ("quotes", "current_revision", "NEW.created_at"),
                 ("delivery_jobs", "status", "unixepoch()"),
                 ("inquiry_prompts", "kind,data,job_id,token,expires_at", "unixepoch()"),
+                ("simple_bookings", "version", "unixepoch()"),
             ):
                 triggers = [("INSERT", "created", "NEW.updated_at IS NULL", timestamp)]
-                if table == "inquiry_prompts":
+                if table in ("inquiry_prompts", "simple_bookings"):
                     triggers.append((f"UPDATE OF {fields}", "touched", "NEW.updated_at IS OLD.updated_at", "unixepoch()"))
                 for event, suffix, condition, stamp in triggers:
                     db.execute(f"CREATE TRIGGER IF NOT EXISTS {table}_{suffix} AFTER {event} ON {table} "
