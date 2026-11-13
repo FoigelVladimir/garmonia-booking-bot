@@ -85,7 +85,7 @@ def render_widget(template_name="widget/skeleton.html"):
     minifier = HERE.parent / "node_modules/terser/bin/terser"
     if not node or not minifier.exists():
         raise RuntimeError("Build needs Node.js 24 and npm ci in the repository root")
-    compiled = subprocess.run([node, str(minifier), "--compress", "passes=5,toplevel=true", "--mangle", "toplevel", "--format", "ascii_only=false"],
+    compiled = subprocess.run([node, str(minifier), "--compress", "passes=5,toplevel=true", "--mangle", "toplevel", "--format", "ascii_only=true"],
                               input=script, capture_output=True, text=True, encoding="utf-8", check=True).stdout.strip()
     css_start = head.index("<style>") + len("<style>")
     css_end = head.index("</style>", css_start)

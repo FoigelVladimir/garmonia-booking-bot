@@ -135,7 +135,7 @@ def main():
                 page.add_style_tag(content="""nav button, .a button {
                     font-size: calc(14px * 1.1);
                 }
-                #s button {font-size: calc(clamp(11.5px, 3.3vw, 13.5px) * 1.1)}
+                #s button {font-size: 13.2px}
                 #p .a button {font-size: calc(clamp(12px, 3.4vw, 14px) * 1.1)}
                 """)
                 labels_fit(page)
