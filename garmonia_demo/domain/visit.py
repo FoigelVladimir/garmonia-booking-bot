@@ -9,6 +9,10 @@ VISIT_LIMITS = (
 )
 
 
+def cottage_min_nights(check_in):
+    return 2 if 6 <= check_in.month <= 8 else 1
+
+
 @dataclass(frozen=True)
 class VisitDraft:
     mode: int
@@ -37,6 +41,7 @@ class VisitDraft:
         for index in (1, 7):
             day = today + 1 if values[index] < today else values[index]
             fields[index] = min(today + horizon, day)
+        fields[9] = max(fields[9], cottage_min_nights(date(1970, 1, 1) + timedelta(days=fields[7])))
         fields[6] = max(1, min(fields[3], fields[6])) if fields[5] else 0
         return cls(*fields)
 

@@ -7,6 +7,7 @@ from pathlib import Path
 from garmonia_demo.application.inquiries import Inquiries
 from garmonia_demo.application.quotes import Quotes
 from garmonia_demo.domain.pricing import visit_totals
+from garmonia_demo.domain.visit import VisitDraft, cottage_min_nights
 from garmonia_demo.storage.repository import Repository
 from garmonia_demo.telegram.widget_adapter import WidgetAdapter
 from garmonia_demo.telegram.handlers import QuoteHandlers
@@ -42,6 +43,17 @@ class VisitTests(unittest.TestCase):
                 'chat': {'id': 42, 'type': 'private'}, 'message_id': message,
                 'type': {'type': 'data'}, 'data': raw}, self.now)
         return json.loads(result)
+
+    def test_summer_minimum_nights_at_season_boundaries(self):
+        for day, minimum in (('2026-05-31', 1), ('2026-06-01', 2),
+                             ('2026-08-31', 2), ('2026-09-01', 1)):
+            with self.subTest(day=day):
+                self.assertEqual(cottage_min_nights(date.fromisoformat(day)), minimum)
+                for mode in (1, 2):
+                    draft = list(self.draft)
+                    draft[0], draft[7], draft[9] = mode, self.day(day), 1
+                    clean = VisitDraft.sanitize(draft, self.day('2026-05-01'), 180)
+                    self.assertEqual(clean.nights, minimum)
 
     def test_initial_state_has_clean_noon_and_small_transport(self):
         with self.repo.connect() as db:

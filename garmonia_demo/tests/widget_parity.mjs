@@ -21,6 +21,14 @@ const window={TelegramWidget:{publicData:JSON.stringify(copy),chatData:JSON.stri
 const context=createContext({document,window});
 runInContext(source.match(/<script>([\s\S]*?)<\/script>/)[1],context);
 assert.equal(runInContext('C.probe',context),String.raw`Мёд @AZ[\]^_~ Яя`);
+// Changing arrival dates must update both the selected nights and the minus-button boundary.
+for(const [month,dayOfMonth,minimum] of [[4,31,1],[5,1,2],[7,31,2],[8,1,1]]){
+  const arrival=Date.UTC(2026,month,dayOfMonth)/86400000;
+  runInContext('state.day='+ (Date.UTC(2026,4,1)/86400000) +';state.horizon=180;d=[1,state.day,24,5,0,0,0,'+arrival+',2,1,0,0,0,3];bound()',context);
+  assert.equal(runInContext('d[9]',context),minimum);
+  assert.equal(runInContext('lo[9]',context),minimum);
+}
+runInContext('state.day='+ (day-1) +';state.horizon=90',context);
 for(const {selection,expected} of fixtures){
   const [p,g,t,r,q]=selection;
   const d=[0,p===2?day+2:day,p===0?24:32,g,t,r,q,day,2,1,0,0,0];

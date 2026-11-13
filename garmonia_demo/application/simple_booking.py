@@ -4,6 +4,8 @@ import re
 import secrets
 from datetime import date, datetime, timedelta
 
+from garmonia_demo.domain.visit import cottage_min_nights
+
 from garmonia_demo.application.inquiries import FOREIGN_PHONE_HINT, LOCAL_TIME_HINT, parse_local_time
 
 
@@ -111,6 +113,11 @@ class SimpleBooking:
             choices = [(label, 'mode' + str(n)) for n, label in enumerate(CATEGORIES)]
         elif step in ('bath_day', 'cottage_day'):
             text += '\nЭто желаемая дата, а не подтверждение наличия мест.'
+        elif step == 'nights':
+            low = cottage_min_nights(date.fromisoformat(v['cottage_day']))
+            text = f'На сколько ночей нужен коттедж? От {low} до 30.'
+            if low == 2:
+                text += '\nС 1 июня по 31 августа коттедж сдаётся минимум на две ночи.'
         elif step == 'party':
             checkout = date.fromisoformat(v['cottage_day']) + timedelta(days=v['nights'])
             text += f'\nЖелаемый выезд: {checkout.isoformat()}. Заезд с 16:00, выезд до 12:00 по местному времени.'
@@ -137,6 +144,12 @@ class SimpleBooking:
                 self.i.message(db, ctx, row['chat_id'], 'Желаемая дата устарела. Выберите её снова.')
                 self.render(db, ctx, row)
                 return
+        if v['mode'] and v['nights'] < cottage_min_nights(date.fromisoformat(v['cottage_day'])):
+            self.i.abort_contact_input(db, row['chat_id'], ctx[2])
+            row['step'] = 'nights'
+            self.save(db, row)
+            self.render(db, ctx, row)
+            return
         if v['mode'] != 1 and datetime.fromisoformat(v['bath_day'] + 'T' + v['time']).replace(tzinfo=now.tzinfo) <= now:
             row['step'] = 'time'
             self.save(db, row)
@@ -288,9 +301,11 @@ class SimpleBooking:
                 value = text
             elif step in ('hours', 'guests', 'nights', 'party'):
                 low, high = {'hours': (3, 999999), 'guests': (1, 999999), 'nights': (1, 30), 'party': (1, 999999)}[step]
+                if step == 'nights':
+                    low = cottage_min_nights(date.fromisoformat(v['cottage_day']))
                 if not re.fullmatch(r'[0-9]{1,6}', text) or not low <= int(text) <= high:
                     if step == 'nights':
-                        raise ValueError('Введите целое число от 1 до 30.')
+                        raise ValueError(f'Введите целое число от {low} до 30.' + (' Летом минимум две ночи.' if low == 2 else ''))
                     raise ValueError(f'Введите целое число от {low}, не более 6 цифр.')
                 value = int(text)
             else:

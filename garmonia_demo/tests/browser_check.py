@@ -178,6 +178,26 @@ def main():
                         assert control.locator('..').inner_text() == before
                     page.close()
 
+        with tempfile.TemporaryDirectory() as td:
+            harness = Harness(td)
+            summer_state = harness.state()
+            summer_state['day'] = day('2026-05-01')
+            summer_state['horizon'] = 180
+            summer_state['d'] = [1, day('2026-05-31'), 24, 5, 0, 0, 0, day('2026-05-31'), 2, 1, 0, 0, 0, 3]
+            harness.state = lambda: summer_state
+            page = page_for(harness)
+            minus = page.locator('[data-a="v9:-1"]')
+            expect(minus).to_be_disabled()
+            click(page, 'v7:1')  # May 31 -> June 1 raises one night to two.
+            expect(minus.locator('..').locator('b')).to_have_text('2')
+            expect(minus).to_be_disabled()
+            expect(minus).to_have_css('color', 'rgb(170, 170, 170)')
+            click(page, 'v7:-1')  # May permits reducing the stay back to one night.
+            expect(minus).to_be_enabled()
+            click(page, 'v9:-1')
+            expect(minus.locator('..').locator('b')).to_have_text('1')
+            page.close()
+
         def addon_choice(page, group, selected):
             options = page.locator(f'#p button[data-a^={group}]')
             expect(options).to_have_count(4 if group == 't' else 3)

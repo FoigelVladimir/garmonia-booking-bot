@@ -60,6 +60,58 @@ class SimpleBookingTests(unittest.TestCase):
         with self.repo.connect() as db:
             return [json.loads(row[0]) for row in db.execute("SELECT payload FROM delivery_jobs WHERE method='sendMessage' ORDER BY id")]
 
+    def test_summer_nights_minimum_and_editing_date(self):
+        self.now = int(datetime(2026, 5, 1, 10, tzinfo=self.q.timezone).timestamp())
+        self.update('/simple')
+        self.click('mode1')
+        self.update('01.06.2026')
+        self.assertIn('От 2 до 30', self.messages()[-1]['text'])
+        self.update('1')
+        self.assertEqual(self.row()['step'], 'nights')
+        self.assertIn('Летом минимум две ночи', self.messages()[-1]['text'])
+        self.update('2')
+        self.assertEqual(self.row()['step'], 'party')
+        self.update('6')
+        self.update('Анна +79991234567')
+        self.assertIn('Ночей: 2', self.messages()[-1]['text'])
+
+    def test_editing_winter_one_night_to_summer_returns_to_nights(self):
+        self.now = int(datetime(2026, 5, 1, 10, tzinfo=self.q.timezone).timestamp())
+        self.update('/simple')
+        self.click('mode1')
+        for text in ('31.05.2026', '1', '6', 'Анна +79991234567'):
+            self.update(text)
+        self.click('edit')
+        self.click('editcottage_day')
+        self.update('01.06.2026')
+        self.assertEqual(self.row()['step'], 'nights')
+        self.assertIn('От 2 до 30', self.messages()[-1]['text'])
+        self.update('1')
+        self.assertEqual(self.row()['step'], 'nights')
+        self.update('2')
+        self.assertEqual(self.row()['step'], 'party')
+
+    def test_saved_summer_one_night_cannot_be_confirmed(self):
+        self.now = int(datetime(2026, 5, 1, 10, tzinfo=self.q.timezone).timestamp())
+        self.update('/simple')
+        self.click('mode1')
+        for text in ('01.06.2026', '2', '6', 'Анна +79991234567'):
+            self.update(text)
+        button = self.confirm_button()
+        with self.repo.write() as db:
+            prompt = db.execute("SELECT token,data FROM inquiry_prompts WHERE kind='contact_confirm' AND result_id IS NULL").fetchone()
+            data = json.loads(prompt['data'])
+            data['snapshot']['simple_visit']['nights'] = 1
+            db.execute('UPDATE inquiry_prompts SET data=? WHERE token=?', (json.dumps(data), prompt['token']))
+            row = self.dialog.load(self.dialog.current(db, 42))
+            row['values']['nights'] = 1
+            self.dialog.save(db, row)
+        self.update(data=button)
+        self.assertEqual(self.row()['step'], 'nights')
+        self.assertIn('От 2 до 30', self.messages()[-1]['text'])
+        with self.repo.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM inquiries').fetchone()[0], 0)
+
     def test_local_time_formats(self):
         for value in ('17:00', '17.00', '17 00', '1700', '17'):
             with self.subTest(value=value):

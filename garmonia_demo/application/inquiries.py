@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta
 
 from garmonia_demo.application.quotes import DEFAULT_SELECTION, TREATMENTS, TUBS, pricing_notes, rubles
 from garmonia_demo.domain.pricing import calculate, cottage_rate, manual_estimate, visit_subtotals, visit_totals
-from garmonia_demo.domain.visit import VisitDraft
+from garmonia_demo.domain.visit import VisitDraft, cottage_min_nights
 from garmonia_demo.storage.repository import encode
 from garmonia_demo.storage.sheets_crm import BOOKING_LABELS, MemoryCRM, build_sheet_row, status_badge
 from garmonia_demo.telegram.entry import new_calculation_row
@@ -630,7 +630,8 @@ class Inquiries:
             invalid_day = any(not now.date() <= date.fromisoformat(visit[key]) <= now.date() + timedelta(days=horizon)
                               for key in ('bath_day', 'cottage_day') if key in visit and (key != 'bath_day' or visit['mode'] != 1) and (key != 'cottage_day' or visit['mode']))
             invalid_time = visit['mode'] != 1 and datetime.fromisoformat(visit['bath_day'] + 'T' + visit['time']).replace(tzinfo=now.tzinfo) <= now
-            if invalid_day or invalid_time:
+            invalid_nights = visit['mode'] != 0 and visit['nights'] < cottage_min_nights(date.fromisoformat(visit['cottage_day']))
+            if invalid_day or invalid_time or invalid_nights:
                 from garmonia_demo.application.simple_booking import SimpleBooking
                 dialog = SimpleBooking(self)
                 row = dialog.current(db, chat)
@@ -846,7 +847,7 @@ class Inquiries:
             day = requested_day(cottage_day)
             if not 1 <= party <= 99 or not 1 <= nights <= 30:
                 raise ValueError("Проверьте число гостей и ночей.")
-            if 6 <= day.month <= 8 and nights < 2:
+            if nights < cottage_min_nights(day):
                 raise ValueError("Летом коттедж сдаётся от двух ночей.")
             terms = self.quotes.catalog["cottage"]
             cottage = {"day": day.isoformat(), "guests": party, "nights": nights,
