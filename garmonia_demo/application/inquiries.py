@@ -76,6 +76,9 @@ EXPIRED_CONTACT = (
 )
 
 
+MAX_ACTIVE_INQUIRIES_PER_USER = 3
+
+
 ACTIVE = ("queued", "delivered", "in_review", "needs_details", "proposal_ready")
 REQUEST_STATUS = {
     "queued": "Запрос сохранён",
@@ -181,6 +184,23 @@ def date_label(snapshot):
     start = datetime.fromisoformat(snapshot["start"])
     pattern = "%d.%m.%Y в %H:%M"
     return start.strftime(pattern)
+
+
+def visit_date_key(snapshot):
+    """Venue-local bath date for bath/combo, arrival date for cottage only."""
+    if visit := snapshot.get("simple_visit"):
+        return visit["cottage_day" if visit["mode"] == 1 else "bath_day"]
+    if snapshot.get("mode") == 1 or snapshot.get("product") == "cottage" or "cottage" in snapshot["price"]["reasons"]:
+        if cottage := snapshot.get("cottage"):
+            return cottage["day"]
+    return datetime.fromisoformat(snapshot["start"]).date().isoformat()
+
+
+def sheet_is_final(status):
+    text = (status or "").casefold()
+    return any(word in text for word in ("подтверждена", "визит состоялся", "отказ", "отменена",
+                                        "заменена", "истек", "истёк", "confirmed", "rejected",
+                                        "cancelled", "expired", "replaced"))
 
 
 def package_label(selection):
@@ -545,9 +565,8 @@ class Inquiries:
     def confirm_contacts(self, db, ctx, prompt, data, *, reuse_pending_job=False):
         chat = prompt["chat_id"]
         active = self.active_rows(db, chat, ctx[2])
-        previous = next((row for row in active if row["quote_id"] == prompt["quote_id"]), None)
-        if previous is None and active and not self.legacy_telegram:
-            previous = active[0]
+        previous, eviction = self.replacement_candidate(db, chat, ctx[2], data["snapshot"])
+        # This preview does not change any submitted request.
         data["replace_id"] = previous["id"] if previous else None
         snapshot = data["snapshot"]
         text = ("Проверьте, пожалуйста, всё ли верно указано:\n"
@@ -559,8 +578,7 @@ class Inquiries:
         if snapshot.get("note"):
             text += f"\nПожелание: {snapshot['note']}"
         if previous:
-            text += (f"\n\nℹ️ Обратите внимание: у вас уже есть активная заявка №{previous['id']}. "
-                     "При подтверждении нового расчёта старая заявка будет заменена новой.")
+            text += "\n\n" + self.replacement_notice(previous, eviction).replace("был заменён", "будет заменён")
         token = secrets.token_urlsafe(12)
         buttons = [
             [{"text": "✅ Да, отправить заявку", "callback_data": f"i:{token}:confirm_contact"}],
@@ -586,6 +604,9 @@ class Inquiries:
                    (token, job_id, encode(data), prompt["token"]))
 
     def finalize_inquiry(self, db, ctx, prompt, *, username=None):
+        """Finalize within Repository.write(): selection, replacement and outbox commit together."""
+        if not db.in_transaction:
+            raise RuntimeError("Inquiry submission requires a write transaction")
         fresh = db.execute(
             "SELECT data FROM inquiry_prompts WHERE token=? AND kind='contact_confirm' "
             "AND result_id IS NULL AND expires_at>?", (prompt["token"], ctx[2]),
@@ -625,10 +646,7 @@ class Inquiries:
         snapshot["product"] = product
 
         replaces = None
-        active = self.active_rows(db, chat, ctx[2])
-        previous = next((row for row in active if row["quote_id"] == quote_id), None)
-        if previous is None and active and not self.legacy_telegram:
-            previous = active[0]
+        previous, eviction = self.replacement_candidate(db, chat, ctx[2], snapshot)
         current_id = previous["id"] if previous else None
         expected_id = data.get("replace_id", prior[0] if prior and prior[2] else None)
         if current_id != expected_id and previous:
@@ -636,6 +654,7 @@ class Inquiries:
             return True
         if previous:
             replaces = current_id
+            snapshot["update_notice"] = self.replacement_notice(previous, eviction)
             self.transition(db, ctx, previous, actor, "superseded")
 
         attempt = db.execute(
@@ -647,6 +666,7 @@ class Inquiries:
             " VALUES(?,?,?,?,'queued',?)",
             (quote_id, revision, kind, attempt, encode(snapshot)),
         ).lastrowid
+        self.record_submission(db, ctx, inquiry_id, snapshot, previous)
         db.execute("INSERT INTO inquiry_events VALUES(?,1,'submitted',?,?,?)",
                    (inquiry_id, chat, ctx[2], "{}"))
         db.execute("UPDATE inquiry_prompts SET result_id=? WHERE token=?", (inquiry_id, prompt["token"]))
@@ -674,16 +694,21 @@ class Inquiries:
                 f"✅ Заявка №{inquiry_id} принята! Администратор уже получил ваш расчёт "
                 f"и свяжется с вами по номеру {clean_phone}."
             )
+            if snapshot.get("update_notice"):
+                client_text += "\n" + snapshot["update_notice"]
             self.message(db, ctx, chat, client_text, quote_id)
 
         else:
             row_data = build_sheet_row(inquiry_id, ctx[2], snapshot,
                                        username,
                                        bath_advance=self.quotes.terms["advance"])
+            if snapshot.get("update_notice"):
+                row_data[18] += "\n" + snapshot["update_notice"]
             job = queue(db, ctx[0], ctx[1], "appendSheetRow",
                         {"row": row_data, "replaces": replaces}, quote_id)
             db.execute("INSERT INTO inquiry_cards(inquiry_id,job_id) VALUES(?,?)", (inquiry_id, job))
-            self.message(db, ctx, chat, f"Заявка №{inquiry_id} сохранена. Передаём её администратору.",
+            self.message(db, ctx, chat, f"Заявка №{inquiry_id} сохранена. Передаём её администратору."
+                         + ("\n" + snapshot["update_notice"] if snapshot.get("update_notice") else ""),
                          quote_id, my_requests_markup(self.active_count(db, chat, ctx[2]), reentry=True))
 
         adapter = getattr(self, "widget_adapter", None)
@@ -748,16 +773,14 @@ class Inquiries:
                 db, quote_id, revision, snapshot["selection"], ctx[2], snapshot["price"],
                 visit_start=source["visit_start"],
             )
-        previous = db.execute(
-            "SELECT * FROM inquiries WHERE quote_id=? ORDER BY id DESC LIMIT 1", (quote_id,),
-        ).fetchone()
+        previous, eviction = self.replacement_candidate(db, chat, ctx[2], snapshot)
         label = "Отправить администратору"
         suffix = ""
         if previous:
             data["previous"] = [previous["id"], previous["version"], previous["status"] in ACTIVE]
             if previous["status"] in ACTIVE:
                 label = "Заменить активный запрос"
-                suffix = f" Активный запрос №{previous['id']} будет заменён."
+                suffix = "\n" + self.replacement_notice(previous, eviction)
             else:
                 label = "Отправить новый запрос"
         if source["product"] == "cottage":
@@ -909,10 +932,7 @@ class Inquiries:
                                         snapshot["price"], visit_start=snapshot["start"],
                                         visit_draft=draft, visit_snapshot=snapshot)
             return {"ok": 1, "saved": revision}
-        previous = db.execute(
-            "SELECT id,version,status,snapshot FROM inquiries WHERE quote_id=? ORDER BY id DESC LIMIT 1",
-            (quote_id,),
-        ).fetchone() if bath_day else None
+        previous, eviction = self.replacement_candidate(db, chat, now, snapshot)
         prior = [previous["id"], previous["version"], previous["status"] in ACTIVE] if previous else None
         if review is None:
             summary = self.review_summary(snapshot) if draft is not None else self.visit_summary(snapshot, compact=True)
@@ -927,6 +947,7 @@ class Inquiries:
             raise ValueError("Статус заявки изменился. Проверьте её снова.")
         if previous and prior[2]:
             existing = json.loads(previous["snapshot"])
+            existing.pop("update_notice", None)
             existing.pop("product", None)
             existing.pop("client_name", None)
             existing.pop("client_phone", None)
@@ -947,22 +968,27 @@ class Inquiries:
     def request_contact(self, db, ctx, chat, quote_id, revision, snapshot, prior):
         now = ctx[2]
         prompt_row = db.execute(
-            "SELECT * FROM inquiry_prompts WHERE quote_id=? AND chat_id=? AND kind IN ('client_comment', 'contact_details', 'contact_confirm') "
-            "AND result_id IS NULL AND expires_at>?",
-            (quote_id, chat, now),
+            "SELECT * FROM inquiry_prompts WHERE chat_id=? AND actor_id=? "
+            "AND kind IN ('client_comment','contact_details','contact_confirm') "
+            "AND result_id IS NULL AND expires_at>? ORDER BY rowid DESC LIMIT 1", (chat, chat, now),
         ).fetchone()
-
         prompt_data = encode({"revision": revision, "snapshot": snapshot, "prior": prior})
-        if prompt_row and json.loads(prompt_row["data"])["revision"] != revision:
-            db.execute("UPDATE inquiry_prompts SET expires_at=? WHERE token=?", (now, prompt_row["token"]))
-            prompt_row = None
-        if not prompt_row:
-            token = secrets.token_urlsafe(12)
-            prompt_text = "💬 Оставьте комментарий или пожелание к заявке (или нажмите «Пропустить»):"
-            markup = {"inline_keyboard": [[{"text": "Пропустить", "callback_data": f"i:{token}:skip_comment"}]]}
-            if snapshot.get("is_fallback"):
-                prompt_text, markup = FALLBACK_COMMENT, None
-            job_id = self.message(db, ctx, chat, prompt_text, quote_id, markup)
+        if prompt_row:
+            db.execute("UPDATE inquiry_prompts SET expires_at=? WHERE chat_id=? AND actor_id=? "
+                       "AND token<>? AND kind IN ('client_comment','contact_details','contact_confirm') "
+                       "AND result_id IS NULL AND expires_at>?", (now, chat, chat, prompt_row["token"], now))
+            if prompt_row["quote_id"] == quote_id and json.loads(prompt_row["data"])["revision"] == revision:
+                return {"ok": 1, "review": "Ответьте на вопросы бота ниже для завершения заявки 💬", "contact_required": True}
+        token = secrets.token_urlsafe(12)
+        prompt_text = "💬 Оставьте комментарий или пожелание к заявке (или нажмите «Пропустить»):"
+        markup = {"inline_keyboard": [[{"text": "Пропустить", "callback_data": f"i:{token}:skip_comment"}]]}
+        if snapshot.get("is_fallback"):
+            prompt_text, markup = FALLBACK_COMMENT, None
+        job_id = self.message(db, ctx, chat, prompt_text, quote_id, markup)
+        if prompt_row:
+            db.execute("UPDATE inquiry_prompts SET token=?,job_id=?,quote_id=?,kind='client_comment',data=?,expires_at=? "
+                       "WHERE token=?", (token, job_id, quote_id, prompt_data, now + 86400, prompt_row["token"]))
+        else:
             db.execute(
                 "INSERT INTO inquiry_prompts(token,job_id,quote_id,actor_id,chat_id,kind,data,expires_at) "
                 "VALUES(?,?,?,?,?,?,?,?)",
@@ -1029,7 +1055,7 @@ class Inquiries:
     def visit_summary(snapshot, *, compact=False):
         if snapshot.get('simple_visit'):
             from garmonia_demo.application.simple_booking import summary
-            return summary(snapshot['simple_visit'])
+            return summary(snapshot['simple_visit']) + ("\n" + snapshot["update_notice"] if snapshot.get("update_notice") else "")
         if snapshot.get("is_fallback"):
             note = snapshot["note"]
             if len(note) > 500:
@@ -1089,6 +1115,8 @@ class Inquiries:
                 lines.append("💳 Предоплата за коттедж: 30%"
                              f"\n🛡 Возвратный залог: {rubles(deposits)}")
         lines.append("Расчёт является предварительным. После отправки заявка будет дополнительно уточняться у менеджера.")
+        if snapshot.get("update_notice"):
+            lines.append(snapshot["update_notice"])
         return "\n".join(lines)
 
     def customer_action(self, db, ctx, prompt, *, widget=False):
@@ -1115,9 +1143,7 @@ class Inquiries:
         if source["expires_at"] <= ctx[2]:
             self.prepare(db, ctx, quote_id, chat, source, snapshot)
             return "Расчёт обновлён. Проверьте новое подтверждение."
-        previous = db.execute(
-            "SELECT * FROM inquiries WHERE quote_id=? ORDER BY id DESC LIMIT 1", (quote_id,),
-        ).fetchone()
+        previous, eviction = self.replacement_candidate(db, chat, ctx[2], snapshot)
         actual = [previous["id"], previous["version"], previous["status"] in ACTIVE] if previous else None
         if actual != data.get("previous"):
             return "Статус запроса изменился. Откройте актуальный расчёт."
@@ -1127,9 +1153,12 @@ class Inquiries:
         if actual and actual[2]:
             previous_snapshot = json.loads(previous["snapshot"])
             previous_snapshot.pop("product", None)
+            previous_snapshot.pop("update_notice", None)
             if (previous["quote_revision"] == source["revision"]
                     and previous_snapshot == snapshot):
                 return f"Запрос №{previous['id']} уже сохранён."
+        if previous:
+            snapshot = {**snapshot, "update_notice": self.replacement_notice(previous, eviction)}
             self.transition(db, ctx, previous, chat, "superseded")
         kind = "manual" if snapshot["price"]["tot"] is None else "priced"
         product = {0: "bath", 1: "cottage", 2: "combo"}.get(snapshot.get("mode"), source["product"])
@@ -1147,6 +1176,7 @@ class Inquiries:
             " VALUES(?,?,?,?,'queued',?)",
             (quote_id, revision, kind, attempt, encode(snapshot)),
         ).lastrowid
+        self.record_submission(db, ctx, inquiry_id, snapshot, previous)
         db.execute("INSERT INTO inquiry_events VALUES(?,1,'submitted',?,?,?)",
                    (inquiry_id, chat, ctx[2], "{}"))
         db.execute("UPDATE inquiry_prompts SET result_id=? WHERE token=?", (inquiry_id, prompt["token"]))
@@ -1165,6 +1195,39 @@ class Inquiries:
                     f"Запрос №{inquiry_id} сохранён. Ожидает доставки.",
                     choices=[[("Текст для друзей", "share")], [("Отменить запрос", "")]])
         return "Запрос сохранён."
+
+    def refresh_submission_statuses(self, db, ctx, callback, statuses=None):
+        if self.legacy_telegram or not (callback.get("data") or "").endswith(":confirm_contact"):
+            return
+        chat = (callback.get("message", {}).get("chat") or {}).get("id")
+        if chat != callback.get("from", {}).get("id"):
+            return
+        rows = self.active_rows(db, chat, ctx[2], include_final=True)
+        self.sync_inquiry_sheet_status(db, rows, ctx[2], statuses=statuses)
+
+    def replacement_candidate(self, db, chat, now, snapshot):
+        rows = self.active_rows(db, chat, now)
+        key = visit_date_key(snapshot)
+        same = next((row for row in rows if (row["visit_date_key"] or visit_date_key(json.loads(row["snapshot"]))) == key), None)
+        if same:
+            return same, False
+        return (rows[0], True) if len(rows) >= MAX_ACTIVE_INQUIRIES_PER_USER else (None, False)
+
+    @staticmethod
+    def replacement_notice(previous, eviction):
+        key = previous["visit_date_key"] or visit_date_key(json.loads(previous["snapshot"]))
+        label = date.fromisoformat(key).strftime("%d.%m.%Y")
+        if eviction:
+            return (f"ℹ️ Одновременно в обработке может быть до {MAX_ACTIVE_INQUIRIES_PER_USER} заявок на разные даты — "
+                    f"ваш самый ранний расчёт на {label} (заявка #{previous['id']}) был заменён новым.")
+        return f"🔄 Обновление расчёта на {label} (замена заявки #{previous['id']})"
+
+    @staticmethod
+    def record_submission(db, ctx, inquiry_id, snapshot, previous):
+        db.execute("UPDATE inquiries SET visit_date_key=?,created_at=? WHERE id=?",
+                   (visit_date_key(snapshot), ctx[2], inquiry_id))
+        if previous:
+            db.execute("UPDATE inquiries SET replaced_by_id=? WHERE id=?", (inquiry_id, previous["id"]))
 
     def transition(self, db, ctx, row, actor, status, details=None, assigned=None):
         version = row["version"] + 1
@@ -1190,16 +1253,18 @@ class Inquiries:
         ).fetchone()
 
     @staticmethod
-    def active_rows(db, chat, now):
-        return db.execute(
+    def active_rows(db, chat, now, *, include_final=False):
+        rows = db.execute(
             "SELECT i.*, q.owner_id, j.method, j.status AS delivery, j.remote_message_id, "
             "(SELECT created_at FROM inquiry_events WHERE inquiry_id=i.id AND version=1) AS created "
             "FROM inquiries i JOIN quotes q ON q.id=i.quote_id "
             "JOIN inquiry_cards c ON c.inquiry_id=i.id JOIN delivery_jobs j ON j.id=c.job_id "
             "WHERE q.owner_id=? AND q.chat_id=? AND q.expires_at>? "
             "AND i.status IN ('queued','delivered','in_review','needs_details','proposal_ready') "
-            "ORDER BY i.id DESC", (chat, chat, now),
+            "ORDER BY i.created_at ASC,i.id ASC", (chat, chat, now),
         ).fetchall()
+
+        return rows if include_final else [row for row in rows if not sheet_is_final(row["sheet_status"])]
 
     @staticmethod
     def active_count(db, chat, now):
@@ -1238,7 +1303,7 @@ class Inquiries:
 
     def customer_requests(self, db, chat, now, statuses=None):
         if not self.legacy_telegram:
-            return self.sync_inquiry_sheet_status(db, self.active_rows(db, chat, now), now, statuses=statuses)
+            return self.sync_inquiry_sheet_status(db, self.active_rows(db, chat, now, include_final=True), now, statuses=statuses)
         return db.execute(
             "SELECT i.id,i.quote_id,i.snapshot,i.status,j.status AS delivery "
             "FROM inquiries i JOIN quotes q ON q.id=i.quote_id "
@@ -1272,7 +1337,7 @@ class Inquiries:
                     {"ids": [row["id"] for row in rows]}, "\n\n".join(lines), choices=buttons)
 
     async def prefetch_sheet_statuses(self, db, chat, now):
-        rows = self.active_rows(db, chat, now)
+        rows = self.active_rows(db, chat, now, include_final=True)
         ids = [row["id"] for row in rows if row["delivery"] == "sent"
                and row["method"] == "appendSheetRow" and row["status"] in ACTIVE]
         if not ids:
@@ -1304,7 +1369,7 @@ class Inquiries:
 
     async def async_customer_requests(self, db, chat, now):
         if not self.legacy_telegram:
-            return await self.async_sync_inquiry_sheet_status(db, self.active_rows(db, chat, now), now)
+            return await self.async_sync_inquiry_sheet_status(db, self.active_rows(db, chat, now, include_final=True), now)
         return db.execute(
             "SELECT i.id,i.quote_id,i.snapshot,i.status,j.status AS delivery "
             "FROM inquiries i JOIN quotes q ON q.id=i.quote_id "

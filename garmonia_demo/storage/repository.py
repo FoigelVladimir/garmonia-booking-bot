@@ -39,7 +39,35 @@ class Repository:
             if "action_key" not in columns:
                 db.execute("ALTER TABLE inquiry_cards ADD COLUMN action_key TEXT")
             db.execute("UPDATE inquiry_cards SET action_key=lower(hex(randomblob(8))) WHERE action_key IS NULL")
+            self.initialize_inquiry_upsert(db)
             self.initialize_lifecycle(db)
+
+    @staticmethod
+    def initialize_inquiry_upsert(db):
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(inquiries)")}
+            for column, declaration in (("visit_date_key", "TEXT"), ("replaced_by_id", "INTEGER REFERENCES inquiries(id) ON DELETE SET NULL"),
+                                        ("created_at", "INTEGER")):
+                if column not in columns:
+                    db.execute(f"ALTER TABLE inquiries ADD COLUMN {column} {declaration}")
+            db.execute("UPDATE inquiries SET created_at=coalesce((SELECT created_at FROM inquiry_events "
+                       "WHERE inquiry_id=inquiries.id AND version=1),0) WHERE created_at IS NULL")
+            db.execute("UPDATE inquiries SET visit_date_key=coalesce("
+                       "CASE WHEN json_extract(snapshot,'$.simple_visit.mode')=1 "
+                       "THEN json_extract(snapshot,'$.simple_visit.cottage_day') "
+                       "ELSE json_extract(snapshot,'$.simple_visit.bath_day') END,"
+                       "CASE WHEN json_extract(snapshot,'$.mode')=1 OR json_extract(snapshot,'$.product')='cottage' "
+                       "OR json_extract(snapshot,'$.price.reasons[0]')='cottage' "
+                       "THEN json_extract(snapshot,'$.cottage.day') END,substr(json_extract(snapshot,'$.start'),1,10)) "
+                       "WHERE visit_date_key IS NULL")
+            # Multiple visit dates may share one calculator/quote.
+            db.execute("DROP INDEX IF EXISTS one_active_inquiry")
+            db.execute("CREATE INDEX IF NOT EXISTS inquiries_created ON inquiries(created_at,id)")
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
 
     @staticmethod
     def initialize_lifecycle(db):

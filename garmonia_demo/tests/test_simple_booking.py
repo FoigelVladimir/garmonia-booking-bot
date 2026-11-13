@@ -187,7 +187,7 @@ class SimpleBookingTests(unittest.TestCase):
                     pass
                 self.assertEqual(len(self.crm.rows), before + 1)
                 if before:
-                    self.assertIn('Заменена новой заявкой', self.crm.rows[before - 1][2])
+                    self.assertEqual(self.crm.rows[before - 1][2], CONFIRMED)
                 row = self.crm.rows[-1]
                 self.assertEqual(len(row), 19)
                 self.assertEqual(row[15:18], ['Уточняет администратор'] * 3)

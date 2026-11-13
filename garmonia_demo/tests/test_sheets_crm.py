@@ -156,8 +156,7 @@ class SheetsCRMTests(unittest.TestCase):
                     self.assertEqual(db.execute("SELECT count(*) FROM inquiries").fetchone()[0], index)
                     self.assertEqual(db.execute("SELECT count(*) FROM delivery_jobs WHERE method='appendSheetRow'").fetchone()[0], index)
                 if index:
-                    self.assertIn("активная заявка №1", prompt["text"])
-                    self.assertEqual(prompt["reply_markup"]["inline_keyboard"][2][0]["text"], "📋 Мои заявки (1)")
+                    self.assertNotIn("замена заявки #1", prompt["text"])
                 confirm_token = prompt["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
                 poller.process(0, {"update_id": 14 + index * 10, "callback_query": {
                     "id": f"confirm{index}", "from": actor, "data": confirm_token,
@@ -218,7 +217,7 @@ class SheetsCRMTests(unittest.TestCase):
                         (i + 101, json.loads(payload["chat_data"]))
                         for i, (method, payload) in reversed(list(enumerate(telegram))) if method == "sendWidget"
                     )
-                    self.assertEqual((restored["p"], restored["ac"], restored["d"]), (screen, 1, draft))
+                    self.assertEqual((restored["p"], restored["ac"], restored["d"]), (screen, 0, draft))
                     poller.process(0, {"update_id": 107, "callback_query": {
                         "id": "reentry", "data": buttons[-1][0]["callback_data"], "from": actor,
                         "message": {"message_id": 202, "chat": chat},
@@ -229,10 +228,10 @@ class SheetsCRMTests(unittest.TestCase):
                         (i + 101, json.loads(payload["chat_data"]))
                         for i, (method, payload) in reversed(list(enumerate(telegram))) if method == "sendWidget"
                     )
-                    self.assertEqual(state["ac"], 1)
+                    self.assertEqual(state["ac"], 0)
                     self.assertIsNone(state["qr"])
             self.assertEqual([row[0] for row in crm.rows], [1, 2])
-            self.assertEqual(crm.rows[0][2], CONFIRMED + " -> Заменена новой заявкой №2")
+            self.assertEqual(crm.rows[0][2], CONFIRMED)
             self.assertEqual(crm.rows[1][2], NEW)
             self.assertEqual(crm.rows[0][18], "Нет комментария")
             self.assertTrue(all(payload.get("chat_id", 42) == 42 for _, payload in telegram))

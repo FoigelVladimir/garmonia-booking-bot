@@ -156,7 +156,7 @@ class ChatWidgetTests(unittest.TestCase):
             quotes = Quotes()
             widget = WidgetAdapter(quotes, "<html>", Inquiries(quotes, -100, {77}, 123, legacy_telegram=True))
             now = 1794400000
-            with repo.connect() as db:
+            with repo.write() as db:
                 _, token = quotes.open(db, 42, now)
                 source = db.execute("SELECT * FROM sessions WHERE token=?", (token,)).fetchone()
                 widget.send(db, 0, 1, source, now)

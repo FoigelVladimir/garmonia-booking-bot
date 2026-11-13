@@ -91,6 +91,8 @@ class QuoteHandlers:
                 return "widget:" + query["id"], answer
             return None, ""
         if callback := update.get("callback_query"):
+            if self.inquiries:
+                self.inquiries.refresh_submission_statuses(db, ctx, callback)
             callback_id = callback["id"]
             message = callback.get("message") or {}
             chat = message.get("chat") or {}
@@ -259,6 +261,11 @@ class QuoteHandlers:
                 return "widget:" + query["id"], answer
             return None, ""
         if callback := update.get("callback_query"):
+            if self.inquiries and (callback.get("data") or "").endswith(":confirm_contact"):
+                if statuses is None:
+                    chat_id = (callback.get("message", {}).get("chat") or {}).get("id")
+                    statuses = await self.inquiries.prefetch_sheet_statuses(db, chat_id, now)
+                self.inquiries.refresh_submission_statuses(db, ctx, callback, statuses=statuses)
             callback_id = callback["id"]
             message = callback.get("message") or {}
             chat = message.get("chat") or {}

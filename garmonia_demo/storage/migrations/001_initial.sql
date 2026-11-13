@@ -119,8 +119,6 @@ CREATE TABLE IF NOT EXISTS inquiries (
     FOREIGN KEY(quote_id, quote_revision) REFERENCES quote_revisions ON DELETE CASCADE,
     UNIQUE(quote_id, quote_revision, kind, attempt_no)
 ) STRICT;
-CREATE UNIQUE INDEX IF NOT EXISTS one_active_inquiry ON inquiries(quote_id)
-    WHERE status IN ('queued','delivered','in_review','needs_details','proposal_ready');
 
 CREATE TABLE IF NOT EXISTS inquiry_events (
     inquiry_id INTEGER NOT NULL REFERENCES inquiries(id) ON DELETE CASCADE,

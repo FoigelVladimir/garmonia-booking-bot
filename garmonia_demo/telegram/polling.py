@@ -68,7 +68,8 @@ class Poller:
                 chat_id = None
                 if cb := update.get("callback_query"):
                     data = cb.get("data") or ""
-                    if data in ("my_requests",) or (data.startswith("q:") and ":requests" in data):
+                    if (data in ("my_requests",) or (data.startswith("q:") and ":requests" in data)
+                            or data.startswith("i:") and data.endswith(":confirm_contact")):
                         chat_id = (cb.get("message", {}).get("chat", {}) or {}).get("id")
                 elif msg := update.get("message"):
                     txt = (msg.get("text") or "").strip()
