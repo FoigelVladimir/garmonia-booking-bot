@@ -49,6 +49,13 @@ assert.deepEqual(Array.from(runInContext(
 assert.deepEqual(Array.from(runInContext(
   'd=Array(14).fill(99999);render();d',context
 )),[2,day+89,45,8,3,2,8,day+89,99,30,7,2,1,8]);
+// A damaged client-side numeric limit must never leak a fractional guest count.
+runInContext('lo[8]=1.1;hi[8]=99.1;d[8]=1.1;bound()',context);
+assert.equal(runInContext('d[8]',context),1);
+assert.equal(runInContext('lo[8]',context),1);
+assert.equal(runInContext('hi[8]',context),99);
+runInContext('d[8]=100;bound()',context);
+assert.equal(runInContext('d[8]',context),99);
 const badge=(bath,cottage,bg,cg)=>runInContext(
   `guest(${bath+cottage},${bath},${bg},${cg})`,context
 ).replaceAll('\u00a0',' ');

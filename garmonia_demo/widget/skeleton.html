@@ -8,6 +8,7 @@ button,nav,.j,.f{border:1px solid #d6cbb8;border-radius:6px;background:#e6dec9}
 button,small{color:#514b43}
 button{padding:6px 8px;font:inherit;font-weight:600}
 [disabled]{opacity:.55}
+.b button[disabled]{color:#aaa}
 button.h,#e button,[data-a^=p],#rulesBtn{background:#faf6f0}
 button.h{border-color:#233d32}
 
@@ -64,7 +65,10 @@ const json=JSON.stringify,stamp=()=>json(d),dirty=()=>!state.full||stamp()!==jso
 const date=n=>new Date(n*864e5).toLocaleDateString('ru-RU',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'}).replaceAll('.',''),time=n=>(n>>1)+':'+(n%2?'30':'00');
 function bound(){
 lo[1]=lo[7]=state.day;hi[1]=hi[7]=state.day+state.horizon;
-for(let i=0;i<14;i++)d[i]=Math.max(lo[i],Math.min(i===6?hi[i]=d[3]:hi[i],d[i]|0||lo[i]));
+for(let i=0;i<14;i++){
+lo[i]|=0;hi[i]|=0;
+d[i]=Math.max(lo[i],Math.min(i===6?hi[i]=d[3]:hi[i],d[i]|0||lo[i]));
+}
 if(!C.r[d[5]])d[5]=0;
 if(!d[5])d[6]=0;
 }
@@ -76,7 +80,7 @@ return el;
 }
 function button(t,a,on,off){
 const el=node('button',on?'h':'',...[].concat(t));
-el.dataset.a=a;el.disabled=off||busy;el.onclick=()=>run(a);return el;
+el.dataset.a=a;el.disabled=!!(off||busy);el.onclick=()=>run(a);return el;
 }
 const choose=(names,p,v)=>names.map((n,i)=>button(n,p+i,i===v));
 const row=(l,v,i)=>node('div','b',l,button('−','v'+i+':-1',0,d[i]<=lo[i]),node('b','',v+''),button('+','v'+i+':1',0,d[i]>=hi[i]));

@@ -155,6 +155,29 @@ def main():
                 labels_fit(page)
                 page.close()
 
+        for mode, fields in ((0, (1, 2, 3, 13)), (1, (7, 8, 9))):
+            for upper in (False, True):
+                with tempfile.TemporaryDirectory() as td:
+                    draft = [mode, day('2026-11-11'), 20, 2, 0, 0, 0, day('2026-11-11'), 1, 1, 0, 0, 0, 3]
+                    if upper:
+                        draft = [99999] * 14
+                        draft[0] = mode
+                    harness = Harness(td)
+                    boundary_state = harness.state()
+                    boundary_state['d'] = draft
+                    harness.state = lambda: boundary_state
+                    page = page_for(harness)
+                    for field in fields:
+                        action = f'v{field}:{1 if upper else -1}'
+                        control = page.locator(f'[data-a="{action}"]')
+                        expect(control).to_be_disabled()
+                        expect(control).to_have_css('color', 'rgb(170, 170, 170)')
+                        # Programmatic clicks on a disabled button must leave the displayed value intact.
+                        before = control.locator('..').inner_text()
+                        control.evaluate('el => el.click()')
+                        assert control.locator('..').inner_text() == before
+                    page.close()
+
         def addon_choice(page, group, selected):
             options = page.locator(f'#p button[data-a^={group}]')
             expect(options).to_have_count(4 if group == 't' else 3)
