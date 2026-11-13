@@ -23,6 +23,14 @@ APPLICATION_HEADERS = [
     "Комментарий или вопрос клиента",
 ]
 HEADERS = [*APPLICATION_HEADERS, "Заметка администратора"]
+# Zero-based A:T. Keep service details and notes at a readable, bounded width.
+SHEETS_LAYOUT_REFRESH_SEC = 300.0
+MIN_COLUMN_WIDTHS = {0: 110, 1: 170, 2: 220, 3: 150, 4: 160, 5: 180, 6: 150,
+                     7: 170, 8: 130, 9: 110, 15: 180, 16: 180, 17: 180}
+LONG_COLUMN_WIDTHS = {index: 380 for index in (10, 11, 12, 13, 14, 18, 19)}
+MAX_SHORT_COLUMN_WIDTH = 320
+COLUMN_FILTER_PADDING = 16
+
 NEW = "Новая (позвонить клиенту)"
 CHECK = "Проверка подключения таблицы"
 IN_PROGRESS = "В работе"
@@ -291,14 +299,17 @@ class SheetsCRM:
         self._status_lock = threading.Lock()
         self._status_cache = {}
         self._status_expires = 0.0
+        self._layout_initialized = set()
+        self._layout_dirty = set()
+        self._layout_next_refresh = {}
 
-    def ensure_sheet_initialized(self):
+    def ensure_sheet_initialized(self, *, layout=True):
         with self._lock:
             if self.worksheet is None:
-                self.worksheet = self.ensure_tab(self.worksheet_name, validate=True)
+                self.worksheet = self.ensure_tab(self.worksheet_name, validate=True, layout=layout)
             return self.worksheet
 
-    def ensure_tab(self, title, *, validate=False):
+    def ensure_tab(self, title, *, validate=False, layout=True):
         import gspread
 
         if self.spreadsheet is None:
@@ -325,7 +336,73 @@ class SheetsCRM:
         if validate:
             sheet.add_validation("C2:C1000", gspread.utils.ValidationConditionType.one_of_list,
                                  STATUSES, strict=False, showCustomUi=True)
+        if layout:
+            self._ensure_sheet_columns_layout(sheet, force=True)
         return sheet
+
+    def _ensure_sheet_columns_layout(self, sheet, *, force=False):
+        """Fit A:T without changing values, formulas, number formats or staff notes."""
+        with self._lock:
+            sheet_id = sheet.id
+            now = time.monotonic()
+            if not force:
+                if now < self._layout_next_refresh.get(sheet_id, 0):
+                    return False
+                if sheet_id in self._layout_initialized and sheet_id not in self._layout_dirty:
+                    return False
+            self._layout_dirty.add(sheet_id)
+            self._layout_next_refresh[sheet_id] = now + SHEETS_LAYOUT_REFRESH_SEC
+            try:
+                self.spreadsheet.batch_update({"requests": [
+                    {"repeatCell": {
+                        "range": {"sheetId": sheet_id, "startColumnIndex": 0, "endColumnIndex": len(HEADERS)},
+                        "cell": {"userEnteredFormat": {
+                            "wrapStrategy": "WRAP", "verticalAlignment": "TOP",
+                            "padding": {"top": 4, "bottom": 4, "left": 8, "right": 8},
+                        }},
+                        "fields": "userEnteredFormat(wrapStrategy,verticalAlignment,padding)",
+                    }},
+                    *[{"autoResizeDimensions": {"dimensions": {
+                        "sheetId": sheet_id, "dimension": "COLUMNS", "startIndex": start, "endIndex": end,
+                    }}} for start, end in ((0, 10), (15, 18))],
+                ]})
+                # Geometry only: a minimum must not shrink a larger useful auto-fitted width.
+                title = sheet.title.replace("'", "''")
+                metadata = self.spreadsheet.fetch_sheet_metadata(params={
+                    "ranges": f"'{title}'!A:T", "includeGridData": True,
+                    "fields": "sheets(properties(sheetId),data(startColumn,columnMetadata(pixelSize)))",
+                })
+                fitted = {}
+                for tab in metadata.get("sheets", []):
+                    if tab.get("properties", {}).get("sheetId") != sheet_id:
+                        continue
+                    for grid in tab.get("data", []):
+                        for index, column in enumerate(grid.get("columnMetadata", []), grid.get("startColumn", 0)):
+                            fitted[index] = column.get("pixelSize", 0)
+                widths = {index: max(minimum, min(MAX_SHORT_COLUMN_WIDTH,
+                                                 fitted.get(index, 0) + COLUMN_FILTER_PADDING))
+                          for index, minimum in MIN_COLUMN_WIDTHS.items()}
+                widths.update(LONG_COLUMN_WIDTHS)
+                requests = [{"updateDimensionProperties": {
+                    "range": {"sheetId": sheet_id, "dimension": "COLUMNS", "startIndex": index, "endIndex": index + 1},
+                    "properties": {"pixelSize": width}, "fields": "pixelSize",
+                }} for index, width in sorted(widths.items())]
+                # Fit rows after final widths, including rows whose height was fixed manually.
+                requests.append({"autoResizeDimensions": {"dimensions": {
+                    "sheetId": sheet_id, "dimension": "ROWS", "startIndex": 0,
+                }}})
+                self.spreadsheet.batch_update({"requests": requests})
+            except Exception as error:
+                # A formatting failure must not turn a saved inquiry into a failed delivery.
+                LOGGER.warning("Google Sheets layout refresh failed (%s); will retry later", type(error).__name__)
+                return False
+            self._layout_initialized.add(sheet_id)
+            self._layout_dirty.discard(sheet_id)
+            return True
+
+    def _sheet_content_changed(self, sheet):
+        self._layout_dirty.add(sheet.id)
+        self._ensure_sheet_columns_layout(sheet)
 
     def find_row(self, inquiry_id):
         with self._lock:
@@ -346,6 +423,7 @@ class SheetsCRM:
                     status = replacement_status(self.worksheet.cell(index, 3).value, status)
                 self.worksheet.update_cell(index, 3, status)
                 self.cache_status(inquiry_id, status)
+                self._sheet_content_changed(self.worksheet)
             return index
 
     set_status = update_sheet_status
@@ -406,6 +484,7 @@ class SheetsCRM:
                     self.cache_status(row[0], row[2])
             if replaces:
                 self.set_status(replaces, f"{REPLACED}{row[0]}")
+            self._sheet_content_changed(sheet)
             return index
 
     append = append_inquiry_row
@@ -415,7 +494,7 @@ class SheetsCRM:
             raise ValueError("Срок архивации должен быть положительным")
         cutoff = (now or datetime.now(MOSCOW)).astimezone(MOSCOW) - timedelta(days=retention_days)
         with self._lock:
-            sheet = self.ensure_sheet_initialized()
+            sheet = self.ensure_sheet_initialized(layout=False)
             candidates = defaultdict(dict)
             fallback_rows = fallback_rows or {}
             raw_rows = sheet.get("A2:T", value_render_option="UNFORMATTED_VALUE")
@@ -436,7 +515,7 @@ class SheetsCRM:
 
             copied = {}
             for year, rows in sorted(candidates.items()):
-                archive = self.ensure_tab(f"Архив {year}")
+                archive = self.ensure_tab(f"Архив {year}", layout=False)
                 saved_rows = archive.get("A2:T", value_render_option="UNFORMATTED_VALUE")
                 existing = indexed_rows(saved_rows)
                 present = {str(row[0]).strip() for row in saved_rows if row}
@@ -448,6 +527,8 @@ class SheetsCRM:
                     copied.update(new)
                 copied.update({inquiry: row for inquiry, row in rows.items()
                                if inquiry in existing and existing[inquiry][1] == row})
+
+                self._ensure_sheet_columns_layout(archive, force=True)
 
             # Re-resolve by ID and keep rows edited by staff since the copy.
             current = indexed_rows(sheet.get("A2:T", value_render_option="UNFORMATTED_VALUE"))
@@ -469,6 +550,7 @@ class SheetsCRM:
                 self.spreadsheet.batch_update({"requests": requests})
             remaining = indexed_rows(sheet.get("A2:C", value_render_option="UNFORMATTED_VALUE"))
             self.invalidate_statuses()
+            self._ensure_sheet_columns_layout(sheet, force=True)
             return len(deleted), {inquiry: index for inquiry, (index, _) in remaining.items()}
 
 
@@ -491,6 +573,7 @@ class SheetsCRM:
                         ranges.append(f"S{index}:T{index}")
                 if ranges:
                     sheet.batch_clear(ranges)
+                self._sheet_content_changed(sheet)
 
 
 class MemoryCRM:

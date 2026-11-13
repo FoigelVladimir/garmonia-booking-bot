@@ -26,7 +26,7 @@ def sheet_row(number, *, status=COMPLETED, bath="01.09.2026 в 18:00", notes="П
 
 
 def tab():
-    return Mock(id=12, col_count=20, row_count=1000)
+    return Mock(id=12, title="Заявки", col_count=20, row_count=1000)
 
 
 class SheetLifecycleTests(unittest.TestCase):
@@ -57,6 +57,7 @@ class SheetLifecycleTests(unittest.TestCase):
         archive.row_values.return_value = []
         archive.get.return_value = []
         crm.spreadsheet = book = Mock()
+        book.fetch_sheet_metadata.return_value = {"sheets": []}
         book.worksheet.return_value = archive
         future = sheet_row(15, status=CONFIRMED, bath="20.11.2026 в 18:00")
         future_checkout = sheet_row(16)
@@ -75,8 +76,8 @@ class SheetLifecycleTests(unittest.TestCase):
         archive.freeze.assert_called_once_with(rows=1)
         self.assertEqual([row[19] for row in archive.append_rows.call_args.args[0]],
                          ["'" + first[19], "'=формула"])
-        requests = book.batch_update.call_args.args[0]["requests"]
-        self.assertEqual([item["deleteDimension"]["range"]["startIndex"] for item in requests[:2]], [4, 1])
+        requests = [request for call in book.batch_update.call_args_list for request in call.args[0]["requests"]]
+        self.assertEqual([item["deleteDimension"]["range"]["startIndex"] for item in requests if "deleteDimension" in item], [4, 1])
 
     def test_lost_append_reply_is_retryable_and_changed_notes_are_not_deleted(self):
         crm = SheetsCRM("test", "unused", "Заявки")
@@ -84,6 +85,7 @@ class SheetLifecycleTests(unittest.TestCase):
         archive = tab()
         archive.row_values.return_value = HEADERS
         crm.spreadsheet = book = Mock()
+        book.fetch_sheet_metadata.return_value = {"sheets": []}
         book.worksheet.return_value = archive
         row = sheet_row(10)
         live.get.return_value = [row]
@@ -99,7 +101,8 @@ class SheetLifecycleTests(unittest.TestCase):
         live.get.side_effect = [[row], [changed], [changed[:3]]]
         self.assertEqual(crm.archive_completed_sheet_rows(now=NOW), (0, {10: 2}))
         archive.append_rows.assert_not_called()
-        book.batch_update.assert_not_called()
+        self.assertFalse(any("deleteDimension" in request for call in book.batch_update.call_args_list
+                             for request in call.args[0]["requests"]))
         live.get.side_effect = [[row], [row], []]
         self.assertEqual(crm.archive_completed_sheet_rows(now=NOW), (1, {}))
         archive.append_rows.assert_not_called()
