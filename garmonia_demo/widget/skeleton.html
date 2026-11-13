@@ -86,16 +86,16 @@ el.dataset.a=a;el.disabled=!!(off||busy);el.onclick=()=>run(a);return el;
 const choose=(names,p,v)=>names.map((n,i)=>button(n,p+i,i===v));
 const row=(l,v,i)=>node('div','b',l,button('−','v'+i+':-1',0,d[i]<=lo[i]),node('b','',v+''),button('+','v'+i+':1',0,d[i]>=hi[i]));
 function edit(){if(d[0]===1)d[11]=0;d[12]=+(d[0]&&d[9]>=3);reviewed=review=sent=note='';contact=0;}
-function adopt(n,force){if(!n||n.u<=state?.u)return;if(state&&dirty()&&json(n.d)!==stamp()&&!force){remote=n;note=C.x[0];return;}state=n;d=[...n.d,3].slice(0,14);sent=n.sent||0;contact=0;remote=reviewed=review='';if(n.p!=null){ret=n.p;restore();}}
+function adopt(n,force){if(!n||n.u<=state?.u)return;if(state&&dirty()&&json(n.d)!==stamp()&&!force){remote=n;note=C.x[0];return;}state=n;d=[...n.d,3].slice(0,14);sent=n.sent||0;remote=reviewed=review=contact='';if(n.p!=null)restore(ret=n.p);}
 function restore(){page=ret&3;part=ret>>2&1;addonTab=ret>>3&1;}
 function estimate(){
 bound();
 const weekday=utc(d[1]).getUTCDay(),profile=weekday===0||weekday===6?2:+(d[2]>=P[5][1]),hours=d[13];
-let total=0,lines=[];const add=(n,v,k=1)=>{v=Math.max(0,Math.round(v))*k;if(v)lines.push([n,v]),total+=v;};
+let total=0,lines=[];const add=(n,v,k=1)=>{v=Math.round(v)*k;if(v)lines.push([n,v]),total+=v;};
 const bath=d[0]===1?0:(P[0][profile]/3)*hours;
 if(bath){add(U[10]+hours+' ч',bath);d[3]>P[1]&&add(U[0],(d[3]-P[1])*50000);d[4]&&add(C.t[d[4]][0],P[2][d[4]]);d[5]&&add(C.r[d[5]][0]+' × '+d[6],d[6]*P[3][d[5]]);
 hours>=5&&add(U[1],bath*.1,-1);d[0]===2&&d[7]<=d[1]&&d[1]<=d[7]+d[9]&&add(U[2],bath*.15,-1);d[11]===1&&add(L[14],bath*.15,-1);}
-const b=total=Math.max(0,total);
+const b=total;
 if(d[0]){let rent=0;
 const extraGuests=Math.max(0,d[8]-10);
 for(let night=d[9];night--;){

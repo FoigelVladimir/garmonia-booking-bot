@@ -40,11 +40,13 @@ class SimpleBookingTests(unittest.TestCase):
         else:
             message['text'] = text
             update['message'] = message
+        with self.repo.connect() as db:
+            statuses = self.handlers.prefetch_statuses(db, update, self.now)
         with self.repo.write() as db:
             if asynchronous:
-                result = asyncio.run(self.handlers.handle_async(db, 0, update, self.now))
+                result = asyncio.run(self.handlers.handle_async(db, 0, update, self.now, statuses=statuses))
             else:
-                result = self.handlers(db, 0, update, self.now)
+                result = self.handlers(db, 0, update, self.now, statuses=statuses)
             db.execute('UPDATE delivery_jobs SET released=1 WHERE epoch=0 AND update_id=?', (self.seq,))
             return result
 
@@ -323,6 +325,55 @@ class SimpleBookingTests(unittest.TestCase):
             snapshot = json.loads(db.execute('SELECT snapshot FROM inquiries').fetchone()[0])
         self.assertEqual(snapshot['simple_visit']['hours'], 5)
         self.assertEqual(snapshot['simple_visit']['party'], 8)
+
+    def test_back_from_field_and_service_edit_preserves_the_review(self):
+        self.fill()
+        old_confirmation = self.confirm_button()
+        self.click('edit')
+        self.click('edithours')
+        self.click('back')
+        self.assertEqual(self.row()['step'], 'edit')
+        self.click('editcategory')
+        self.click('back')
+        self.assertEqual(self.row()['step'], 'edit')
+        self.click('review')
+        self.assertIn('4 ч', self.messages()[-1]['text'])
+        self.assertIn('Анна', self.messages()[-1]['text'])
+        self.update(data=old_confirmation)
+        with self.repo.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM inquiries').fetchone()[0], 0)
+
+    def test_contact_review_survives_resume_widget_and_abandoned_correction(self):
+        self.fill(0)
+        self.update('/simple')
+        self.click('resume')
+        self.assertIn('Анна', self.messages()[-1]['text'])
+        self.update('/start')
+        self.click('widget')
+        self.update('/simple')
+        self.click('resume')
+        self.assertIn('Анна', self.messages()[-1]['text'])
+        self.update(data=self.confirm_button().replace(':confirm_contact', ':edit_contact'))
+        self.click('back')
+        self.assertIn('Анна', self.messages()[-1]['text'])
+        self.assertIn('+79991234567', self.messages()[-1]['text'])
+        self.assertTrue(self.confirm_button())
+
+    def test_repairing_expired_time_keeps_completed_fields(self):
+        self.update('/simple')
+        self.click('mode0')
+        for text in ('12.11.2026', '11:00', '4', '6', 'Анна +79991234567'):
+            self.update(text)
+        self.now += 2 * 3600
+        self.click('edit')
+        self.click('edithours')
+        self.update('5')
+        self.assertEqual(self.row()['step'], 'time')
+        self.update('13:00')
+        self.assertEqual(self.row()['step'], 'contact')
+        for expected in ('13:00', '5 ч', '6', 'Анна'):
+            self.assertIn(expected, self.messages()[-1]['text'])
+        self.assertTrue(self.confirm_button())
 
     def test_widget_guard_cancel_and_async_routing(self):
         self.update('/simple', asynchronous=True)

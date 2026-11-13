@@ -39,12 +39,24 @@ def telegram_client():
         except urllib.error.HTTPError as error:
             with error:
                 retry_after = None
-                if error.code == 429:
+                detail = ""
+                if error.code == 429 or method == "sendWidget" and error.code == 400:
                     try:
-                        retry_after = int(json.load(error).get("parameters", {}).get("retry_after", 0))
-                    except (ValueError, TypeError, OSError):
-                        retry_after = 0
-            raise TelegramError(f"{method}: HTTP {error.code}", definite=400 <= error.code < 500,
+                        body = json.load(error)
+                        if error.code == 429:
+                            retry_after = int(body.get("parameters", {}).get("retry_after", 0))
+                        else:
+                            description = body.get("description", "")
+                            if isinstance(description, str):
+                                # Keep the API diagnostic code without echoing request content.
+                                code = re.search(r"\b(?:INPUT_MEDIA_WIDGET|WIDGET)_[A-Z_]+\b", description)
+                                if code:
+                                    detail = f" ({code[0]})"
+                                elif description.casefold() in ("bad request: chat not found", "bad request: method not found"):
+                                    detail = f" ({description})"
+                    except (AttributeError, ValueError, TypeError, OSError):
+                        pass
+            raise TelegramError(f"{method}: HTTP {error.code}{detail}", definite=400 <= error.code < 500,
                                 retry_after=retry_after) from None
         except (OSError, ValueError):
             raise TelegramError(f"{method}: transport error") from None

@@ -96,6 +96,8 @@ class Worker:
                 )
             if cursor.rowcount and job["inquiry_id"] and status != "ready":
                 self.notify(db, job, status)
+            if cursor.rowcount and job["method"] == "sendWidget" and status == "failed":
+                self.offer_simple_booking(db, job)
         return True
 
     async def send_one_async(self):
@@ -169,7 +171,22 @@ class Worker:
                 )
             if cursor.rowcount and job["inquiry_id"] and status != "ready":
                 self.notify(db, job, status)
+            if cursor.rowcount and job["method"] == "sendWidget" and status == "failed":
+                self.offer_simple_booking(db, job)
         return True
+
+    def offer_simple_booking(self, db, job):
+        chat = json.loads(job["payload"])["chat_id"]
+        if not isinstance(chat, int) or chat <= 0:
+            return
+        notice = queue(db, job["epoch"], job["update_id"], "sendMessage", {
+            "chat_id": chat,
+            "text": "Калькулятор не открылся. Можно оформить заявку в чате.",
+            "reply_markup": {"inline_keyboard": [[{
+                "text": "Запись без калькулятора", "callback_data": "fallback:start",
+            }]]},
+        }, None)
+        db.execute("UPDATE delivery_jobs SET released=1 WHERE id=?", (notice,))
 
     def send_sheet(self, job):
         with self.repository.sheet_write():

@@ -82,6 +82,8 @@ class SimpleBooking:
         row = self.current(db, chat, include_paused=True)
         if row:
             row = self.load(row)
+            self.preserve_contacts(db, ctx, row)
+            self.i.abort_contact_input(db, chat, ctx[2])
             row['status'] = 'active'
             self.save(db, row)
             self.menu(db, ctx, row, 'Есть незавершённая запись. Продолжить?',
@@ -124,7 +126,7 @@ class SimpleBooking:
         elif step == 'edit':
             choices = [(LABELS[s].split('?')[0], 'edit' + s) for s in self.steps(v) if s != 'contact']
             choices += [('Вернуться к проверке', 'review')]
-        if step != 'category':
+        if step != 'category' or v.get('editing'):
             choices += [('Назад', 'back')]
         choices += [('Отменить', 'cancel')]
         if step in v:
@@ -139,6 +141,7 @@ class SimpleBooking:
         horizon = self.i.quotes.catalog['proposed_design_defaults']['date_horizon_days']
         for key in ('bath_day', 'cottage_day'):
             if key in self.steps(v) and not now.date() <= date.fromisoformat(v[key]) <= now.date() + timedelta(days=horizon):
+                v['repairing'] = True
                 row['step'] = key
                 self.save(db, row)
                 self.i.message(db, ctx, row['chat_id'], 'Желаемая дата устарела. Выберите её снова.')
@@ -151,16 +154,15 @@ class SimpleBooking:
             self.render(db, ctx, row)
             return
         if v['mode'] != 1 and datetime.fromisoformat(v['bath_day'] + 'T' + v['time']).replace(tzinfo=now.tzinfo) <= now:
+            v['repairing'] = True
             row['step'] = 'time'
             self.save(db, row)
             self.i.message(db, ctx, row['chat_id'], 'Желаемое время уже прошло. Измените дату или время.')
             self.render(db, ctx, row)
             return
-        previous = db.execute("SELECT data FROM inquiry_prompts WHERE actor_id=? AND kind IN ('contact_details','contact_confirm') AND result_id IS NULL AND expires_at>? ORDER BY rowid DESC LIMIT 1", (row['chat_id'], ctx[2])).fetchone()
-        if previous:
-            snap = json.loads(previous['data'])['snapshot']
-            if snap.get('simple_visit', {}).get('quote_id') == v.get('quote_id'):
-                v.update({k: snap[k] for k in ('client_name', 'client_phone', 'note') if k in snap})
+        self.preserve_contacts(db, ctx, row)
+        v.pop('contact_editing', None)
+        v.pop('repairing', None)
         self.i.abort_contact_input(db, row['chat_id'], ctx[2])
         qid = v.get('quote_id')
         if not qid or not db.execute('SELECT 1 FROM quotes WHERE id=? AND owner_id=? AND expires_at>?',
@@ -185,6 +187,19 @@ class SimpleBooking:
         if v.get('client_name') and v.get('client_phone'):
             data['snapshot'].update(client_name=v['client_name'], client_phone=v['client_phone'])
             self.i.confirm_contacts(db, ctx, prompt, data, reuse_pending_job=True)
+
+    def preserve_contacts(self, db, ctx, row):
+        values = row['values']
+        prompt = db.execute(
+            "SELECT data FROM inquiry_prompts WHERE actor_id=? AND chat_id=? AND quote_id=? "
+            "AND kind IN ('contact_details','contact_confirm') AND result_id IS NULL AND expires_at>? "
+            "ORDER BY rowid DESC LIMIT 1",
+            (row['chat_id'], row['chat_id'], values.get('quote_id'), ctx[2]),
+        ).fetchone()
+        if prompt:
+            snapshot = json.loads(prompt['data'])['snapshot']
+            if snapshot.get('simple_visit'):
+                values.update({key: snapshot[key] for key in ('client_name', 'client_phone', 'note') if key in snapshot})
 
     def widget_guard(self, db, ctx, chat):
         row = self.current(db, chat)
@@ -226,19 +241,17 @@ class SimpleBooking:
             self.new(db, ctx, chat)
             return ''
         if action in ('cancel', 'widget'):
+            if action == 'widget':
+                self.preserve_contacts(db, ctx, row)
             self.i.abort_contact_input(db, chat, ctx[2])
             row['status'] = 'cancelled' if action == 'cancel' else 'paused'
             self.save(db, row)
             self.i.message(db, ctx, chat, 'Запись отменена.' if action == 'cancel' else 'Открываем калькулятор.')
             return action
-        if action == 'resume':
+        if action in ('resume', 'edit', 'back'):
+            self.preserve_contacts(db, ctx, row)
             self.i.abort_contact_input(db, chat, ctx[2])
-        elif action == 'edit':
-            prompt = db.execute("SELECT data FROM inquiry_prompts WHERE actor_id=? AND kind='contact_confirm' AND result_id IS NULL AND expires_at>? ORDER BY rowid DESC LIMIT 1", (chat, ctx[2])).fetchone()
-            if prompt:
-                snap = json.loads(prompt['data'])['snapshot']
-                row['values'].update({k: snap[k] for k in ('client_name', 'client_phone', 'note') if k in snap})
-            self.i.abort_contact_input(db, chat, ctx[2])
+        if action == 'edit':
             row['step'] = 'edit'
         elif action.startswith('edit') and action[4:] in self.steps(row['values']):
             row['values']['editing'] = True
@@ -246,15 +259,18 @@ class SimpleBooking:
         elif action == 'review':
             row['step'] = 'contact'
         elif action == 'back':
-            if row['step'] == 'category':
+            values = row['values']
+            if values.pop('contact_editing', False):
+                row['step'] = 'contact'
+            elif values.pop('editing', False):
+                row['step'] = 'edit'
+            elif values.get('repairing') and row['step'] == 'time':
+                row['step'] = 'bath_day'
+            elif row['step'] == 'category':
                 return 'Вы уже на первом шаге.'
-            prompt = db.execute("SELECT data FROM inquiry_prompts WHERE actor_id=? AND kind='contact_confirm' AND result_id IS NULL AND expires_at>? ORDER BY rowid DESC LIMIT 1", (chat, ctx[2])).fetchone()
-            if prompt:
-                snap = json.loads(prompt['data'])['snapshot']
-                row['values'].update({k: snap[k] for k in ('client_name', 'client_phone', 'note') if k in snap})
-            self.i.abort_contact_input(db, chat, ctx[2])
-            steps = self.steps(row['values'])
-            row['step'] = steps[max(0, steps.index(row['step']) - 1)] if row['step'] in steps else 'contact'
+            else:
+                steps = self.steps(values)
+                row['step'] = steps[max(0, steps.index(row['step']) - 1)] if row['step'] in steps else 'contact'
         elif action.startswith('mode') and row['step'] == 'category' and action[-1:] in ('0', '1', '2'):
             row['values']['mode'] = int(action[-1])
             if row['values'].pop('editing', False):
@@ -262,7 +278,7 @@ class SimpleBooking:
                 row['step'] = next((s for s in self.steps(row['values'])[1:-1] if s not in row['values']), 'contact')
             else:
                 row['step'] = self.steps(row['values'])[1]
-        else:
+        elif action != 'resume':
             return 'Действие недоступно.'
         self.save(db, row)
         self.render(db, ctx, row)
@@ -314,7 +330,7 @@ class SimpleBooking:
             self.i.message(db, ctx, row['chat_id'], str(error))
             return ''
         v[step] = value
-        if v.pop('editing', False):
+        if v.pop('repairing', False) or v.pop('editing', False):
             row['step'] = 'contact'
         elif v.get('complete_missing'):
             row['step'] = next((s for s in self.steps(v)[1:-1] if s not in v), 'contact')

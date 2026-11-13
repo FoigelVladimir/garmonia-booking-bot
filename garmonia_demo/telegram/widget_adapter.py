@@ -26,6 +26,16 @@ VISIT = re.compile(r"b4([RSDCHNP])" + VISIT_PREFIX + COUNTER + VISIT_FIELDS
 PACKED_VISIT = re.compile(r"b5([RSDCHNP])" + VISIT_PREFIX + VISIT_FIELDS + r"\|([0-9]{1,5})", re.ASCII)
 
 
+def reads_request_status(raw):
+    if not isinstance(raw, str) or len(raw) > 64:
+        return False
+    visit = PACKED_VISIT.fullmatch(raw) or VISIT.fullmatch(raw)
+    if visit:
+        return visit[1] == "H"
+    match = REQUEST.fullmatch(raw)
+    return bool(match and match[8] in ("5", "7"))
+
+
 def unpack_visit(fields):
     # Bit layout, from least significant: mode (2), options (3),
     # discount (2), long stay (1), hours minus three (3).
@@ -122,7 +132,7 @@ class WidgetAdapter:
             "chat_data": self.chat_data(state), "public_data": encode(widget_public_data(self.quotes.catalog)),
         }, quote_id, token)
 
-    def handle(self, db, epoch, update_id, query, now):
+    def handle(self, db, epoch, update_id, query, now, *, statuses=None):
         chat = query.get("chat") or {}
         actor = (query.get("from") or {}).get("id")
         if chat.get("type") != "private" or chat.get("id") != actor:
@@ -140,10 +150,10 @@ class WidgetAdapter:
             return self.error("invalid")
         visit = PACKED_VISIT.fullmatch(raw) or VISIT.fullmatch(raw)
         if visit:
-            return self.booking(db, (epoch, update_id, now), row, actor, raw, visit, complete=True)
+            return self.booking(db, (epoch, update_id, now), row, actor, raw, visit, complete=True, statuses=statuses)
         booking = BOOKING.fullmatch(raw)
         if booking and (raw[1] == "2") == (booking.groups()[-1] is None):
-            return self.booking(db, (epoch, update_id, now), row, actor, raw, booking)
+            return self.booking(db, (epoch, update_id, now), row, actor, raw, booking, statuses=statuses)
         if raw.startswith(("bR", "bS")):
             return self.error("catalog_changed")
         match = REQUEST.fullmatch(raw)
@@ -164,7 +174,7 @@ class WidgetAdapter:
         if action == 7:
             if not self.inquiries or existing:
                 return self.error("unavailable" if not self.inquiries else "conflict")
-            rows = self.inquiries.customer_requests(db, actor, now)
+            rows = self.inquiries.customer_requests(db, actor, now, statuses=statuses)
             history = "\n\n".join(self.inquiries.request_line(item) for item in rows[:3])
             answer = encode({"ok": 1, "history": history})
             if len(answer.encode()) > 1024:
@@ -211,7 +221,7 @@ class WidgetAdapter:
                 if result:
                     return self.error("unavailable")
             if action == 5:
-                self.inquiries.customer_list(db, (epoch, update_id, now), actor)
+                self.inquiries.customer_list(db, (epoch, update_id, now), actor, statuses=statuses)
             if action == 6:
                 if current is None or selection != accepted_selection:
                     return self.error("unavailable")
@@ -287,7 +297,7 @@ class WidgetAdapter:
         }, quote_id)
         return answer
 
-    def booking(self, db, ctx, row, actor, raw, match, *, complete=False):
+    def booking(self, db, ctx, row, actor, raw, match, *, complete=False, statuses=None):
         operation, nonce, expected, *fields = match.groups()
         token, revision = row["token"], row["current_revision"]
         key = operation + ":" + nonce
@@ -372,7 +382,7 @@ class WidgetAdapter:
                     return answer
                 if operation == "H":
                     back = f"q:{token}:return_widget:{nonce}"
-                    self.inquiries.customer_list(db, ctx, actor, return_to=back)
+                    self.inquiries.customer_list(db, ctx, actor, return_to=back, statuses=statuses)
                     count = self.inquiries.active_count(db, actor, ctx[2])
                     self.remember(db, token, key, raw, encode({
                         "ok": 1, "draft": draft, "page": caller_page, "ac": count,

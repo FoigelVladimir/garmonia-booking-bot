@@ -587,6 +587,11 @@ class Inquiries:
             dialog = SimpleBooking(self)
             row = dialog.current(db, chat)
             if row:
+                if json.loads(row['data']).get('quote_id') == prompt['quote_id']:
+                    row = dialog.load(row)
+                    row['values'].update({key: snapshot[key] for key in ('client_name', 'client_phone', 'note')})
+                    row['values'].pop('contact_editing', None)
+                    dialog.save(db, row)
                 buttons += [[dialog.button(row, 'Изменить визит', 'edit')],
                             [dialog.button(row, 'Назад', 'back'), dialog.button(row, 'Отменить', 'cancel')],
                             [dialog.button(row, 'Правила отдыха', 'rules')]]
@@ -1269,15 +1274,16 @@ class Inquiries:
     def active_count(db, chat, now):
         return len(Inquiries.active_rows(db, chat, now))
 
+    def fetch_statuses_for_rows(self, rows):
+        ids = [row["id"] for row in rows if row["delivery"] == "sent"
+               and row["method"] == "appendSheetRow" and row["status"] in ACTIVE]
+        try:
+            return self.crm.fetch_sheet_statuses(ids) if ids else {}
+        except Exception:
+            return {}
+
     def sync_inquiry_sheet_status(self, db, rows, now, statuses=None):
-        if statuses is None:
-            ids = [row["id"] for row in rows if row["delivery"] == "sent"
-                   and row["method"] == "appendSheetRow" and row["status"] in ACTIVE]
-            try:
-                statuses = self.crm.fetch_sheet_statuses(ids) if ids else {}
-            except Exception:
-                statuses = {}
-        return self.apply_sheet_statuses(db, rows, now, statuses)
+        return self.apply_sheet_statuses(db, rows, now, statuses or {})
 
     def apply_sheet_statuses(self, db, rows, now, statuses):
         result = []
@@ -1341,24 +1347,8 @@ class Inquiries:
         self.prompt(db, ctx, chat, chat, rows[0]["quote_id"], "request_list",
                     {"ids": [row["id"] for row in rows]}, "\n\n".join(lines), choices=buttons)
 
-    async def prefetch_sheet_statuses(self, db, chat, now):
-        rows = self.active_rows(db, chat, now, include_final=True)
-        ids = [row["id"] for row in rows if row["delivery"] == "sent"
-               and row["method"] == "appendSheetRow" and row["status"] in ACTIVE]
-        if not ids:
-            return {}
-        try:
-            return await asyncio.to_thread(self.crm.fetch_sheet_statuses, ids)
-        except Exception:
-            return {}
-
     async def async_sync_inquiry_sheet_status(self, db, rows, now):
-        ids = [row["id"] for row in rows if row["delivery"] == "sent"
-               and row["method"] == "appendSheetRow" and row["status"] in ACTIVE]
-        try:
-            statuses = await asyncio.to_thread(self.crm.fetch_sheet_statuses, ids) if ids else {}
-        except Exception:
-            statuses = {}
+        statuses = await asyncio.to_thread(self.fetch_statuses_for_rows, rows)
         return self.apply_sheet_statuses(db, rows, now, statuses)
 
     async def async_customer_requests(self, db, chat, now):
@@ -1371,10 +1361,6 @@ class Inquiries:
             "WHERE q.owner_id=? AND q.chat_id=? AND q.expires_at>? ORDER BY i.id DESC LIMIT 5",
             (chat, chat, now),
         ).fetchall()
-
-    async def async_customer_list(self, db, ctx, chat, return_to=None):
-        statuses = await self.prefetch_sheet_statuses(db, chat, ctx[2])
-        self.customer_list(db, ctx, chat, return_to=return_to, statuses=statuses)
 
     def active_list_in_chat(self, db, ctx, chat, rows, return_to):
         if return_to is None:
@@ -1410,7 +1396,7 @@ class Inquiries:
             else:
                 self.message(db, ctx, chat, text, row["quote_id"], {"inline_keyboard": buttons})
 
-    def customer_request(self, db, ctx, prompt, choice):
+    def customer_request(self, db, ctx, prompt, choice, *, statuses=None):
         allowed = json.loads(prompt["data"])["ids"]
         if choice not in {str(inquiry_id) for inquiry_id in allowed}:
             return "Откройте «Мои запросы» ещё раз."
@@ -1418,12 +1404,12 @@ class Inquiries:
         chat = prompt["actor_id"]
         if not row or row["owner_id"] != chat:
             return "Этот запрос больше недоступен."
-        self.show_request(db, ctx, row, chat)
+        self.show_request(db, ctx, row, chat, statuses=statuses)
         return ""
 
-    def show_request(self, db, ctx, row, chat):
+    def show_request(self, db, ctx, row, chat, *, statuses=None):
         if not self.legacy_telegram:
-            rows = self.sync_inquiry_sheet_status(db, [row], ctx[2])
+            rows = self.sync_inquiry_sheet_status(db, [row], ctx[2], statuses=statuses)
             for item in rows:
                 item["created"] = db.execute(
                     "SELECT created_at FROM inquiry_events WHERE inquiry_id=? AND version=1", (item["id"],),
@@ -1453,7 +1439,7 @@ class Inquiries:
         self.prompt(db, ctx, chat, chat, row["quote_id"], "cancel",
                     {"id": row["id"], "version": row["version"]}, text, choices=choices)
 
-    def callback(self, db, ctx, callback):
+    def callback(self, db, ctx, callback, *, statuses=None):
         message = callback.get("message") or {}
         chat = message.get("chat") or {}
         chat_id, actor = chat.get("id"), callback["from"]["id"]
@@ -1489,7 +1475,14 @@ class Inquiries:
                     snapshot = json.loads(prompt['data'])['snapshot']
                     markup = None
                     if snapshot.get('simple_visit'):
-                        from garmonia_demo.application.simple_booking import CONTACT_PROMPT
+                        from garmonia_demo.application.simple_booking import CONTACT_PROMPT, SimpleBooking
+                        dialog = SimpleBooking(self)
+                        row = dialog.current(db, chat_id)
+                        if row and json.loads(row['data']).get('quote_id') == prompt['quote_id']:
+                            row = dialog.load(row)
+                            dialog.preserve_contacts(db, ctx, row)
+                            row['values']['contact_editing'] = True
+                            dialog.save(db, row)
                         prompt_text = CONTACT_PROMPT
                         markup = self.simple_navigation(db, chat_id)
                     job_id = self.message(db, ctx, chat_id, prompt_text, prompt["quote_id"], markup)
@@ -1503,7 +1496,7 @@ class Inquiries:
             if prompt["kind"] in ("date", "time"):
                 return self.date_or_time_choice(db, ctx, prompt, choice)
             if prompt["kind"] == "request_list":
-                return self.customer_request(db, ctx, prompt, choice)
+                return self.customer_request(db, ctx, prompt, choice, statuses=statuses)
             if prompt["kind"] in ("accept", "submit"):
                 if choice == "edit":
                     return self.edit_visit(db, ctx, prompt)
@@ -1542,7 +1535,7 @@ class Inquiries:
                     if actor != self.admin_chat or row["delivery"] not in ("sent", "in_flight", "delivery_uncertain"):
                         self.message(db, ctx, actor, f"Запрос №{row['id']} отменён.", row["quote_id"])
                     return "Запрос отменён."
-                self.show_request(db, ctx, row, actor)
+                self.show_request(db, ctx, row, actor, statuses=statuses)
                 return "Статус изменился. Откройте новое сообщение."
             return "Действие устарело."
         match = re.fullmatch(
