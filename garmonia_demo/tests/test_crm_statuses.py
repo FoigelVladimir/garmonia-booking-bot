@@ -12,7 +12,7 @@ from garmonia_demo.application.quotes import DEFAULT_SELECTION, Quotes
 from garmonia_demo.storage.repository import MIGRATION, Repository
 from garmonia_demo.storage.sheets_crm import (
     CANCELLED_BY_CLIENT, CONFIRMED, DECLINED, IN_PROGRESS, MOSCOW, NEW, NO_ANSWER, NO_ANSWER_HINT,
-    REPLACED_LABEL, STATUSES, STATUS_COLOR_GROUP, STATUS_COLOR_GROUPS, STATUS_RULE_PATTERNS,
+    HEADERS, MONTHLY_HEADERS, REPLACED_LABEL, STATUSES, STATUS_COLOR_GROUP, STATUS_RULE_PATTERNS,
     MemoryCRM, SheetsCRM, archive_year, build_sheet_row, parse_sheet_status, status_badge,
     status_color_format, status_rule_requests,
 )
@@ -35,11 +35,9 @@ class StatusPaletteTests(unittest.TestCase):
         self.assertTrue(sheet_is_final(DECLINED))
 
     def test_five_colors_and_identical_closed_presets(self):
-        self.assertEqual(len(set(STATUS_COLOR_GROUPS.values())), 5)
         closed = status_color_format('closed')
         for state in ('declined', 'cancelled', 'superseded'):
             self.assertEqual(status_color_format(STATUS_COLOR_GROUP[state]), closed)
-        self.assertEqual(STATUS_COLOR_GROUPS['closed'], ('#F1F3F4', '#5F6368'))
         for text in (DECLINED, CANCELLED_BY_CLIENT, REPLACED_LABEL,
                      'Подтверждена -> Заменена новой №12'):
             matches = [group for group, pattern in STATUS_RULE_PATTERNS
@@ -49,9 +47,14 @@ class StatusPaletteTests(unittest.TestCase):
 
     def test_validation_and_conditional_payload_preserve_other_rules(self):
         status_range = {'sheetId': 12, 'startColumnIndex': 2, 'endColumnIndex': 3}
-        other = {'ranges': [{'sheetId': 12, 'startColumnIndex': 1, 'endColumnIndex': 2}]}
-        mixed = {'ranges': [status_range, {'sheetId': 12, 'startColumnIndex': 12, 'endColumnIndex': 13}]}
-        existing = [other, {'ranges': [status_range]}, mixed, {'ranges': [status_range]}]
+        other = {'ranges': [status_range], 'booleanRule': {'condition': {'type': 'TEXT_EQ'}}}
+        old_pattern = dict(STATUS_RULE_PATTERNS)['new']
+        legacy = {'ranges': [status_range], 'booleanRule': {'condition': {
+            'type': 'CUSTOM_FORMULA',
+            'values': [{'userEnteredValue': f'=REGEXMATCH(LOWER(SUBSTITUTE(TRIM($C2);"ё";"е"));"{old_pattern}")'}],
+        }}}
+        mixed = {**legacy, 'ranges': [status_range, {'sheetId': 12, 'startColumnIndex': 12, 'endColumnIndex': 13}]}
+        existing = [other, legacy, mixed, legacy]
         requests = status_rule_requests(12, existing)
         deletes = [request['deleteConditionalFormatRule']['index'] for request in requests
                    if 'deleteConditionalFormatRule' in request]
@@ -61,14 +64,34 @@ class StatusPaletteTests(unittest.TestCase):
                          ['Новая', 'Не дозвонились', 'В работе', 'Подтверждена', 'Отказ', 'Отменена клиентом', 'Заменена новой'])
         self.assertTrue(validation['rule']['showCustomUi'])
         additions = [request['addConditionalFormatRule'] for request in requests if 'addConditionalFormatRule' in request]
-        self.assertEqual(len(additions), 5)
+        palette = [
+            ('#FAD2CF', '#A50E0E', True), ('#FDE293', '#B05000', True),
+            ('#E8F0FE', '#1967D2', False), ('#E6F4EA', '#137333', False),
+            ('#F1F3F4', '#70757A', False),
+        ]
+        self.assertEqual(len(additions), 6)
+        def hex_color(value):
+            return '#' + ''.join(f'{round(value[channel] * 255):02X}' for channel in ('red', 'green', 'blue'))
         for index, addition in enumerate(additions):
             self.assertEqual(addition['index'], index)
-            self.assertEqual(addition['rule']['ranges'], [dict(status_range, startRowIndex=1)])
             rule = addition['rule']['booleanRule']
             self.assertEqual(rule['condition']['type'], 'CUSTOM_FORMULA')
             self.assertIn('$C2', rule['condition']['values'][0]['userEnteredValue'])
-        self.assertEqual(additions[0]['rule']['booleanRule']['format'], status_color_format('closed'))
+            cell_format = rule['format']
+            if index < 5:
+                self.assertEqual(addition['rule']['ranges'], [dict(status_range, startRowIndex=1)])
+                self.assertEqual((hex_color(cell_format['backgroundColor']),
+                                  hex_color(cell_format['textFormat']['foregroundColor']),
+                                  cell_format['textFormat']['bold']), palette[index])
+            else:
+                self.assertEqual(addition['rule']['ranges'],
+                                 [dict(status_range, startRowIndex=1, startColumnIndex=0, endColumnIndex=len(HEADERS))])
+                self.assertEqual(hex_color(cell_format['backgroundColor']), '#FFF5F5')
+                self.assertEqual(rule['condition'], additions[0]['rule']['booleanRule']['condition'])
+                self.assertIn('NOT(REGEXMATCH', rule['condition']['values'][0]['userEnteredValue'])
+        monthly = status_rule_requests(12, [], column_count=len(MONTHLY_HEADERS))
+        self.assertEqual(monthly[-1]['addConditionalFormatRule']['rule']['ranges'][0]['endColumnIndex'],
+                         len(MONTHLY_HEADERS))
 
     def test_rules_are_idempotent_across_restarts_and_skip_per_inquiry_refresh(self):
         crm = SheetsCRM('test', 'unused', 'Заявки')
@@ -86,9 +109,9 @@ class StatusPaletteTests(unittest.TestCase):
                     state.insert(item['index'], item['rule'])
         book.batch_update.side_effect = apply
         self.assertTrue(crm._ensure_sheet_status_rules(sheet, force=True))
-        self.assertEqual(len(state), 5)
+        self.assertEqual(len(state), 6)
         self.assertTrue(crm._ensure_sheet_status_rules(sheet, force=True))
-        self.assertEqual(len(state), 5)
+        self.assertEqual(len(state), 6)
         for _ in range(10):
             crm._ensure_sheet_status_rules(sheet)
         self.assertEqual(book.batch_update.call_count, 2)

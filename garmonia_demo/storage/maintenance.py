@@ -77,6 +77,7 @@ def scrub_inquiries(db, now):
         if row["anonymized_at"] is not None and before == after:
             continue
         db.execute("UPDATE inquiries SET snapshot=?,anonymized_at=? WHERE id=?", (after, now, row["id"]))
+        db.execute("UPDATE bookings SET phone_normalized='',telegram_id=NULL WHERE order_id=?", (row["id"],))
         if row["job_id"] is not None:
             payload = json.loads(row["payload"])
             if row["method"] == "appendSheetRow":
@@ -146,7 +147,9 @@ def archive_sheet(repository, crm, now, *, unparseable_rows=None):
                                                           unparseable_rows=unparseable_rows)
         with repository.write() as db:
             jobs = db.execute("SELECT c.job_id,c.inquiry_id FROM inquiry_cards c JOIN delivery_jobs j "
-                              "ON j.id=c.job_id WHERE j.method='appendSheetRow' AND j.status='sent'")
+                              "ON j.id=c.job_id LEFT JOIN bookings b ON b.order_id=c.inquiry_id "
+                              "WHERE j.method='appendSheetRow' AND j.status='sent' "
+                              "AND (b.sheet_title IS NULL OR b.sheet_title NOT LIKE 'Заявки %')")
             db.executemany("UPDATE delivery_jobs SET remote_message_id=? WHERE id=?",
                            [(indices.get(row["inquiry_id"]), row["job_id"]) for row in jobs])
         crm.scrub_archives(now=datetime.fromtimestamp(now, MOSCOW), excluded_ids=pending | indices.keys(), fallback_rows=fallback_rows)

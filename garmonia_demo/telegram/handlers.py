@@ -9,11 +9,12 @@ from garmonia_demo.telegram.widget_adapter import reads_request_status, queue
 
 
 class QuoteHandlers:
-    def __init__(self, quotes, widget=None, inquiries=None, *, bot_username=None):
+    def __init__(self, quotes, widget=None, inquiries=None, *, bot_username=None, booking_pilot=None):
         self.quotes = quotes
         self.widget = widget
         self.inquiries = inquiries
         self.bot_username = bot_username
+        self.booking_pilot = booking_pilot
 
     def calculator(self, db, ctx, chat, *, new=False, notice=None, draft=None):
         if self.inquiries and not notice:
@@ -120,6 +121,8 @@ class QuoteHandlers:
             message = callback.get("message") or {}
             chat = message.get("chat") or {}
             parts = (callback.get("data") or "").split(":")
+            if parts[0] == "rate" and self.booking_pilot:
+                return callback_id, self.booking_pilot.callback(db, ctx, callback, parts)
             if parts[0] == "simple" and self.inquiries:
                 if chat.get("type") != "private" or callback["from"]["id"] != chat.get("id"):
                     return callback_id, "Forbidden"

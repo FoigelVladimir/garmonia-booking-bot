@@ -23,6 +23,8 @@ APPLICATION_HEADERS = [
     "Комментарий или вопрос клиента",
 ]
 HEADERS = [*APPLICATION_HEADERS, "Заметка администратора"]
+STATUS_COLUMN_INDEX = 2
+STATUS_CELL = f"${chr(ord('A') + STATUS_COLUMN_INDEX)}2"
 # Zero-based A:T. Keep service details and notes at a readable, bounded width.
 SHEETS_LAYOUT_REFRESH_SEC = 300.0
 MIN_COLUMN_WIDTHS = {0: 110, 1: 170, 2: 220, 3: 150, 4: 160, 5: 180, 6: 150,
@@ -36,6 +38,7 @@ CHECK = "Проверка подключения таблицы"
 IN_PROGRESS = "В работе"
 CONFIRMED = "Подтверждена"
 COMPLETED = "Визит состоялся"
+NO_SHOW = "Не пришел"
 DECLINED = "Отказ"
 NO_ANSWER = "Не дозвонились"
 CANCELLED = "Отменена"
@@ -56,22 +59,23 @@ def replacement_status(current, replacement):
 NO_ANSWER_HINT = "📞 Администратор не смог дозвониться — пожалуйста, проверьте пропущенные вызовы или напишите в чат"
 NO_ANSWER_ALIASES = ("не дозвонились", "недозвон", "не берет трубку", "не взял", "перезвонить", "no_answer")
 STATUS_COLOR_GROUPS = {
-    "new": ("#E8F0FE", "#1967D2"),
-    "no_answer": ("#FEF3E2", "#C5521F"),
-    "in_review": ("#FEF7E0", "#B06000"),
+    "new": ("#FAD2CF", "#A50E0E"),
+    "no_answer": ("#FDE293", "#B05000"),
+    "in_review": ("#E8F0FE", "#1967D2"),
     "confirmed": ("#E6F4EA", "#137333"),
-    "closed": ("#F1F3F4", "#5F6368"),
+    "closed": ("#F1F3F4", "#70757A"),
 }
+NEW_ROW_BACKGROUND = "#FFF5F5"
 STATUS_COLOR_GROUP = {"new": "new", "no_answer": "no_answer", "in_review": "in_review",
                       "confirmed": "confirmed", "completed": "confirmed", "declined": "closed",
                       "cancelled": "closed", "superseded": "closed", "expired": "closed"}
 # First matching rule wins. Closed/replaced labels must override any preceding working status.
 STATUS_RULE_PATTERNS = (
-    ("closed", r"(^отказ|^отменена|заменена|^(declined|rejected|cancelled|superseded|replaced|expired)$)"),
+    ("closed", r"(^отказ|^отмен|^не пришел|заменена|^(declined|rejected|cancelled|no_show|superseded|replaced|expired)$)"),
     ("no_answer", "^(" + "|".join(NO_ANSWER_ALIASES) + ")$"),
     ("new", r"^(новая|ожидает звонка|отправлена|new)"),
     ("in_review", r"^(в работе|ждем аванс|ожидание оплаты|in_review)"),
-    ("confirmed", r"^(подтверждена|бронь подтверждена|аванс внесен|визит состоялся|завершена|confirmed|completed)"),
+    ("confirmed", r"^(подтверждена|бронь подтверждена|аванс внесен|визит состоялся|выполнена|завершена|confirmed|completed)"),
 )
 
 
@@ -79,14 +83,16 @@ def parse_sheet_status(status):
     text = " ".join(str(status or "").casefold().replace("ё", "е").split())
     if "заменена" in text or text in ("superseded", "replaced"):
         return "superseded"
-    if text.startswith("отменена") or text == "cancelled":
+    if text.startswith("отмен") or text == "cancelled":
         return "cancelled"
+    if text in ("не пришел", "неявка", "no_show"):
+        return "no_show"
     # The historical mixed label was terminal; do not guess which old lead was a genuine refusal.
     if text.startswith("отказ") or text in ("declined", "rejected"):
         return "declined"
     if text in NO_ANSWER_ALIASES:
         return "no_answer"
-    if text in ("визит состоялся", "завершена", "completed"):
+    if text in ("визит состоялся", "выполнена", "завершена", "completed"):
         return "completed"
     if text.startswith(("подтверждена", "бронь подтверждена", "аванс внесен")) or text == "confirmed":
         return "confirmed"
@@ -105,39 +111,69 @@ def status_badge(status):
         "superseded": "Заявка заменена новой",
         "cancelled": "❌ Заявка отменена",
         "completed": "✅ Визит состоялся",
+        "no_show": "Визит отмечен как несостоявшийся",
         "declined": "Заявка закрыта администратором",
         "in_review": "📞 Администратор связался с вами (в обработке)",
         "confirmed": "✅ Бронь подтверждена администратором",
     }.get(parse_sheet_status(status), "🟢 Доставлена администратору (ожидает звонка)")
 
 
+def rgb(color):
+    return {channel: int(color[offset:offset + 2], 16) / 255
+            for channel, offset in (("red", 1), ("green", 3), ("blue", 5))}
+
+
 def status_color_format(group):
     background, foreground = STATUS_COLOR_GROUPS[group]
-    def rgb(color):
-        return {channel: int(color[offset:offset + 2], 16) / 255
-                for channel, offset in (("red", 1), ("green", 3), ("blue", 5))}
-    return {"backgroundColor": rgb(background), "textFormat": {"foregroundColor": rgb(foreground)}}
+    return {"backgroundColor": rgb(background),
+            "textFormat": {"foregroundColor": rgb(foreground), "bold": group in ("new", "no_answer")}}
 
 
-def status_rule_requests(sheet_id, existing_rules, *, formula_separator=","):
-    def status_only(rule):
+def status_rule_requests(sheet_id, existing_rules, *, formula_separator=",", statuses=STATUSES,
+                         column_count=len(HEADERS)):
+    sep = formula_separator
+    patterns = dict(STATUS_RULE_PATTERNS)
+    normalized = f'LOWER(SUBSTITUTE(TRIM({STATUS_CELL}){sep}"ё"{sep}"е"))'
+    matches = {group: f'REGEXMATCH({normalized}{sep}"{pattern}")' for group, pattern in patterns.items()}
+    formulas = {group: f'=AND({match}{sep}NOT({matches["closed"]}))' if group != "closed" else f'={match}'
+                for group, match in matches.items()}
+    # Match both generations of CRM rules across spreadsheet locales.
+    managed_formulas = {formula.replace(";", ",") for formula in
+                        [*formulas.values(), *(f"={match}" for match in matches.values())]}
+    row_formula = formulas["new"].replace(";", ",")
+
+    def managed_rule(rule):
         ranges = rule.get("ranges", [])
-        return bool(ranges) and all(item.get("sheetId") == sheet_id
-                                   and item.get("startColumnIndex", 0) == 2
-                                   and item.get("endColumnIndex") == 3 for item in ranges)
+        if not ranges or any(item.get("sheetId") != sheet_id for item in ranges):
+            return False
+        condition = rule.get("booleanRule", {}).get("condition", {})
+        if condition.get("type") != "CUSTOM_FORMULA":
+            return False
+        formula = next(iter(condition.get("values", [])), {}).get("userEnteredValue", "").replace(";", ",")
+        if formula in managed_formulas and all(item.get("startColumnIndex") == STATUS_COLUMN_INDEX
+               and item.get("endColumnIndex") == STATUS_COLUMN_INDEX + 1 for item in ranges):
+            return True
+        return (len(ranges) == 1 and ranges[0].get("startColumnIndex", 0) == 0
+                and ranges[0].get("startRowIndex") == 1
+                and formula == row_formula)
+
     requests = [{"deleteConditionalFormatRule": {"sheetId": sheet_id, "index": index}}
-                for index in reversed(range(len(existing_rules))) if status_only(existing_rules[index])]
+                for index in reversed(range(len(existing_rules))) if managed_rule(existing_rules[index])]
+    status_range = {"sheetId": sheet_id, "startRowIndex": 1, "startColumnIndex": STATUS_COLUMN_INDEX,
+                    "endColumnIndex": STATUS_COLUMN_INDEX + 1}
     requests.append({"setDataValidation": {
-        "range": {"sheetId": sheet_id, "startRowIndex": 1, "startColumnIndex": 2, "endColumnIndex": 3},
-        "rule": {"condition": {"type": "ONE_OF_LIST", "values": [{"userEnteredValue": status} for status in STATUSES]},
+        "range": status_range,
+        "rule": {"condition": {"type": "ONE_OF_LIST", "values": [{"userEnteredValue": status} for status in statuses]},
                  "strict": False, "showCustomUi": True},
     }})
-    for index, (group, pattern) in enumerate(STATUS_RULE_PATTERNS):
-        formula = f'=REGEXMATCH(LOWER(SUBSTITUTE(TRIM($C2){formula_separator}"ё"{formula_separator}"е")){formula_separator}"{pattern}")'
+    row_range = {"sheetId": sheet_id, "startRowIndex": 1, "startColumnIndex": 0, "endColumnIndex": column_count}
+    formats = [(group, status_range, status_color_format(group)) for group in STATUS_COLOR_GROUPS]
+    formats.append(("new", row_range, {"backgroundColor": rgb(NEW_ROW_BACKGROUND)}))
+    for index, (group, grid_range, cell_format) in enumerate(formats):
         requests.append({"addConditionalFormatRule": {"index": index, "rule": {
-            "ranges": [{"sheetId": sheet_id, "startRowIndex": 1, "startColumnIndex": 2, "endColumnIndex": 3}],
-            "booleanRule": {"condition": {"type": "CUSTOM_FORMULA", "values": [{"userEnteredValue": formula}]},
-                            "format": status_color_format(group)},
+            "ranges": [grid_range],
+            "booleanRule": {"condition": {"type": "CUSTOM_FORMULA", "values": [{"userEnteredValue": formulas[group]}]},
+                            "format": cell_format},
         }}})
     return requests
 
@@ -247,7 +283,7 @@ def archive_dates(row, fallback=None):
 
 def archive_year(row, cutoff, *, fallback=None, unparseable_rows=None, row_number=None, worksheet=None):
     status = parse_sheet_status(row[2])
-    if status not in ("new", "no_answer", "in_review", "confirmed", "completed", "declined", "cancelled", "superseded"):
+    if status not in ("new", "no_answer", "in_review", "confirmed", "completed", "declined", "cancelled", "no_show", "superseded"):
         return None
     created, category, bath, leave, missing = archive_dates(row, fallback)
     if missing:
@@ -272,6 +308,16 @@ def indexed_rows(rows):
             indexed.append((int(value), index, list(row[:20]) + [""] * max(0, 20 - len(row))))
     counts = Counter(inquiry for inquiry, _, _ in indexed)
     return {inquiry: (index, row) for inquiry, index, row in indexed if counts[inquiry] == 1}
+
+
+def normalize_phone(value):
+    text = str(value or "").strip().removeprefix("'")
+    digits = re.sub(r"[^0-9]", "", text)
+    if len(digits) == 10 and not text.startswith("+"):
+        return "7" + digits
+    if len(digits) == 11 and digits.startswith("8") and not text.startswith("+"):
+        return "7" + digits[1:]
+    return digits if 8 <= len(digits) <= 15 else ""
 
 
 def safe_text(value):
@@ -412,7 +458,7 @@ class SheetsCRM:
             self._ensure_sheet_columns_layout(sheet, force=True)
         return sheet
 
-    def _ensure_sheet_status_rules(self, sheet, *, force=False):
+    def _ensure_sheet_status_rules(self, sheet, *, force=False, statuses=STATUSES):
         with self._lock:
             now = time.monotonic()
             if not force and sheet.id in self._status_rules_initialized:
@@ -430,7 +476,9 @@ class SheetsCRM:
                 separator = self._status_formula_separator or (";" if locale.startswith("ru") else ",")
                 for candidate in (separator, ";" if separator == "," else ","):
                     try:
-                        self.spreadsheet.batch_update({"requests": status_rule_requests(sheet.id, rules, formula_separator=candidate)})
+                        self.spreadsheet.batch_update({"requests": status_rule_requests(
+                            sheet.id, rules, formula_separator=candidate, statuses=statuses,
+                            column_count=len(MONTHLY_HEADERS) if statuses is MONTHLY_STATUSES else len(HEADERS))})
                     except Exception as error:
                         # A rejected formula batch is atomic. Retry only a locale syntax error, never an API outage.
                         if (candidate == separator and getattr(getattr(error, "response", None), "status_code", None) == 400
@@ -685,6 +733,241 @@ class SheetsCRM:
                 self._sheet_content_changed(sheet)
 
 
+TEMPLATE_TITLE = "_ШАБЛОН_ЗАЯВКИ"
+MONTH_NAMES = ("Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
+               "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь")
+MONTHLY_HEADERS = [*HEADERS, "Источник", "Тип и надежность клиента", "Оценка клиента", "К доплате, ₽"]
+MONTHLY_STATUSES = [NEW, CONFIRMED, "Выполнена", "Отмена", NO_SHOW, NO_ANSWER, IN_PROGRESS,
+                    DECLINED, CANCELLED_BY_CLIENT, REPLACED_LABEL]
+BALANCE_FORMULA = '=ARRAYFORMULA(IF(ROW(P:P)=1;"К доплате, ₽";IF(ISNUMBER(P:P)*ISNUMBER(Q:Q);IF(P:P>Q:Q;P:P-Q:Q;0);"")))'
+
+
+def monthly_title(day):
+    return f"Заявки {MONTH_NAMES[day.month - 1]} {day.year}"
+
+
+class MonthlySheetsCRM(SheetsCRM):
+    def __init__(self, *args):
+        super().__init__(*args)
+        self._monthly_tabs = {}
+        self._template = None
+
+    def _ensure_template(self):
+        if self._template is not None:
+            return self._template
+        sheet = self.ensure_tab(TEMPLATE_TITLE, layout=False)
+        if sheet.col_count < len(MONTHLY_HEADERS):
+            sheet.resize(cols=len(MONTHLY_HEADERS))
+        extra_headers = sheet.row_values(1)[20:24]
+        if any(extra_headers) and extra_headers[:3] != MONTHLY_HEADERS[20:23]:
+            raise ValueError("Столбцы шаблона заявок отличаются от ожидаемых")
+        formula = sheet.get("X1", value_render_option="FORMULA")
+        if extra_headers != MONTHLY_HEADERS[20:24] or not formula or not formula[0] or formula[0][0] != BALANCE_FORMULA:
+            sheet.update(range_name="U1:X1", values=[MONTHLY_HEADERS[20:23] + [BALANCE_FORMULA]],
+                         value_input_option="USER_ENTERED")
+        sheet.hide()
+        sheet.format("U1:X1", {"textFormat": {"bold": True},
+                               "backgroundColor": {"red": .94, "green": .78, "blue": .55}})
+        self.spreadsheet.batch_update({"requests": [
+            {"setDataValidation": {
+                "range": {"sheetId": sheet.id, "startRowIndex": 1, "startColumnIndex": 20, "endColumnIndex": 21},
+                "rule": {"condition": {"type": "ONE_OF_LIST", "values": [
+                    {"userEnteredValue": source} for source in ("Telegram", "Авито", "Телефон", "Другое")]},
+                    "showCustomUi": True, "strict": False},
+            }},
+            {"repeatCell": {
+                "range": {"sheetId": sheet.id, "startColumnIndex": 20, "endColumnIndex": 24},
+                "cell": {"userEnteredFormat": {"wrapStrategy": "WRAP", "verticalAlignment": "TOP"}},
+                "fields": "userEnteredFormat(wrapStrategy,verticalAlignment)",
+            }},
+            *({"updateDimensionProperties": {
+                "range": {"sheetId": sheet.id, "dimension": "COLUMNS", "startIndex": col, "endIndex": col + 1},
+                "properties": {"pixelSize": width}, "fields": "pixelSize",
+            }} for col, width in enumerate((140, 380, 150, 150), 20)),
+        ]})
+        if not self._ensure_sheet_status_rules(sheet, force=True, statuses=MONTHLY_STATUSES):
+            raise RuntimeError("Не удалось настроить статусы шаблона")
+        if not self._ensure_sheet_columns_layout(sheet, force=True):
+            raise RuntimeError("Не удалось настроить ширину столбцов шаблона")
+        self._template = sheet
+        return sheet
+
+    def get_or_create_monthly_sheet(self, target_date):
+        import gspread
+
+        title = monthly_title(target_date)
+        with self._lock:
+            if title in self._monthly_tabs:
+                sheet = self._monthly_tabs[title]
+                self._ensure_sheet_status_rules(sheet, statuses=MONTHLY_STATUSES)
+                return sheet
+            template = self._ensure_template()
+            try:
+                sheet = self.spreadsheet.worksheet(title)
+            except gspread.WorksheetNotFound:
+                sheet = self.spreadsheet.duplicate_sheet(template.id, insert_sheet_index=0, new_sheet_name=title)
+                self._status_rules_initialized.add(sheet.id)
+            # A retry can find a clone whose visibility update previously failed.
+            sheet.show()
+            self._monthly_tabs[title] = sheet
+            self._ensure_sheet_status_rules(sheet, statuses=MONTHLY_STATUSES)
+            return sheet
+
+    def read_booking_rows(self, *, include_archives=False):
+        """Read identities and statuses together, including staff-created rows."""
+        with self._lock:
+            self._ensure_template()
+            names = sorted(tab.title for tab in self.spreadsheet.worksheets()
+                           if tab.title == self.worksheet_name or self.is_monthly(tab.title)
+                           or include_archives and re.fullmatch(r"Архив [0-9]{4}", tab.title))
+            result = {}
+            for batch_start in range(0, len(names), 25):
+                titles = names[batch_start:batch_start + 25]
+                ranges = ["'" + title.replace("'", "''") + "'!A2:" + ("W" if self.is_monthly(title) else "S")
+                          for title in titles]
+                values = self.spreadsheet.values_batch_get(ranges, params={"valueRenderOption": "UNFORMATTED_VALUE"})
+                result.update((title, entry.get("values", []))
+                              for title, entry in zip(titles, values["valueRanges"], strict=True))
+            return result
+
+    @staticmethod
+    def is_monthly(title):
+        return bool(re.fullmatch(r"Заявки (" + "|".join(MONTH_NAMES) + r") [0-9]{4}", title))
+
+    @staticmethod
+    def numbered_rows(rows, *, monthly):
+        return indexed_rows([row if not monthly or len(row) > 20 and row[20] == "Telegram" else []
+                             for row in rows])
+
+    def locate(self, inquiry_id, title=None):
+        with self._lock:
+            if title:
+                self._ensure_template()
+                sheet = self._monthly_tabs.get(title) or self.spreadsheet.worksheet(title)
+                data = {title: sheet.get("A2:W", value_render_option="UNFORMATTED_VALUE")}
+            else:
+                data = self.read_booking_rows()
+        matches = []
+        for name, rows in data.items():
+            monthly = self.is_monthly(name)
+            for index, row in enumerate(rows, 2):
+                if (len(row) >= 3 and str(row[0]).strip() == str(inquiry_id) and row[2] != CHECK
+                        and (not monthly or len(row) > 20 and row[20] == "Telegram")):
+                    matches.append((name, index, row))
+        if len(matches) > 1:
+            raise ValueError("В таблице несколько строк с одним номером заявки")
+        return matches[0] if matches else None
+
+    def fetch_sheet_statuses(self, inquiry_ids):
+        if not inquiry_ids:
+            return {}
+        if time.monotonic() >= self._status_expires and self._lock.acquire(blocking=False):
+            try:
+                if time.monotonic() >= self._status_expires:
+                    self.cache_booking_statuses(self.read_booking_rows())
+            except Exception as error:
+                LOGGER.warning("Google Sheets status refresh failed (%s)", type(error).__name__)
+                with self._status_lock:
+                    self._status_expires = time.monotonic() + SHEETS_STATUS_CACHE_TTL_SEC
+            finally:
+                self._lock.release()
+        with self._status_lock:
+            return {int(order): self._status_cache[int(order)] for order in inquiry_ids
+                    if int(order) in self._status_cache}
+
+    def cache_booking_statuses(self, data):
+        statuses = defaultdict(list)
+        for title, rows in data.items():
+            for order, (_, row) in self.numbered_rows(rows, monthly=self.is_monthly(title)).items():
+                statuses[order].append(row[2])
+        with self._status_lock:
+            self._status_cache = {order: values[0] for order, values in statuses.items() if len(values) == 1}
+            self._status_expires = time.monotonic() + SHEETS_STATUS_CACHE_TTL_SEC
+
+    def append_monthly(self, row, day, label, replaces=None):
+        with self._lock:
+            sheet = self.get_or_create_monthly_sheet(day)
+            existing = self.locate(row[0], sheet.title)
+            if existing is None:
+                number = normalize_phone(row[4])
+                values = [*row[:19], "", "Telegram", safe_text(label)]
+                values[4] = "'" + number if number else ""
+                result = sheet.append_row(values, value_input_option="USER_ENTERED",
+                                          insert_data_option="INSERT_ROWS", table_range="A1")
+                address = result.get("updates", {}).get("updatedRange", "")
+                match = re.search(r"!\$?A\$?(\d+)(?::|$)", address)
+                if match is None:
+                    raise RuntimeError("Таблица не вернула номер строки")
+                index = int(match[1])
+            else:
+                index = existing[1]
+            if replaces:
+                self.set_status(replaces, f"{REPLACED}{row[0]}")
+            self._sheet_content_changed(sheet)
+            self.invalidate_statuses()
+            return sheet.title, index
+
+    def set_status(self, inquiry_id, status):
+        with self._lock:
+            if entry := self.locate(inquiry_id):
+                title, index, row = entry
+                if status.startswith(REPLACED):
+                    status = replacement_status(row[2], status)
+                self.spreadsheet.worksheet(title).update_cell(index, 3, status)
+                self.invalidate_statuses()
+                return index
+            return None
+
+    def write_rating(self, inquiry_id, stars, title):
+        with self._lock:
+            if not title or not self.is_monthly(title):
+                return False
+            entry = self.locate(inquiry_id, title)
+            if not entry:
+                return False
+            title, index, _ = entry
+            self.spreadsheet.worksheet(title).update_cell(index, 23, f"{stars} ⭐️")
+            return True
+
+    def _sheet_content_changed(self, sheet):
+        if self.is_monthly(sheet.title):
+            self._ensure_sheet_status_rules(sheet, statuses=MONTHLY_STATUSES)
+            self._layout_dirty.add(sheet.id)
+            self._ensure_sheet_columns_layout(sheet)
+        else:
+            super()._sheet_content_changed(sheet)
+
+    def archive_completed_sheet_rows(self, *args, **kwargs):
+        with self._lock:
+            self._ensure_template()
+            if not any(sheet.title == self.worksheet_name for sheet in self.spreadsheet.worksheets()):
+                self.worksheet = None
+                return 0, {}
+            return super().archive_completed_sheet_rows(*args, **kwargs)
+
+    def scrub_archives(self, *, now, excluded_ids=(), fallback_rows=None):
+        super().scrub_archives(now=now, excluded_ids=excluded_ids, fallback_rows=fallback_rows)
+        cutoff = now.astimezone(MOSCOW) - timedelta(days=60)
+        with self._lock:
+            for title, rows in self.read_booking_rows().items():
+                if not self.is_monthly(title):
+                    continue
+                sheet = self._monthly_tabs.get(title) or self.spreadsheet.worksheet(title)
+                self._ensure_sheet_status_rules(sheet, statuses=MONTHLY_STATUSES)
+                ranges = []
+                for order, (index, row) in self.numbered_rows(rows, monthly=True).items():
+                    if order in excluded_ids or archive_year(row, cutoff, fallback=(fallback_rows or {}).get(order)) is None:
+                        continue
+                    if any(row[3:6]):
+                        ranges.append(f"D{index}:F{index}")
+                    if any(row[18:20]):
+                        ranges.append(f"S{index}:T{index}")
+                    if len(rows[index - 2]) > 21 and rows[index - 2][21]:
+                        ranges.append(f"V{index}")
+                if ranges:
+                    sheet.batch_clear(ranges)
+
+
 class MemoryCRM:
     """Offline recorder with the same append and replacement behavior."""
 
@@ -729,7 +1012,7 @@ def exporter_from_settings(settings):
             if candidate.is_file():
                 cred = str(candidate)
                 break
-    return SheetsCRM(spreadsheet_id, cred,
+    return MonthlySheetsCRM(spreadsheet_id, cred,
                      settings.get("GOOGLE_WORKSHEET_NAME") or "Заявки")
 
 

@@ -22,7 +22,7 @@ class Poller:
         if update:
             self.finish(update)
 
-    def poll(self):
+    def read_updates(self):
         now = int(self.clock())
         with self.repository.write() as db:
             checkpoint = db.execute("SELECT * FROM poll_checkpoint WHERE id=1").fetchone()
@@ -36,8 +36,17 @@ class Poller:
                    "allowed_updates": ["message", "callback_query", "widget_query"]}
         if offset is not None:
             payload["offset"] = offset
-        for update in self.call("getUpdates", payload, timeout=15):
+        return epoch, self.call("getUpdates", payload, timeout=15)
+
+    def poll(self):
+        epoch, updates = self.read_updates()
+        for update in updates:
             self.process(epoch, update)
+
+    async def poll_async(self):
+        epoch, updates = await asyncio.to_thread(self.read_updates)
+        for update in updates:
+            await self.process_async(epoch, update)
 
     def prepare_update(self, epoch, update, now):
         with self.repository.connect() as db:

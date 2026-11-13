@@ -198,7 +198,7 @@ def visit_date_key(snapshot):
 
 
 def sheet_is_final(status):
-    return parse_sheet_status(status) in ("confirmed", "completed", "declined", "cancelled", "superseded", "expired")
+    return parse_sheet_status(status) in ("confirmed", "completed", "declined", "cancelled", "no_show", "superseded", "expired")
 
 
 def package_label(selection):
@@ -223,8 +223,10 @@ def my_requests_markup(count, *, reentry=False):
 
 
 class Inquiries:
-    def __init__(self, quotes, admin_chat=None, admin_ids=(), bot_id=0, *, legacy_telegram=False, crm=None):
+    def __init__(self, quotes, admin_chat=None, admin_ids=(), bot_id=0, *, legacy_telegram=False, crm=None,
+                 booking_pilot=None):
         self.quotes = quotes
+        self.booking_pilot = booking_pilot
         self.legacy_telegram = legacy_telegram
         self.crm = crm if crm is not None else MemoryCRM()
         self.admin_chat = admin_chat if legacy_telegram else None
@@ -708,6 +710,9 @@ class Inquiries:
                                        bath_advance=self.quotes.terms["advance"])
             if snapshot.get("update_notice"):
                 row_data[18] += "\n" + snapshot["update_notice"]
+            if self.booking_pilot:
+                self.booking_pilot.record(db, {"id": inquiry_id, "owner_id": chat, "status": "queued",
+                                               "sheet_status": None}, snapshot, ctx[2], row_data)
             job = queue(db, ctx[0], ctx[1], "appendSheetRow",
                         {"row": row_data, "replaces": replaces}, quote_id)
             db.execute("INSERT INTO inquiry_cards(inquiry_id,job_id) VALUES(?,?)", (inquiry_id, job))

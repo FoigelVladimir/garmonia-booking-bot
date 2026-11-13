@@ -16,7 +16,7 @@ RETRY_DELAYS = (5, 15, 45, 120, 300)
 
 class Worker:
     def __init__(self, repository, call, clock, *, crm=None, sheets_enabled=True,
-                 telegram_enabled=True, telegram_admin=True):
+                 telegram_enabled=True, telegram_admin=True, booking_pilot=None):
         self.repository = repository
         self.call = call
         self.clock = clock
@@ -24,6 +24,7 @@ class Worker:
         self.sheets_enabled = sheets_enabled
         self.telegram_enabled = telegram_enabled
         self.telegram_admin = telegram_admin
+        self.booking_pilot = booking_pilot
 
     def send_one(self):
         now = int(self.clock())
@@ -33,6 +34,8 @@ class Worker:
                 "SELECT j.*,c.inquiry_id,c.generation,c.attempts,q.owner_id FROM delivery_jobs j "
                 "LEFT JOIN quotes q ON q.id=j.quote_id LEFT JOIN inquiry_cards c ON c.job_id=j.id "
                 "WHERE j.status='ready' AND j.released "
+                "AND (j.lease_until IS NULL OR j.lease_until<=? OR NOT EXISTS "
+                "(SELECT 1 FROM booking_messages m WHERE m.job_id=j.id)) "
                 "AND (j.method IN ('appendSheetRow','updateSheetStatus') OR j.quote_id IS NULL OR q.expires_at>?) "
                 "AND (c.due_at IS NULL OR c.due_at<=?) "
                 "AND (? OR j.method NOT IN ('appendSheetRow','updateSheetStatus')) "
@@ -47,7 +50,7 @@ class Worker:
                 "ELSE json_extract(j.payload,'$.inquiry_id') END AND pj.method='appendSheetRow' "
                 "AND pj.status IN ('ready','in_flight')))) "
                 "ORDER BY j.method IN ('appendSheetRow','updateSheetStatus'), j.id LIMIT 1",
-                (now, now, self.sheets_enabled, self.telegram_enabled, self.telegram_admin, now),
+                (now, now, now, self.sheets_enabled, self.telegram_enabled, self.telegram_admin, now),
             ).fetchone()
             if job is None:
                 return False
@@ -60,6 +63,8 @@ class Worker:
 
         if job["method"] in ("appendSheetRow", "updateSheetStatus"):
             self.send_sheet(job)
+            return True
+        if self.booking_pilot and not self.check_booking_delivery(job, now):
             return True
 
         retry_after = None
@@ -108,6 +113,8 @@ class Worker:
                 "SELECT j.*,c.inquiry_id,c.generation,c.attempts,q.owner_id FROM delivery_jobs j "
                 "LEFT JOIN quotes q ON q.id=j.quote_id LEFT JOIN inquiry_cards c ON c.job_id=j.id "
                 "WHERE j.status='ready' AND j.released "
+                "AND (j.lease_until IS NULL OR j.lease_until<=? OR NOT EXISTS "
+                "(SELECT 1 FROM booking_messages m WHERE m.job_id=j.id)) "
                 "AND (j.method IN ('appendSheetRow','updateSheetStatus') OR j.quote_id IS NULL OR q.expires_at>?) "
                 "AND (c.due_at IS NULL OR c.due_at<=?) "
                 "AND (? OR j.method NOT IN ('appendSheetRow','updateSheetStatus')) "
@@ -122,7 +129,7 @@ class Worker:
                 "ELSE json_extract(j.payload,'$.inquiry_id') END AND pj.method='appendSheetRow' "
                 "AND pj.status IN ('ready','in_flight')))) "
                 "ORDER BY j.method IN ('appendSheetRow','updateSheetStatus'), j.id LIMIT 1",
-                (now, now, self.sheets_enabled, self.telegram_enabled, self.telegram_admin, now),
+                (now, now, now, self.sheets_enabled, self.telegram_enabled, self.telegram_admin, now),
             ).fetchone()
             if job is None:
                 return False
@@ -135,6 +142,8 @@ class Worker:
 
         if job["method"] in ("appendSheetRow", "updateSheetStatus"):
             await asyncio.to_thread(self.send_sheet, job)
+            return True
+        if self.booking_pilot and not await asyncio.to_thread(self.check_booking_delivery, job, now):
             return True
 
         retry_after = None
@@ -175,6 +184,21 @@ class Worker:
                 self.offer_simple_booking(db, job)
         return True
 
+    def check_booking_delivery(self, job, now):
+        if job["method"] != "sendMessage" or job["quote_id"] is not None:
+            return True
+        try:
+            allowed = self.booking_pilot.delivery_allowed(job["id"], now)
+        except Exception as error:
+            LOGGER.warning("Не удалось проверить статус визита (%s)", type(error).__name__)
+            allowed = None
+        if allowed:
+            return True
+        with self.repository.write() as db:
+            db.execute("UPDATE delivery_jobs SET status=?,lease_until=? WHERE id=? AND status='in_flight'",
+                       ("ready" if allowed is None else "failed", now + 60 if allowed is None else None, job["id"]))
+        return False
+
     def offer_simple_booking(self, db, job):
         chat = json.loads(job["payload"])["chat_id"]
         if not isinstance(chat, int) or chat <= 0:
@@ -196,7 +220,10 @@ class Worker:
         payload = json.loads(job["payload"])
         try:
             if job["method"] == "appendSheetRow":
-                index = self.crm.append(payload["row"], payload.get("replaces"))
+                if self.booking_pilot:
+                    index = self.booking_pilot.export(payload, int(self.clock()))
+                else:
+                    index = self.crm.append(payload["row"], payload.get("replaces"))
             else:
                 index = self.crm.set_status(payload["inquiry_id"], payload["status"])
         except Exception as error:

@@ -4,7 +4,8 @@ from contextlib import contextmanager
 from pathlib import Path
 
 
-MIGRATION = Path(__file__).parent / "migrations" / "001_initial.sql"
+MIGRATIONS = Path(__file__).parent / "migrations"
+MIGRATION = MIGRATIONS / "001_initial.sql"
 
 
 def encode(value):
@@ -42,6 +43,7 @@ class Repository:
             db.execute("UPDATE inquiry_cards SET action_key=lower(hex(randomblob(8))) WHERE action_key IS NULL")
             self.initialize_inquiry_upsert(db)
             self.initialize_lifecycle(db)
+            db.executescript((MIGRATIONS / "002_bookings.sql").read_text(encoding="utf-8"))
 
     @staticmethod
     def initialize_inquiry_statuses(db):
