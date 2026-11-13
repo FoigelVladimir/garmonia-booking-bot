@@ -15,8 +15,8 @@ class QuoteHandlers:
         self.inquiries = inquiries
         self.bot_username = bot_username
 
-    def calculator(self, db, ctx, chat, *, new=False):
-        if self.inquiries:
+    def calculator(self, db, ctx, chat, *, new=False, notice=None, draft=None):
+        if self.inquiries and not notice:
             from garmonia_demo.application.simple_booking import SimpleBooking
             if SimpleBooking(self.inquiries).widget_guard(db, ctx, chat):
                 return None
@@ -24,14 +24,42 @@ class QuoteHandlers:
         if not self.widget:
             return outbound
         queue(db, ctx[0], ctx[1], "sendMessage", {
-            "chat_id": chat, "text": WELCOME_MESSAGE, "reply_markup": {"remove_keyboard": True},
-            "entities": [{"type": "bold", "offset": 0, "length": len(WELCOME_TITLE.encode("utf-16-le")) // 2}],
+            "chat_id": chat, "text": notice or WELCOME_MESSAGE, "reply_markup": {"remove_keyboard": True},
+            **({"entities": [{"type": "bold", "offset": 0, "length": len(WELCOME_TITLE.encode("utf-16-le")) // 2}]}
+               if not notice else {}),
         }, None)
         _, token = outbound
         source = db.execute("SELECT * FROM sessions WHERE token=?", (token,)).fetchone()
-        self.widget.send(db, ctx[0], ctx[1], source, ctx[2])
+        self.widget.send(db, ctx[0], ctx[1], source, ctx[2], draft=draft)
         db.execute("DELETE FROM sessions WHERE token=?", (token,))
         return None
+
+    def show_rules(self, db, ctx, actor):
+        if self.inquiries:
+            from garmonia_demo.application.simple_booking import SimpleBooking
+            dialog = SimpleBooking(self.inquiries)
+            if row := dialog.current(db, actor):
+                dialog.rules(db, ctx, row)
+                return
+        queue(db, ctx[0], ctx[1], "sendMessage", {"chat_id": actor, "text": BATH_RULES_TEXT}, None)
+
+    def recover_expired_contact(self, db, ctx, message, actor):
+        from garmonia_demo.application.inquiries import EXPIRED_CONTACT
+        from garmonia_demo.application.simple_booking import SimpleBooking
+        draft = self.inquiries.expired_contact(db, ctx, message)
+        if draft is None:
+            return False
+        dialog = SimpleBooking(self.inquiries)
+        if dialog.current(db, actor):
+            self.inquiries.message(db, ctx, actor, EXPIRED_CONTACT + " Продолжите запись ниже.")
+            dialog.start(db, ctx, actor)
+        elif self.widget:
+            self.calculator(db, ctx, actor, new=bool(draft), draft=draft or None, notice=(
+                EXPIRED_CONTACT + " Проверьте параметры в калькуляторе и нажмите «Сохранить и отправить» ещё раз."
+            ))
+        else:
+            self.inquiries.message(db, ctx, actor, EXPIRED_CONTACT + " Откройте /start для нового расчёта.")
+        return True
 
     def message_action(self, text):
         if text in (CALCULATE_BUTTON, "🔥 Рассчитать стоимость визита"):
@@ -183,14 +211,14 @@ class QuoteHandlers:
                     if self.inquiries:
                         self.inquiries.customer_list(db, ctx, actor)
                 elif action == "/rules":
-                    queue(db, epoch, update["update_id"], "sendMessage", {
-                        "chat_id": actor, "text": BATH_RULES_TEXT,
-                    }, None)
+                    self.show_rules(db, ctx, actor)
                 elif action == "/buttons":
                     outbound = self.quotes.open(db, actor, now)
                 else:
                     outbound = self.calculator(db, ctx, actor, new=action == "/new")
             elif self.inquiries and self.inquiries.reply(db, ctx, message):
+                return None, ""
+            elif self.inquiries and self.recover_expired_contact(db, ctx, message, actor):
                 return None, ""
             elif private and message_text and self.widget:
                 self.calculator(db, ctx, actor)
@@ -360,14 +388,14 @@ class QuoteHandlers:
                         else:
                             await self.inquiries.async_customer_list(db, ctx, actor)
                 elif action == "/rules":
-                    queue(db, epoch, update["update_id"], "sendMessage", {
-                        "chat_id": actor, "text": BATH_RULES_TEXT,
-                    }, None)
+                    self.show_rules(db, ctx, actor)
                 elif action == "/buttons":
                     outbound = self.quotes.open(db, actor, now)
                 else:
                     outbound = self.calculator(db, ctx, actor, new=action == "/new")
             elif self.inquiries and self.inquiries.reply(db, ctx, message):
+                return None, ""
+            elif self.inquiries and self.recover_expired_contact(db, ctx, message, actor):
                 return None, ""
             elif private and message_text and self.widget:
                 self.calculator(db, ctx, actor)

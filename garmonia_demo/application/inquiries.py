@@ -13,6 +13,69 @@ from garmonia_demo.telegram.entry import new_calculation_row
 from garmonia_demo.telegram.widget_adapter import queue
 
 
+PHONE = re.compile(r"(?<![\w+])(?:\+|\()?[0-9](?:[ \t().-]*+(?![0-9]+:)[0-9]){9,}+(?!\w)")
+CONTACT_CLAUSE = re.compile(r"[,;—()\n]+|\s+-\s+")
+CONTACT_PREFIX = re.compile(
+    r"^(?:меня зовут|это|контакт|позвоните|наберите|пишите|бронь на|на имя)\s*:?\s+",
+    re.IGNORECASE,
+)
+NOTE_WORD = re.compile(
+    r"^(?:будем|буду|приед|опозд|после|до$|обед|вечер|утр|завтр|сегодн|часов|"
+    r"звон|писат|напиш|ждите|ватсап|whatsapp|телеграм|тг$|гост|челов|реб[её]н|"
+    r"дети|детей|детск|собак|животн|веник|чан|парение|скидк|день$)", re.IGNORECASE,
+)
+NAME_WORD = re.compile(r"[^\W\d_]{2,}(?:-[^\W\d_]+)*")
+CIS_CODES = ("374", "375", "373", "380", "381", "383", "992", "993", "994", "995", "996", "998")
+
+
+def contact_phone(text):
+    for match in PHONE.finditer(text):
+        raw = match.group()
+        digits = re.sub(r"\D", "", raw)
+        if raw.startswith("+"):
+            if 10 <= len(digits) <= 15 and digits[0] != "0":
+                return match, "+" + digits
+        elif len(digits) == 10 and digits.startswith("9"):
+            return match, "+7" + digits
+        elif len(digits) == 11 and digits[0] in "78":
+            return match, "+7" + digits[1:]
+        elif 11 <= len(digits) <= 15 and digits.startswith(CIS_CODES):
+            return match, "+" + digits
+    return None
+
+
+def parse_contact(text, first_name=""):
+    found = contact_phone(text)
+    if not found:
+        return None
+    match, phone = found
+    name, notes = [], []
+    for side in (text[:match.start()], text[match.end():]):
+        for clause in CONTACT_CLAUSE.split(side):
+            clause = clause.strip(" \t.:")
+            if not clause:
+                continue
+            if name:
+                notes.append(clause)
+                continue
+            words = CONTACT_PREFIX.sub("", clause).split()
+            for index, word in enumerate(words):
+                if len(name) == 2 or NOTE_WORD.match(word) or not NAME_WORD.fullmatch(word):
+                    notes.append(" ".join(words[index:]))
+                    break
+                name.append(word)
+    fallback = first_name.strip()
+    if not name and not any(c.isalpha() for c in fallback):
+        return None
+    return " ".join(name) or fallback, phone, "; ".join(notes)
+
+
+EXPIRED_CONTACT = (
+    "⏳ Время ожидания контактов по прошлому расчёту истекло (сессия действует 24 часа, "
+    "чтобы цены и слоты оставались актуальными)."
+)
+
+
 ACTIVE = ("queued", "delivered", "in_review", "needs_details", "proposal_ready")
 REQUEST_STATUS = {
     "queued": "Запрос сохранён",
@@ -60,19 +123,32 @@ def parse_day(text, today, horizon):
     return day
 
 
+LOCAL_TIME_PATTERN = r"(?:[0-9]{1,2}(?:\s*[:.]\s*|[ \t]+)[0-9]{2}|[0-9]{1,4})"
+LOCAL_TIME_HINT = "Введите время по местному времени комплекса, например 17:00, 17.00, 17 00, 1700 или 17."
+FOREIGN_PHONE_HINT = "Иностранные номера вводите с + и кодом страны, например +375291234567."
+
+
+def parse_local_time(text):
+    text = text.strip()
+    if re.fullmatch(LOCAL_TIME_PATTERN, text):
+        if text.isdecimal():
+            hour, minute = (int(text), 0) if len(text) <= 2 else (int(text[:-2]), int(text[-2:]))
+        else:
+            hour, minute = map(int, re.split(r"[\s:.]+", text))
+        if hour < 24 and minute < 60:
+            return f"{hour:02d}:{minute:02d}"
+    raise ValueError(LOCAL_TIME_HINT)
+
+
 def estimate_date(quotes, text, selection, now, *, product="bath", details="", hours=3):
-    match = re.fullmatch(rf"({DATE}|сегодня|завтра)\s+(\d{{1,2}}[:.]\d{{2}})(?:\s+(.{{1,250}}))?",
+    match = re.fullmatch(rf"({DATE}|сегодня|завтра)\s+({LOCAL_TIME_PATTERN})(?:\s+(.{{1,250}}))?",
                          text.strip(), re.IGNORECASE)
     if not match:
-        raise ValueError("Укажите дату и время, например 21.11 15:00.")
+        raise ValueError("Укажите дату и время, например 21.11 15:00 или 21.11 15.00.")
     today = datetime.fromtimestamp(now, quotes.timezone)
     horizon = quotes.catalog["proposed_design_defaults"]["date_horizon_days"]
     day = parse_day(match[1].lower(), today.date(), horizon)
-    try:
-        hour, minute = map(int, re.split(r"[:.]", match[2]))
-        start = datetime(day.year, day.month, day.day, hour, minute, tzinfo=quotes.timezone)
-    except ValueError:
-        raise ValueError("Проверьте время. Пример: 15:00.") from None
+    start = datetime.fromisoformat(f"{day}T{parse_local_time(match[2])}").replace(tzinfo=quotes.timezone)
     if start.utcoffset() != start.replace(fold=1).utcoffset():
         raise ValueError("В этот час меняется местное время. Выберите другое время.")
     if start.timestamp() <= now:
@@ -281,7 +357,7 @@ class Inquiries:
         data["snapshot"] = snapshot
         prompt_text = (
             "📞 Укажите одним сообщением ваше Имя и номер телефона "
-            "(например: Иван +79991234567):"
+            f"(например: Иван +79991234567). {FOREIGN_PHONE_HINT}"
         )
         job_id = queue(db, ctx[0], ctx[1], "sendMessage", {
             "chat_id": chat,
@@ -297,7 +373,7 @@ class Inquiries:
         from garmonia_demo.application.simple_booking import SimpleBooking
         dialog = SimpleBooking(self)
         row = dialog.current(db, chat)
-        return {'inline_keyboard': [[dialog.button(row, 'Назад', 'back')]]} if row else None
+        return {'inline_keyboard': [[dialog.button(row, 'Назад', 'back'), dialog.button(row, 'Правила отдыха', 'rules')]]} if row else None
 
     @staticmethod
     def abort_contact_input(db, chat, now):
@@ -314,6 +390,34 @@ class Inquiries:
             return "Кнопка устарела. Откройте /simple."
         return SimpleBooking(self).start(db, ctx, chat)
 
+    def expired_contact(self, db, ctx, message):
+        chat = message.get("chat", {})
+        actor = message.get("from", {}).get("id")
+        if chat.get("type") != "private" or actor is None or chat.get("id") != actor:
+            return None
+        if not message.get("contact") and not contact_phone(message.get("text") or ""):
+            return None
+        reply = (message.get("reply_to_message") or {}).get("message_id")
+        prompt = db.execute(
+            "SELECT p.kind, p.quote_id, r.visit_draft FROM inquiry_prompts p "
+            "JOIN quotes q ON q.id=p.quote_id JOIN delivery_jobs j ON j.id=p.job_id "
+            "LEFT JOIN quote_revisions r ON r.quote_id=q.id AND r.revision=json_extract(p.data,'$.revision') "
+            "WHERE p.chat_id=? AND p.actor_id=? AND q.owner_id=? "
+            "AND p.kind IN ('client_comment','contact_details','contact_confirm','contact_expired') "
+            "AND p.result_id IS NULL AND (? IS NULL OR j.remote_message_id=?) "
+            "AND (p.expires_at<=? OR q.expires_at<=?) ORDER BY p.rowid DESC LIMIT 1",
+            (actor, actor, actor, reply, reply, ctx[2], ctx[2]),
+        ).fetchone()
+        if not prompt or prompt["kind"] == "contact_expired":
+            return None
+        db.execute(
+            "UPDATE inquiry_prompts SET kind='contact_expired' WHERE actor_id=? AND chat_id=? "
+            "AND quote_id=? AND result_id IS NULL AND kind IN ('client_comment','contact_details','contact_confirm') "
+            "AND (expires_at<=? OR EXISTS (SELECT 1 FROM quotes q WHERE q.id=inquiry_prompts.quote_id AND q.expires_at<=?))",
+            (actor, actor, prompt["quote_id"], ctx[2], ctx[2]),
+        )
+        return json.loads(prompt["visit_draft"])["d"] if prompt["visit_draft"] else []
+
     def reply(self, db, ctx, message):
         from garmonia_demo.application.simple_booking import SimpleBooking
         if SimpleBooking(self).reply(db, ctx, message):
@@ -328,6 +432,11 @@ class Inquiries:
         if self.legacy_telegram and chat == self.admin_chat and actor in self.admin_ids and text == "/queue":
             self.admin_queue(db, ctx, actor)
             return True
+        profile_name = message.get("from", {}).get("first_name", "")
+        shared = message.get("contact") or {}
+        if not text and shared.get("user_id") == actor and shared.get("phone_number"):
+            profile_name = shared.get("first_name") or profile_name
+            text = "+" + shared["phone_number"].lstrip("+")
         if not text:
             return False
         row = self.bound(db, ctx, chat, actor, reply) if reply else None
@@ -351,20 +460,11 @@ class Inquiries:
                 snapshot["note"] = text.strip()
                 self.prompt_contact_details(db, ctx, row, snapshot)
                 return True
-            phone_match = re.search(r"(?:(?:\+7|8)[\s\-()]*)?(?:\d[\s\-()]*){10}", text)
-            has_direct_contact = False
-            if phone_match:
-                raw_phone = phone_match.group(0)
-                digits = re.sub(r"\D", "", raw_phone)
-                cand_name = (text[:phone_match.start()] + " " + text[phone_match.end():]).strip()
-                cand_name = re.sub(r"[\s,;]+", " ", cand_name).strip()
-                if len(digits) in (10, 11) and len(cand_name) >= 2 and any(c.isalpha() for c in cand_name):
-                    has_direct_contact = True
-            if not has_direct_contact:
+            contact = parse_contact(text, profile_name)
+            if not contact:
                 snapshot["note"] = text.strip()[:250]
                 self.prompt_contact_details(db, ctx, row, snapshot)
                 return True
-            data["snapshot"]["note"] = ""
             db.execute("UPDATE inquiry_prompts SET kind='contact_details', data=? WHERE token=?",
                        (encode(data), row["token"]))
             row = dict(row)
@@ -372,30 +472,15 @@ class Inquiries:
             row["data"] = encode(data)
         if row["kind"] in ("contact_details", "contact_confirm") and chat == actor:
             data = json.loads(row["data"])
-            revision = data["revision"]
             snapshot = data["snapshot"]
             quote_id = row["quote_id"]
-            prior = data.get("prior")
-
-            phone_match = re.search(r"(?:(?:\+7|8)[\s\-()]*)?(?:\d[\s\-()]*){10}", text)
-            clean_phone = None
-            name = ""
-            if phone_match:
-                raw_phone = phone_match.group(0)
-                digits = re.sub(r"\D", "", raw_phone)
-                if len(digits) == 10:
-                    clean_phone = "+7" + digits
-                elif len(digits) == 11 and digits[0] in ("7", "8"):
-                    clean_phone = "+7" + digits[1:]
-                elif len(digits) == 11:
-                    clean_phone = "+" + digits
-                name = (text[:phone_match.start()] + " " + text[phone_match.end():]).strip()
-                name = re.sub(r"[\s,;]+", " ", name).strip()
-
-            if not clean_phone or len(name) < 2 or not any(c.isalpha() for c in name):
-                hint = "Пожалуйста, укажите в одном сообщении и имя, и корректный номер телефона (например: Анна 89991234567)."
-                self.message(db, ctx, chat, hint, quote_id)
+            contact = parse_contact(text, profile_name)
+            if not contact:
+                hint = ("Пожалуйста, укажите имя и корректный номер телефона одним сообщением, "
+                        f"например Анна +79991234567. {FOREIGN_PHONE_HINT}")
+                self.message(db, ctx, chat, hint, quote_id, self.simple_navigation(db, chat))
                 return True
+            name, clean_phone, note = contact
 
             if snapshot.get('simple_visit') and len(name) > 100:
                 self.message(db, ctx, chat, 'Имя слишком длинное. Укажите имя до 100 символов и телефон.', quote_id,
@@ -404,6 +489,10 @@ class Inquiries:
 
             data["snapshot"]["client_name"] = name
             data["snapshot"]["client_phone"] = clean_phone
+            if note:
+                existing = snapshot.get("note") or ""
+                if note not in existing.split("; "):
+                    snapshot["note"] = "; ".join(filter(None, (existing, note)))[:250]
             if username := message.get("from", {}).get("username"):
                 data["username"] = username
 
@@ -467,6 +556,8 @@ class Inquiries:
         if snapshot.get('simple_visit'):
             from garmonia_demo.application.simple_booking import summary
             text = summary(snapshot['simple_visit']) + f"\nИмя: {snapshot['client_name']}\nТелефон: {snapshot['client_phone']}"
+        if snapshot.get("note"):
+            text += f"\nПожелание: {snapshot['note']}"
         if previous:
             text += (f"\n\nℹ️ Обратите внимание: у вас уже есть активная заявка №{previous['id']}. "
                      "При подтверждении нового расчёта старая заявка будет заменена новой.")
@@ -481,7 +572,8 @@ class Inquiries:
             row = dialog.current(db, chat)
             if row:
                 buttons += [[dialog.button(row, 'Изменить визит', 'edit')],
-                            [dialog.button(row, 'Назад', 'back'), dialog.button(row, 'Отменить', 'cancel')]]
+                            [dialog.button(row, 'Назад', 'back'), dialog.button(row, 'Отменить', 'cancel')],
+                            [dialog.button(row, 'Правила отдыха', 'rules')]]
         if active:
             buttons.extend(my_requests_markup(len(active))["inline_keyboard"])
         if reuse_pending_job:
@@ -1333,7 +1425,8 @@ class Inquiries:
                     self.finalize_inquiry(db, ctx, prompt, username=username)
                     return ""
                 if choice == "edit_contact":
-                    prompt_text = "Напишите одним сообщением ваше имя и номер телефона (например: Иван +79991234567):"
+                    prompt_text = ("Напишите одним сообщением ваше имя и номер телефона, "
+                                   f"например Иван +79991234567. {FOREIGN_PHONE_HINT}")
                     snapshot = json.loads(prompt['data'])['snapshot']
                     markup = None
                     if snapshot.get('simple_visit'):
@@ -1445,7 +1538,7 @@ class Inquiries:
             return "Карточка не привязана к этому запросу."
         if action in ("by", "bn", "cy", "cn"):
             return self.decide_discount(db, ctx, row, actor, action)
-        hints = {"propose": "Ответьте датой и местным временем комплекса, например 21.11 15:00.",
+        hints = {"propose": "Ответьте датой и местным временем комплекса, например 21.11 15:00 или 21.11 15.00.",
                  "details": "Ответьте текстом вопроса для клиента.", "decline": "Ответьте причиной отказа."}
         self.prompt(db, ctx, chat_id, actor, row["quote_id"], "admin_" + action,
                     {"id": inquiry_id, "version": version}, hints[action])

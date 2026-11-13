@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from garmonia_demo.application.inquiries import Inquiries
+from garmonia_demo.application.inquiries import Inquiries, parse_contact, parse_local_time
 from garmonia_demo.application.quotes import Quotes
 from garmonia_demo.application.simple_booking import SimpleBooking
 from garmonia_demo.delivery.worker import Worker
@@ -60,6 +60,76 @@ class SimpleBookingTests(unittest.TestCase):
         with self.repo.connect() as db:
             return [json.loads(row[0]) for row in db.execute("SELECT payload FROM delivery_jobs WHERE method='sendMessage' ORDER BY id")]
 
+    def test_local_time_formats(self):
+        for value in ('17:00', '17.00', '17 00', '1700', '17'):
+            with self.subTest(value=value):
+                self.assertEqual(parse_local_time(value), '17:00')
+        for value in ('24:00', '17.60', '1760', '17.5'):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                parse_local_time(value)
+
+    def test_contact_parser_separates_notes_and_normalizes_numbers(self):
+        cases = [
+            ("Иван, будем к 18:00, +79991234567", "", ("Иван", "+79991234567", "будем к 18:00")),
+            ("Позвоните Марине 89161234567 после обеда", "", ("Марине", "+79161234567", "после обеда")),
+            ("+375 (29) 123-45-67 Алексей", "", ("Алексей", "+375291234567", "")),
+            ("8 (926) 555-44-33 ждите к 20:00 с собакой", "Дмитрий",
+             ("Дмитрий", "+79265554433", "ждите к 20:00 с собакой")),
+            ("Иван 375291234567", "", ("Иван", "+375291234567", "")),
+            ("Иван +12025550123", "", ("Иван", "+12025550123", "")),
+        ]
+        for text, first_name, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(parse_contact(text, first_name), expected)
+        self.assertIsNone(parse_contact("Иван +3752912345678901"))
+        self.assertIsNone(parse_contact("Иван 123456789"))
+
+    def test_rules_return_to_current_time_and_confirmation(self):
+        self.update('/simple')
+        self.click('mode0')
+        self.update('21.11.2026')
+        self.assertIn('по местному времени', self.messages()[-1]['text'])
+        self.click('rules')
+        self.assertEqual(self.row()['step'], 'time')
+        self.click('return_rules')
+        self.assertIn('по местному времени', self.messages()[-1]['text'])
+        for text in ('18.00', '4', '6', 'Анна, будем к 18:00, +375291234567'):
+            self.update(text)
+        confirmation = self.messages()[-1]
+        self.assertIn('Пожелание: будем к 18:00', confirmation['text'])
+        self.update('/rules', asynchronous=True)
+        self.click('return_rules')
+        self.assertEqual(self.messages()[-1], confirmation)
+
+    def test_expired_contact_resumes_simple_booking_once(self):
+        for asynchronous in (False, True):
+            with self.subTest(asynchronous=asynchronous):
+                self.now = int(datetime(2026, 11, 12, 10, tzinfo=self.q.timezone).timestamp())
+                self.fill(mode=0)
+                self.now += 86401
+                self.update('Анна +79991234567', asynchronous=asynchronous)
+                self.assertIn('истекло', self.messages()[-2]['text'])
+                self.assertEqual(self.row()['step'], 'contact')
+                self.click('resume')
+                self.update('Анна +79991234567', asynchronous=asynchronous)
+                self.assertIn('Имя: Анна', self.messages()[-1]['text'])
+                self.click('cancel')
+
+    def test_expired_widget_contact_restores_draft_without_welcome(self):
+        draft = [0, 20778, 36, 6, 0, 0, 0, 20778, 2, 1, 0, 0, 0, 3]
+        with self.repo.write() as db:
+            quote_id = self.q.create(db, 42, self.now)
+            revision = self.q.save(db, quote_id, None, [0, 6, 0, 0, 0], self.now, visit_draft=draft)
+            self.i.request_contact(db, (0, 0, self.now), 42, quote_id, revision, {}, None)
+        self.now += 86401
+        self.update('Анна +79991234567', asynchronous=True)
+        self.assertEqual(len(self.messages()), 2)
+        self.assertIn('истекло', self.messages()[-1]['text'])
+        with self.repo.connect() as db:
+            self.assertEqual(db.execute("SELECT kind FROM inquiry_prompts").fetchone()[0], 'contact_expired')
+            payload = json.loads(db.execute("SELECT payload FROM delivery_jobs WHERE method='sendWidget'").fetchone()[0])
+        self.assertEqual(json.loads(payload['chat_data'])['d'], draft)
+
     def confirm_button(self):
         return self.messages()[-1]['reply_markup']['inline_keyboard'][0][0]['callback_data']
 
@@ -78,10 +148,11 @@ class SimpleBookingTests(unittest.TestCase):
             'При записи без виджета все дополнительные услуги (банный чан, программы парения и детали размещения) '
             'согласовываются напрямую с менеджером.\n\n'
             'Напишите одним сообщением ваше Имя и номер телефона (например: Иван +79991234567), '
-            'чтобы мы передали заявку менеджеру для уточнения деталей:'
+            'чтобы мы передали заявку менеджеру для уточнения деталей.\n'
+            'Иностранные номера вводите с + и кодом страны, например +375291234567.'
         ))
         self.assertEqual([[button['text'] for button in row] for row in prompt['reply_markup']['inline_keyboard']],
-                         [['Назад']])
+                         [['Назад', 'Правила отдыха']])
         with self.repo.connect() as db:
             draft = db.execute("SELECT kind,data FROM inquiry_prompts WHERE result_id IS NULL "
                                "AND expires_at>? ORDER BY rowid DESC LIMIT 1", (self.now,)).fetchone()
@@ -181,7 +252,7 @@ class SimpleBookingTests(unittest.TestCase):
                     self.update('Пожелания из старого приглашения')
                 self.assertEqual(self.row()['step'], 'contact')
                 self.assertIn('Напишите одним сообщением ваше Имя и номер телефона', self.messages()[-1]['text'])
-                self.assertNotIn('note', json.loads(self.row()['data']))
+                self.assertEqual(json.loads(self.row()['data'])['note'], 'Старый черновик')
 
     def test_edit_preserves_contacts_and_invalidates_confirmation(self):
         self.fill()
@@ -293,13 +364,13 @@ class SimpleBookingTests(unittest.TestCase):
     def test_first_screen_and_dates_have_no_redundant_buttons(self):
         self.update('/simple')
         buttons = self.messages()[-1]['reply_markup']['inline_keyboard']
-        self.assertEqual(len(buttons), 4)
+        self.assertEqual(len(buttons), 5)
         before = len(self.messages())
         self.click('back')
         self.assertEqual(len(self.messages()), before)
         self.click('mode0')
         buttons = self.messages()[-1]['reply_markup']['inline_keyboard']
-        self.assertEqual(len(buttons), 2)
+        self.assertEqual(len(buttons), 3)
         for invalid in ('завтра', '21.11', '2026-11-21', '31.02.2026', '01.01.2020'):
             before = len(self.messages())
             self.update(invalid)

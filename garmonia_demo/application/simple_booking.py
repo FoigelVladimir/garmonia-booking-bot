@@ -4,11 +4,13 @@ import re
 import secrets
 from datetime import date, datetime, timedelta
 
+from garmonia_demo.application.inquiries import FOREIGN_PHONE_HINT, LOCAL_TIME_HINT, parse_local_time
+
 
 LABELS = {
     'category': 'Что хотите забронировать?',
     'bath_day': 'Введите желаемую дату бани в формате ДД.ММ.ГГГГ. Например: 21.11.2026.',
-    'time': 'Желаемое время начала бани по Москве? Например: 18:00.',
+    'time': 'Во сколько начать баню? ' + LOCAL_TIME_HINT,
     'hours': 'На сколько часов нужна баня? Напишите целое число, минимум 3 часа.',
     'guests': 'Сколько взрослых гостей будет в бане? Напишите число. На сайте рекомендовано до 8 гостей; большую компанию нужно согласовать с администратором.',
     'cottage_day': 'Введите желаемую дату заезда в формате ДД.ММ.ГГГГ. Например: 21.11.2026.',
@@ -20,14 +22,14 @@ CONTACT_PROMPT = (
     'При записи без виджета все дополнительные услуги (банный чан, программы парения и детали размещения) '
     'согласовываются напрямую с менеджером.\n\n'
     'Напишите одним сообщением ваше Имя и номер телефона (например: Иван +79991234567), '
-    'чтобы мы передали заявку менеджеру для уточнения деталей:'
+    'чтобы мы передали заявку менеджеру для уточнения деталей.\n' + FOREIGN_PHONE_HINT
 )
 
 
 def summary(values):
     lines = ['Проверьте заявку', CATEGORIES[values['mode']]]
     if values['mode'] != 1:
-        lines += [f"Баня: {values['bath_day']} в {values['time']} (Москва), {values['hours']} ч",
+        lines += [f"Баня: {values['bath_day']} в {values['time']} (местное время), {values['hours']} ч",
                   f"Взрослых гостей: {values['guests']}"]
         if values['guests'] > 8:
             lines.append('Компания больше рекомендованных 8 гостей: возможность посещения нужно согласовать.')
@@ -66,7 +68,13 @@ class SimpleBooking:
 
     def menu(self, db, ctx, row, text, choices):
         buttons = [[self.button(row, label, action)] for label, action in choices]
+        if not any(action == 'return_rules' for _, action in choices):
+            buttons.append([self.button(row, 'Правила отдыха', 'rules')])
         self.i.message(db, ctx, row['chat_id'], text, markup={'inline_keyboard': buttons})
+
+    def rules(self, db, ctx, row):
+        from garmonia_demo.domain.pricing import BATH_RULES_TEXT
+        self.menu(db, ctx, row, BATH_RULES_TEXT, [('Вернуться к записи', 'return_rules')])
 
     def start(self, db, ctx, chat):
         row = self.current(db, chat, include_paused=True)
@@ -105,7 +113,7 @@ class SimpleBooking:
             text += '\nЭто желаемая дата, а не подтверждение наличия мест.'
         elif step == 'party':
             checkout = date.fromisoformat(v['cottage_day']) + timedelta(days=v['nights'])
-            text += f'\nЖелаемый выезд: {checkout.isoformat()}. Заезд с 16:00, выезд до 12:00.'
+            text += f'\nЖелаемый выезд: {checkout.isoformat()}. Заезд с 16:00, выезд до 12:00 по местному времени.'
         elif step == 'edit':
             choices = [(LABELS[s].split('?')[0], 'edit' + s) for s in self.steps(v) if s != 'contact']
             choices += [('Вернуться к проверке', 'review')]
@@ -139,7 +147,7 @@ class SimpleBooking:
         if previous:
             snap = json.loads(previous['data'])['snapshot']
             if snap.get('simple_visit', {}).get('quote_id') == v.get('quote_id'):
-                v.update({k: snap[k] for k in ('client_name', 'client_phone') if k in snap})
+                v.update({k: snap[k] for k in ('client_name', 'client_phone', 'note') if k in snap})
         self.i.abort_contact_input(db, row['chat_id'], ctx[2])
         qid = v.get('quote_id')
         if not qid or not db.execute('SELECT 1 FROM quotes WHERE id=? AND owner_id=? AND expires_at>?',
@@ -149,9 +157,8 @@ class SimpleBooking:
         head = db.execute('SELECT current_revision FROM quotes WHERE id=?', (qid,)).fetchone()[0]
         price = manual_estimate([None] * 4, ['fallback'])
         revision = self.i.quotes.save(db, qid, head, DEFAULT_SELECTION, ctx[2], price)
-        v.pop('note', None)
-        snapshot = {'mode': v['mode'], 'is_fallback': True, 'simple_visit': dict(v),
-                    'price': price, 'note': ''}
+        snapshot = {'mode': v['mode'], 'is_fallback': True, 'simple_visit': {k: val for k, val in v.items() if k != 'note'},
+                    'price': price, 'note': v.get('note', '')}
         self.save(db, row)
         token = secrets.token_urlsafe(12)
         text = (summary(v) + f"\nИмя: {v['client_name']}\nТелефон: {v['client_phone']}" if v.get('client_name') and v.get('client_phone')
@@ -184,7 +191,25 @@ class SimpleBooking:
         if row['step'] == 'note' and action == 'skip':
             action = 'resume'
         row = self.load(row)
-        if action in ('new',):
+        if action == 'rules':
+            self.rules(db, ctx, row)
+            return ''
+        if action == 'return_rules':
+            if row['step'] == 'contact':
+                prompt = db.execute(
+                    "SELECT j.payload FROM inquiry_prompts p JOIN delivery_jobs j ON j.id=p.job_id "
+                    "JOIN quotes q ON q.id=p.quote_id WHERE p.actor_id=? AND p.chat_id=? "
+                    "AND p.quote_id=? AND p.kind IN ('contact_details','contact_confirm') "
+                    "AND p.result_id IS NULL AND p.expires_at>? AND q.expires_at>? ORDER BY p.rowid DESC LIMIT 1",
+                    (chat, chat, row['values'].get('quote_id'), ctx[2], ctx[2]),
+                ).fetchone()
+                if prompt:
+                    payload = json.loads(prompt['payload'])
+                    self.i.message(db, ctx, chat, payload['text'], markup=payload.get('reply_markup'))
+                    return ''
+            self.render(db, ctx, row)
+            return ''
+        if action == 'new':
             self.new(db, ctx, chat)
             return ''
         if action in ('cancel', 'widget'):
@@ -199,7 +224,7 @@ class SimpleBooking:
             prompt = db.execute("SELECT data FROM inquiry_prompts WHERE actor_id=? AND kind='contact_confirm' AND result_id IS NULL AND expires_at>? ORDER BY rowid DESC LIMIT 1", (chat, ctx[2])).fetchone()
             if prompt:
                 snap = json.loads(prompt['data'])['snapshot']
-                row['values'].update({k: snap[k] for k in ('client_name', 'client_phone')})
+                row['values'].update({k: snap[k] for k in ('client_name', 'client_phone', 'note') if k in snap})
             self.i.abort_contact_input(db, chat, ctx[2])
             row['step'] = 'edit'
         elif action.startswith('edit') and action[4:] in self.steps(row['values']):
@@ -213,7 +238,7 @@ class SimpleBooking:
             prompt = db.execute("SELECT data FROM inquiry_prompts WHERE actor_id=? AND kind='contact_confirm' AND result_id IS NULL AND expires_at>? ORDER BY rowid DESC LIMIT 1", (chat, ctx[2])).fetchone()
             if prompt:
                 snap = json.loads(prompt['data'])['snapshot']
-                row['values'].update({k: snap[k] for k in ('client_name', 'client_phone') if k in snap})
+                row['values'].update({k: snap[k] for k in ('client_name', 'client_phone', 'note') if k in snap})
             self.i.abort_contact_input(db, chat, ctx[2])
             steps = self.steps(row['values'])
             row['step'] = steps[max(0, steps.index(row['step']) - 1)] if row['step'] in steps else 'contact'
@@ -257,8 +282,7 @@ class SimpleBooking:
                     raise ValueError('Введите дату в формате ДД.ММ.ГГГГ, например 21.11.2026.')
                 value = parse_day(text.lower(), now.date(), self.i.quotes.catalog['proposed_design_defaults']['date_horizon_days']).isoformat()
             elif step == 'time':
-                if not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', text):
-                    raise ValueError('Введите время по Москве, например 18:00.')
+                text = parse_local_time(text)
                 if datetime.fromisoformat(v['bath_day'] + 'T' + text).replace(tzinfo=now.tzinfo) <= now:
                     raise ValueError('Желаемое время уже прошло. Вернитесь назад и выберите другую дату.')
                 value = text
