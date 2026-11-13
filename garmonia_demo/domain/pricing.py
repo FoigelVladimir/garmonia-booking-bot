@@ -117,11 +117,15 @@ def cottage_calendar(today, horizon):
 
 
 def cottage_rate(terms, check_in, nights, guests):
-    package = cottage_tier(check_in)
-    rate = terms["rates"][package]
-    base_per_night = rate[0] if package == "winter_weekday" else rate[0] // 2
-    extra = rate[1]
-    return base_per_night * nights + max(guests - 10, 0) * extra * nights
+    total = 0
+    extra_guests = max(guests - 10, 0)
+    for offset in range(nights):
+        package = cottage_tier(check_in + timedelta(days=offset))
+        base, extra = terms["rates"][package]
+        if package != "winter_weekday":
+            base //= 2
+        total += base + extra_guests * extra
+    return total
 
 
 def visit_subtotals(snapshot, *, include_pending=False):

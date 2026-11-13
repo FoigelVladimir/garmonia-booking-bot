@@ -67,7 +67,7 @@ class ChatWidgetTests(unittest.TestCase):
             self.assertFalse(worker.send_one())
             self.assertEqual([method for method, _ in calls], ["sendMessage", "sendWidget"])
             query = {"id": "test-widget", "from": actor, "chat": chat, "message_id": 2,
-                     "type": {"type": "data"}, "data": "s2|v3|p2|g5|t2|r0|q0|a1|e0|nTest"}
+                     "type": {"type": "data"}, "data": "s2|v4|p2|g5|t2|r0|q0|a1|e0|nTest"}
             poller.process(0, {"update_id": 101, "widget_query": query})
             method, payload = calls[-1]
             self.assertEqual(method, "answerWidgetQuery")
@@ -101,7 +101,7 @@ class ChatWidgetTests(unittest.TestCase):
                 self.assertEqual(state[key], saved["state"][key])
             poller.process(0, {"update_id": 106, "widget_query": {
                 **query, "id": "share-widget", "message_id": len(calls),
-                "data": "s2|v3|p2|g5|t2|r0|q0|a6|e0|nSend",
+                "data": "s2|v4|p2|g5|t2|r0|q0|a6|e0|nSend",
             }})
             self.assertEqual(calls[-1][0], "answerWidgetQuery")
             self.assertTrue(worker.send_one())

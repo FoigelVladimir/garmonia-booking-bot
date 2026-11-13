@@ -24,14 +24,25 @@ assert.equal(runInContext('C.probe',context),String.raw`Мёд @AZ[\]^_~ Яя`);
 for(const {selection,expected} of fixtures){
   const [p,g,t,r,q]=selection;
   const d=[0,p===2?day+2:day,p===0?24:32,g,t,r,q,day,2,1,0,0,0];
-  const preview=runInContext('d='+JSON.stringify(d)+';estimate()',context);
-  assert.deepEqual(JSON.parse(JSON.stringify(preview.lines.map(x=>x[1]))),expected.lines.filter(x=>x!==0));
-  assert.equal(preview.partial?null:preview.total,expected.tot);
+  const [lines,total]=runInContext('d='+JSON.stringify(d)+';estimate()',context);
+  assert.deepEqual(JSON.parse(JSON.stringify(lines.map(x=>x[1]))),expected.lines.filter(x=>x!==0));
+  assert.equal(total,expected.tot);
 }
+for(const [date,nights,guests,rent] of [
+  [day,3,11,8100000],
+  [Date.UTC(2026,7,31)/86400000,2,11,4450000],
+  [Date.UTC(2026,4,31)/86400000,2,11,4450000],
+]){
+  const draft=[1,date,24,5,0,0,0,date,guests,nights,0,0,0,3];
+  const [lines,total]=runInContext('state.day='+date+';d='+JSON.stringify(draft)+';estimate()',context);
+  assert.equal(lines[0][1],rent);
+  assert.equal(total,nights>=3?rent-Math.round(rent*.1):rent);
+}
+runInContext('state.day='+ (day-1),context);
 const damaged=[2,day-20,-2,-2,-1,-1,-1,day-20,-1,0,-1,0,0,-3];
 const normalized=runInContext('d='+JSON.stringify(damaged)+';render();d',context);
 assert.deepEqual(Array.from(normalized),[2,day-1,20,2,0,0,0,day-1,1,1,0,0,0,3]);
-assert.ok(runInContext('estimate().total>0',context));
+assert.ok(runInContext('estimate()[1]>0',context));
 assert.deepEqual(Array.from(runInContext(
   "for(const field of [1,2,3,7,8,9,13])for(let i=0;i<8;i++)run('v'+field+':-1');d",context
 )),Array.from(normalized));

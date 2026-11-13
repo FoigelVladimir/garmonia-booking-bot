@@ -206,7 +206,7 @@ class InquiryTests(unittest.TestCase):
         self.process(widget_query={
             "id": "cottage", "from": {"id": 42}, "chat": {"id": 42, "type": "private"},
             "message_id": widget_id, "type": {"type": "data"},
-            "data": "s2|v3|p0|g5|t0|r0|q0|a4|e0|nCottage",
+            "data": "s2|v4|p0|g5|t0|r0|q0|a4|e0|nCottage",
         })
         self.assertIn("Коттедж", self.sent[-1]["text"])
         self.reply("4 взрослых, 2 ночи", message_id=widget_id + 1)
@@ -228,14 +228,14 @@ class InquiryTests(unittest.TestCase):
         self.process(widget_query={
             "id": "requests", "from": {"id": 42}, "chat": {"id": 42, "type": "private"},
             "message_id": len(self.sent), "type": {"type": "data"},
-            "data": "s2|v3|p0|g5|t0|r0|q0|a5|e0|nRequests",
+            "data": "s2|v4|p0|g5|t0|r0|q0|a5|e0|nRequests",
         })
         self.assertIn("№1 · Коттедж", self.sent[-1]["text"])
         before_history = len(self.sent)
         self.process(widget_query={
             "id": "history", "from": {"id": 42}, "chat": {"id": 42, "type": "private"},
             "message_id": before_history - 1, "type": {"type": "data"},
-            "data": "s2|v3|p0|g5|t0|r0|q0|a7|e0|nHistory",
+            "data": "s2|v4|p0|g5|t0|r0|q0|a7|e0|nHistory",
         })
         self.assertEqual(len(self.sent), before_history)
         with self.repo.connect() as db:
@@ -254,10 +254,10 @@ class InquiryTests(unittest.TestCase):
         self.reply("/start")
         query = {"id": "save", "from": {"id": 42}, "chat": {"id": 42, "type": "private"},
                  "message_id": len(self.sent), "type": {"type": "data"}}
-        self.process(widget_query={**query, "data": "s2|v3|p0|g5|t0|r0|q0|a1|e0|nSave"})
-        wrong = "s2|v3|p0|g6|t0|r0|q0|a2|e1|nDirty"
+        self.process(widget_query={**query, "data": "s2|v4|p0|g5|t0|r0|q0|a1|e0|nSave"})
+        wrong = "s2|v4|p0|g6|t0|r0|q0|a2|e1|nDirty"
         self.process(widget_query={**query, "id": "dirty", "data": wrong})
-        action = "s2|v3|p0|g5|t0|r0|q0|a2|e1|nDate"
+        action = "s2|v4|p0|g5|t0|r0|q0|a2|e1|nDate"
         self.process(widget_query={**query, "id": "date", "data": action})
         self.process(widget_query={**query, "id": "retry", "data": action})
         prompts = [message for message in self.sent if "На какую дату" in message.get("text", "")]
@@ -285,22 +285,22 @@ class InquiryTests(unittest.TestCase):
                 return json.loads(answer["answer"])["state"]
 
         widget_id = len(self.sent)
-        query(widget_id, 3, 1, 0, "Save")
+        query(widget_id, 4, 1, 0, "Save")
         self.now += 900
-        query(widget_id, 3, 0, 1, "Renew")
+        query(widget_id, 4, 0, 1, "Renew")
         renewed = reply_state("Renew")
         self.assertEqual((renewed["qr"], renewed["tot"], renewed["price"]), (2, 900000, "current"))
 
-        self.quotes.catalog["price_version"] = 4
+        self.quotes.catalog["price_version"] = 5
         self.quotes.catalog["tariff_profiles"][0]["hourly_amount"] = 320000
-        self.quotes.version = (2, 4)
+        self.quotes.version = (2, 5)
         self.quotes.terms["base"][0] = 960000
         self.reply("/start")
         new_widget = len(self.sent)
-        query(new_widget, 4, 0, 0, "Offer")
+        query(new_widget, 5, 0, 0, "Offer")
         offer = reply_state("Offer")
         self.assertEqual((offer["qr"], offer["tot"], offer["offer"]), (2, 900000, 960000))
-        query(new_widget, 4, 3, 1, "Accept")
+        query(new_widget, 5, 3, 1, "Accept")
         accepted = reply_state("Accept")
         self.assertEqual((accepted["qr"], accepted["tot"]), (3, 960000))
         with self.repo.connect() as db:

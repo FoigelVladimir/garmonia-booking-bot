@@ -91,19 +91,27 @@ const bath=d[0]===1?0:(P[0][profile]/3)*hours;
 if(bath){add(U[10]+hours+' ч',bath);d[3]>P[1]&&add(U[0],(d[3]-P[1])*50000);d[4]&&add(C.t[d[4]][0],P[2][d[4]]);d[5]&&add(C.r[d[5]][0]+' × '+d[6],d[6]*P[3][d[5]]);
 hours>=5&&add(U[1],bath*.1,-1);d[0]===2&&d[7]<=d[1]&&d[1]<=d[7]+d[9]&&add(U[2],bath*.15,-1);d[11]===1&&add(L[14],bath*.15,-1);}
 const b=total=Math.max(0,total);
-if(d[0]){const c=+state.slots[d[7]-state.day]||1,r=P[4][0][c-1],rent=((r[0]>>(c!==1))+Math.max(0,d[8]-10)*r[1])*d[9];add(U[11]+d[9]+' '+(U[13][d[9]%20===1?0:(d[9]-1)%20<4?1:2]),rent);d[10]&1&&add(U[12],P[4][1]);d[9]>=3&&add(U[3],rent*.1,-1);}
-return {lines,total:Math.max(b,total),bath:b};}
+if(d[0]){let rent=0;
+const extraGuests=Math.max(0,d[8]-10);
+for(let night=0;night<d[9];night++){
+const day=new Date((d[7]+night)*864e5),weekday=day.getUTCDay(),month=day.getUTCMonth();
+const tier=weekday>=5?2:+(month>=5&&month<=7);
+const [base,extra]=P[4][0][tier];
+rent+=(base>>!!tier)+extraGuests*extra;
+}
+add(U[11]+d[9]+' '+(U[13][d[9]%20===1?0:(d[9]-1)%20<4?1:2]),rent);d[10]&1&&add(U[12],P[4][1]);d[9]>=3&&add(U[3],rent*.1,-1);}
+return [lines,total,b];}
 function guest(t,b,bg,cg){
 const [x,y,z]=C.x[7],g=d[0]?cg:bg;
 return '≈ '+(d[0]===2?money(b/bg)+x+bg+') + '+money((t-b)/cg)+y:money(t/g)+z)+g+')';}
 function render(){
-const price=estimate();
+const [lines,total,bath]=estimate();
 const badge=$('y');badge.hidden=!state.ac;badge.textContent=L[21]+' ('+state.ac+')';badge.disabled=busy;
 $('title').textContent=state.ac?L[0].split(' ')[0]:L[0];
 const hasBath=d[0]!==1,hasStay=d[0];$('h').hidden=page===2&&(review||sent);
 $('m').replaceChildren(...[hasBath,hasStay].map((on,i)=>button((on?'✓ ':'')+L[2+i],'m'+i,on)));
 $('s').replaceChildren(...L.slice(4,7).map((x,i)=>button('0'+(i+1)+' '+x,'p'+i,i===page)));
-$('t').textContent=money(price.total);$('i').textContent=guest(price.total,price.bath,d[3],d[8]);
+$('t').textContent=money(total);$('i').textContent=guest(total,bath,d[3],d[8]);
 if(d[0]!==2)part=d[0];
 const body=[];let extra=[];
 if(d[0]===2&&page<2){
@@ -130,7 +138,7 @@ else if(review){body.push(node('div','f',review.replaceAll(' · ', ', ')));if(!c
 else{
 
 const adv=(hasBath?C.x[10]:'')+(hasStay?(hasBath?', ':'')+U[8]+money(P[4][3]+(d[10]&1&&P[4][2])):'');
-body.push(node('div','a',...choose(L.slice(23,25),'p')),node('div',price.lines.length>4?'j x':'j',...[...price.lines,[U[9],price.total]].map(([a,b])=>node('div','e',a,node('b','',money(b)))),node('small','av',adv)),node('small','',C.x[4]));
+body.push(node('div','a',...choose(L.slice(23,25),'p')),node('div',lines.length>4?'j x':'j',...[...lines,[U[9],total]].map(([a,b])=>node('div','e',a,node('b','',money(b)))),node('small','av',adv)),node('small','',C.x[4]));
 extra=[button(L[25],'save'),button(L[26],'share',0,dirty())];
 }}
 $('p').replaceChildren(...body);
@@ -154,7 +162,8 @@ else if(a==='back'){restore();reviewed=review='';}
 else if(a==='reload'||a==='keep'){const l=d;adopt(remote,true);if(a==='keep')d=l,sent=0;note='';}
 else if(a==='save')return visit('D');else if(a==='share'||a==='rules'||a==='status'){ret=page|part<<2|addonTab<<3;return visit(a==='share'?'C':a==='rules'?'P':'H');}
 else{const before=stamp();
-if(a==='m0')d[0]=[0,2,1][d[0]];else if(a==='m1')d[0]=2-d[0];
+// The bath toggle swaps cottage-only (1) and combined (2). Bath-only (0) stays selected.
+if(a==='m0')d[0]&&=3-d[0];else if(a==='m1')d[0]=2-d[0];
 else if(a[0]==='v'){const [i,n]=a.slice(1).split(':').map(Number);d[i]+=n;bound();}
 else if(a[0]==='t')d[4]=+a[1];else if(a[0]==='r'&&d[5]!==+a[1]){d[5]=+a[1];d[6]=d[5]?1:0;}
 else if(a[0]==='f')d[10]^=1<<+a[1];else if(a==='z1')d[11]=d[11]===1?0:1;
