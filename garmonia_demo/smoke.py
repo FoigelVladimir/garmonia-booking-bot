@@ -63,10 +63,10 @@ def handle(call, html, update, widgets):
 
 
 def main():
-    call = telegram_client()
     html = widget_html()
     if "--build-only" in sys.argv:
         return
+    call = telegram_client()
     if call("getWebhookInfo").get("url"):
         raise TelegramError("Disable the existing webhook before running smoke")
     print("Listening as @" + call("getMe")["username"], flush=True)

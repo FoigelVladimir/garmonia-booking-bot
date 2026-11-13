@@ -1,6 +1,10 @@
 import asyncio
+import logging
 
 from garmonia_demo.telegram.transport import TelegramError
+
+
+LOGGER = logging.getLogger(__name__)
 
 
 class Poller:
@@ -111,7 +115,7 @@ class Poller:
                         "callback_query_id": row["callback_id"], "text": row["callback_text"],
                     }, timeout=3)
             except TelegramError as error:
-                print(error, flush=True)
+                LOGGER.warning("%s", error)
         key = row["epoch"], row["update_id"]
         with self.repository.write() as db:
             db.execute(

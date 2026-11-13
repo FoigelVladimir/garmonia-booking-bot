@@ -1,10 +1,14 @@
 import asyncio
+import logging
 import json
 
 from garmonia_demo.application.inquiries import Inquiries, my_requests_markup
 from garmonia_demo.storage.sheets_crm import MemoryCRM
 from garmonia_demo.telegram.transport import TelegramError
 from garmonia_demo.telegram.widget_adapter import queue
+
+
+LOGGER = logging.getLogger(__name__)
 
 
 RETRY_DELAYS = (5, 15, 45, 120, 300)
@@ -63,7 +67,7 @@ class Worker:
             sent = self.call(job["method"], json.loads(job["payload"]), timeout=5)
             status = "sent"
         except TelegramError as error:
-            print(error, flush=True)
+            LOGGER.warning("%s", error)
             sent = None
             status = "failed" if error.definite else "delivery_uncertain"
             retry_after = error.retry_after
@@ -136,7 +140,7 @@ class Worker:
             sent = await asyncio.to_thread(self.call, job["method"], json.loads(job["payload"]), timeout=5)
             status = "sent"
         except TelegramError as error:
-            print(error, flush=True)
+            LOGGER.warning("%s", error)
             sent = None
             status = "failed" if error.definite else "delivery_uncertain"
             retry_after = error.retry_after
@@ -180,7 +184,7 @@ class Worker:
                 index = self.crm.set_status(payload["inquiry_id"], payload["status"])
         except Exception as error:
             # Never log customer data, credentials, or Google response bodies.
-            print(f"Повтор экспорта в Google Таблицы ({type(error).__name__}).", flush=True)
+            LOGGER.warning("Повтор экспорта в Google Таблицы (%s).", type(error).__name__)
             attempt = job["attempts"] or 0
             delay = RETRY_DELAYS[min(attempt, len(RETRY_DELAYS) - 1)]
             with self.repository.write() as db:

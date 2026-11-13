@@ -78,6 +78,9 @@ def render_widget(template_name="widget/skeleton.html"):
     terms = price_terms(catalog)
     template = (HERE / template_name).read_text(encoding="utf-8")
     html = template
+    if "/* CALCULATOR */" in html:
+        html = html.replace("/* CALCULATOR */", (HERE / "widget/pricing.js").read_text(encoding="utf-8"))
+    html = html.replace("/* PRICES */ null", compact(terms))
     html = "\n".join(line.strip() for line in html.splitlines() if line.strip())
     head, script = html.split("<script>", 1)
     script, tail = script.split("</script>", 1)
@@ -87,10 +90,10 @@ def render_widget(template_name="widget/skeleton.html"):
         raise RuntimeError("Build needs Node.js 24 and npm ci in the repository root")
     compiled = subprocess.run([node, str(minifier), "--compress", "passes=5,toplevel=true", "--mangle", "toplevel", "--format", "ascii_only=true"],
                               input=script, capture_output=True, text=True, encoding="utf-8", check=True).stdout.strip()
-    css_start = head.index("<style>") + len("<style>")
-    css_end = head.index("</style>", css_start)
-    css = re.sub(r"\s*([:{};,])\s*", r"\1", head[css_start:css_end]).replace(";}", "}")
-    head = head[:css_start] + css + head[css_end:]
+    style = re.search(r"(<style\b[^>]*>)([\s\S]*?)(</style>)", head, re.IGNORECASE)
+    if style:
+        css = re.sub(r"\s*([:{};,])\s*", r"\1", style[2]).replace(";}", "}")
+        head = head[:style.start(2)] + css + head[style.end(2):]
     html = minify(head + "<script>" + compiled + "</script>" + tail, minify_css=True)
     raw = html.encode("utf-8")
     if re.search(r'\b(?:fetch|XMLHttpRequest|WebSocket|EventSource)\b|https?://|<(?:input|textarea|select|iframe)\b', html, re.I):

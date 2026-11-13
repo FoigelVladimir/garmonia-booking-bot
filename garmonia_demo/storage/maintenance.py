@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import logging
 import json
 import os
 import sqlite3
@@ -13,6 +14,9 @@ from tempfile import NamedTemporaryFile
 from garmonia_demo.storage.repository import Repository, encode
 from garmonia_demo.storage.sheets_crm import MOSCOW, MemoryCRM, exporter_from_settings
 from garmonia_demo.telegram.transport import local_settings
+
+
+LOGGER = logging.getLogger(__name__)
 
 
 DAY = 86400
@@ -204,11 +208,11 @@ async def maintenance_loop(repository, crm, stop):
         try:
             result = await asyncio.to_thread(run_maintenance_cycle, repository, crm)
             if rows := result.get("unparseable_rows"):
-                print(json.dumps({"unparseable_rows": rows}, ensure_ascii=False), flush=True)
+                LOGGER.warning("Maintenance report: %s", json.dumps({"unparseable_rows": rows}, ensure_ascii=False))
             if error := result.get("sheet_error"):
-                print(f"Архивация Google Таблиц не завершена ({error}).", flush=True)
+                LOGGER.warning("Архивация Google Таблиц не завершена (%s).", error)
         except Exception as error:
-            print(f"Обслуживание базы не завершено ({type(error).__name__}).", flush=True)
+            LOGGER.error("Обслуживание базы не завершено (%s).", type(error).__name__)
         await asyncio.to_thread(stop.wait, DAY)
 
 
