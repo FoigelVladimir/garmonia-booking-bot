@@ -5,9 +5,9 @@
 [![Node.js](https://img.shields.io/badge/Node.js-24+-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![SQLite WAL](https://img.shields.io/badge/Storage-SQLite_WAL-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
 [![Google Sheets API](https://img.shields.io/badge/CRM-Google_Sheets_API_(gspread_%3E=_6.0)-34A853?logo=googlesheets&logoColor=white)](https://developers.google.com/sheets/api)
-[![Widget Payload](https://img.shields.io/badge/zlib_payload-3976_B_%2F_4032_B-success)](garmonia_demo/var/widget-sizes.json)
-[![Request Payload](https://img.shields.io/badge/request_payload-56_B_%2F_64_B-success)](garmonia_demo/var/widget-sizes.json)
-[![Tests](https://img.shields.io/badge/tests-61_passed_(100%25)-brightgreen)](garmonia_demo/tests/)
+[![Widget Payload](https://img.shields.io/badge/zlib_payload-4095_B_%2F_4096_B-success)](#4-сборка-виджета-и-валидация-лимитов-telegram-api)
+[![Request Payload](https://img.shields.io/badge/request_payload-56_B_%2F_64_B-success)](#4-сборка-виджета-и-валидация-лимитов-telegram-api)
+[![Tests](https://img.shields.io/badge/tests-82_passed-brightgreen)](garmonia_demo/tests/)
 
 > **B2B-платформа нового поколения для комплексной автоматизации расчёта стоимости и бронирования загородного отдыха (русская баня, банный чан на дровах, авторские программы парения, гостевой коттедж) прямо внутри пузыря сообщения Telegram без внешних браузеров, задержек загрузки и сложных в освоении CRM-систем.**
 
@@ -37,12 +37,14 @@
 
 ### 1. Сверхкомпактный нативный HTML-виджет (`WidgetSandbox`)
 Вся разметка, изолированные стили CSS Grid/Flexbox, поддержка темной и светлой темы оформления (`color-scheme: light dark`) и реактивная клиентская математика упакованы в ультра-строгий лимит Telegram Bot API 10.4:
-* **Сжатый виджет (`zlib` level 9):** **3 976 B** (при лимите `4 032 B`, запас 56 B).
+* **Сжатый виджет (`zlib` level 9):** **4 095 B** (при лимите `4 096 B`, запас 1 B).
 * **Полезная нагрузка запроса к боту (`widget_query`):** **56 B** (при лимите `64 B`).
-* **Размер исходного HTML:** **8 167 B** (при лимите `32 768 B`).
+* **Размер исходного HTML:** **8 543 B** (при лимите `32 768 B`).
 * **Конвейер сборки:** Двухэтапная оптимизация: многопроходный AST-минификатор **Terser** (`passes=5, toplevel=true`, агрессивный манглинг переменных, dead code elimination) + Rust-компилятор **`minify-html`** для CSS и HTML-дерева.
 * **Позиционная упаковка каталога:** Использование компактных позиционных кортежей вместо тяжеловесных JSON-словарей для каталога тарифов (`widget_public_data`) и вектора состояния (`VisitDraft`).
-* **Кроссплатформенная адаптивная вёрстка (Content-Driven Layout):** Вёрстка виджета полностью отвязана от различий в соотношении сторон iframe между клиентами Telegram iOS, Android и Desktop. Использование контентно-ориентированного вертикального потока (`justify-content: flex-start` с фиксированным ритмом отступов вместо растягивания `100vh` / `space-between`) устраняет пустые вертикальные разрывы над кнопкой «Далее →» на вытянутых экранах смартфонов при переключении между моно-услугами («Только баня» / «Только коттедж») и комбо-режимом («Баня + Коттедж»), обеспечивая одинаково плотную и эстетичную компоновку на любых устройствах при строгом соблюдении бюджета `zlib <= 4032 B`.
+* **Адаптивная вёрстка:** вкладки «01 Визит», «02 Дополнения» и «03 Расчёт» распределяют ширину по содержимому. В Chromium подписи и сумма со знаком ₽ проверены на ширинах 300–600 px при размере шрифта 110%.
+* **Единая индикация выбора:** выбранные варианты чана и парения имеют светлую заливку и тёмно-зелёную рамку. При смене раздела сохраняются обе услуги, число гостей на парение и итоговая сумма.
+* **Формат времени:** в сообщениях бота дата и время отображаются по местному времени площадки без пометки UTC.
 
 ### 2. Сохранность состояния экранов (Stateful Screen Restoration)
 Виджет реализует полноценную машину состояний с навигационной памятью:
@@ -117,7 +119,7 @@
 │   ┌─────────────────────────────────────────┐   ┌───────────────────────────────────┐   │
 │   │   HTML Widget (Bot API 10.4 Webview)    │   │      Legacy Fallback (/simple)    │   │
 │   │   • Reactive pricing engine (JS)        │   │      • 2-click button category    │   │
-│   │   • zlib compressed: 3 976 B <= 4 032 B │   │      • Freeform date & guests     │   │
+│   │   • zlib compressed: 4 095 B <= 4 096 B │   │      • Freeform date & guests     │   │
 │   │   • Screen State Memory (Share/Rules)   │   │      • Direct contact input       │   │
 │   └────────────────────┬────────────────────┘   └─────────────────┬─────────────────┘   │
 └────────────────────────┼──────────────────────────────────────────┼─────────────────────┘
@@ -379,12 +381,12 @@ python -m garmonia_demo.build_widget
 Вывод команды отобразит точные размеры полезной нагрузки:
 ```json
 {
-  "html": 8167,
-  "zlib": 3976,
+  "html": 8543,
+  "zlib": 4095,
   "request_fixture": 56,
   "answer_fixture": 561,
-  "chat_data_fixture": 1020,
-  "public_data": 929
+  "chat_data_fixture": 1003,
+  "public_data": 984
 }
 ```
 *Скрипт проверяет 6 жестких лимитов Telegram API и бросает исключение при любом превышении.*
@@ -460,7 +462,7 @@ pytest -o pythonpath=. -v
 
 Результат прогона:
 ```text
-=================== 61 passed, 22 subtests passed in 18.31s ===================
+=================== 82 passed, 24 subtests passed ===================
 ```
 
 ### Нагрузочный стресс-сьют конкурентности (`test_concurrency_stress.py`)
