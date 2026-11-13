@@ -75,7 +75,7 @@ class Harness:
 
 def main():
     html, sizes = render_widget()
-    assert sizes['zlib'] <= 4096 and sizes['public_data'] <= 1024 and sizes['chat_data_fixture'] <= 1024
+    assert sizes['zlib'] <= 4032 and sizes['public_data'] <= 1024 and sizes['chat_data_fixture'] <= 1024
     day = lambda s: (date.fromisoformat(s) - date(1970, 1, 1)).days
     maximum = [2, day('2026-11-14'), 45, 8, 3, 2, 8, day('2026-11-13'), 99, 30, 7, 1, 1, 8]
     errors = []
@@ -166,7 +166,7 @@ def main():
             expect(options.nth(selected)).to_have_css('border-top-color', 'rgb(35, 61, 50)')
 
         def service_tabs(page, mode, active):
-            tabs = page.locator('#q')
+            tabs = page.locator('.q')
             if mode != 2:
                 expect(tabs).to_have_count(0)
                 return
@@ -216,7 +216,7 @@ def main():
                             if step < 2:
                                 service_tabs(page, mode, int(mode == 1))
                             else:
-                                expect(page.locator('#q')).to_have_count(0)
+                                expect(page.locator('.q')).to_have_count(0)
                             if step == 0:
                                 controls = page.locator('.j .b').evaluate_all("""rows => rows.map(row =>
                                     [...row.children].slice(1).map(element => {
