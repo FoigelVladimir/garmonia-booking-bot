@@ -3,7 +3,6 @@
 import argparse
 import re
 import threading
-import time
 from collections import Counter, defaultdict
 from pathlib import Path
 from datetime import date, datetime, timedelta
@@ -77,18 +76,14 @@ def sheet_datetime(value):
     return None
 
 
-def archive_year(row, cutoff, *, invalid_dates=None):
+def archive_year(row, cutoff):
     status = str(row[2]).strip()
     closed = (status in (COMPLETED, DECLINED, CANCELLED, CANCELLED_BY_CLIENT)
               or REPLACED_LABEL in status)
     if not closed and status not in (NEW, IN_PROGRESS, CONFIRMED, *LEGACY_OPEN):
         return None
     created = sheet_datetime(row[1])
-    if created is None:
-        if invalid_dates is not None:
-            invalid_dates.append({"inquiry_id": int(row[0]), "fields": ["created_at"]})
-        return None
-    if created >= cutoff:
+    if created is None or created >= cutoff:
         return None
     category = row[6]
     bath = sheet_datetime(row[7])
@@ -102,16 +97,9 @@ def archive_year(row, cutoff, *, invalid_dates=None):
         count = int(nights[1])
         if start and 1 <= count <= 30:
             leave = start + timedelta(days=count)
-    if category not in BOOKING_LABELS:
-        return None
-    missing_dates = []
-    if category != BOOKING_LABELS[1] and bath is None:
-        missing_dates.append("bath_date")
-    if category != BOOKING_LABELS[0] and leave is None:
-        missing_dates.append("checkout_date")
-    if missing_dates:
-        if invalid_dates is not None:
-            invalid_dates.append({"inquiry_id": int(row[0]), "fields": missing_dates})
+    if (category not in BOOKING_LABELS
+            or (category != BOOKING_LABELS[1] and bath is None)
+            or (category != BOOKING_LABELS[0] and leave is None)):
         return None
     visits = [date for date in (bath, leave) if date is not None]
     if any(date >= cutoff for date in visits) or (not closed and not visits):
@@ -225,8 +213,6 @@ class SheetsCRM:
         self.status_sheet = None
         self._lock = threading.RLock()
         self._status_lock = threading.Lock()
-        self._statuses = None
-        self._statuses_until = 0
 
     def ensure_sheet_initialized(self):
         with self._lock:
@@ -280,38 +266,25 @@ class SheetsCRM:
             if index is not None:
                 if status.startswith(REPLACED):
                     status = replacement_status(self.worksheet.cell(index, 3).value, status)
-                try:
-                    self.worksheet.update_cell(index, 3, status)
-                finally:
-                    self.invalidate_status_cache()
+                self.worksheet.update_cell(index, 3, status)
             return index
 
     set_status = update_sheet_status
 
-    def invalidate_status_cache(self):
-        with self._status_lock:
-            self._statuses = None
-            self._statuses_until = 0
-
     def fetch_sheet_statuses(self, inquiry_ids):
-        ids = set(inquiry_ids)
-        if not ids:
-            return {}
         with self._status_lock:
-            if self._statuses is None or time.monotonic() >= self._statuses_until:
-                if self.status_sheet is None:
-                    import gspread
+            if not inquiry_ids:
+                return {}
+            if self.status_sheet is None:
+                import gspread
 
-                    client = gspread.service_account(filename=self.credentials_file)
-                    client.set_timeout((1, 2))
-                    self.status_sheet = client.open_by_key(self.spreadsheet_id).worksheet(self.worksheet_name)
-                rows = self.status_sheet.get("A2:C", value_render_option="UNFORMATTED_VALUE")
-                statuses = {int(str(row[0]).strip()): row[2] for row in rows
-                            if len(row) >= 3 and re.fullmatch(r"[1-9][0-9]*", str(row[0]).strip())
-                            and row[2] != CHECK}
-                self._statuses = statuses
-                self._statuses_until = time.monotonic() + 30
-            return {inquiry: status for inquiry, status in self._statuses.items() if inquiry in ids}
+                client = gspread.service_account(filename=self.credentials_file)
+                client.set_timeout((1, 2))
+                self.status_sheet = client.open_by_key(self.spreadsheet_id).worksheet(self.worksheet_name)
+            ids = {str(value) for value in inquiry_ids}
+            rows = self.status_sheet.get("A2:C", value_render_option="UNFORMATTED_VALUE")
+            return {int(row[0]): row[2] for row in rows
+                    if len(row) >= 3 and str(row[0]).strip() in ids and row[2] != CHECK}
 
     def fetch_sheet_status(self, inquiry_id, row_number=None):
         # Resolve by application number because staff can move or sort rows.
@@ -326,11 +299,8 @@ class SheetsCRM:
             # number before retrying either the append or the replacement update.
             index = None if diagnostic else self.find_row(row[0])
             if index is None:
-                try:
-                    result = sheet.append_row(row[:19], value_input_option="USER_ENTERED", table_range="A1:S1",
-                                              insert_data_option="INSERT_ROWS")
-                finally:
-                    self.invalidate_status_cache()
+                result = sheet.append_row(row[:19], value_input_option="USER_ENTERED", table_range="A1:S1",
+                                          insert_data_option="INSERT_ROWS")
                 address = result.get("updates", {}).get("updatedRange", "")
                 match = re.search(r"!\$?A\$?(\d+)(?::|$)", address)
                 index = int(match[1]) if match else (None if diagnostic else self.find_row(row[0]))
@@ -342,7 +312,7 @@ class SheetsCRM:
 
     append = append_inquiry_row
 
-    def archive_completed_sheet_rows(self, retention_days=35, *, now=None, pending_ids=(), invalid_dates=None):
+    def archive_completed_sheet_rows(self, retention_days=35, *, now=None, pending_ids=()):
         if retention_days < 1:
             raise ValueError("Срок архивации должен быть положительным")
         cutoff = (now or datetime.now(MOSCOW)).astimezone(MOSCOW) - timedelta(days=retention_days)
@@ -350,7 +320,7 @@ class SheetsCRM:
             sheet = self.ensure_sheet_initialized()
             candidates = defaultdict(dict)
             for inquiry, (_, row) in indexed_rows(sheet.get("A2:T", value_render_option="UNFORMATTED_VALUE")).items():
-                if inquiry not in pending_ids and (year := archive_year(row, cutoff, invalid_dates=invalid_dates)) is not None:
+                if inquiry not in pending_ids and (year := archive_year(row, cutoff)) is not None:
                     candidates[year][inquiry] = row
 
             copied = {}
@@ -385,10 +355,7 @@ class SheetsCRM:
                                  "strict": False, "showCustomUi": True},
                     }},
                 ]
-                try:
-                    self.spreadsheet.batch_update({"requests": requests})
-                finally:
-                    self.invalidate_status_cache()
+                self.spreadsheet.batch_update({"requests": requests})
             remaining = indexed_rows(sheet.get("A2:C", value_render_option="UNFORMATTED_VALUE"))
             return len(deleted), {inquiry: index for inquiry, (index, _) in remaining.items()}
 

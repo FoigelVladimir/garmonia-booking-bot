@@ -119,7 +119,7 @@ def maintain_sqlite(repository, now):
     return {"drafts_deleted": prompts + quotes + simple, "jobs_deleted": jobs, "inquiries_anonymized": anonymized}
 
 
-def archive_sheet(repository, crm, now, *, invalid_dates=None):
+def archive_sheet(repository, crm, now):
     with repository.sheet_write():
         with repository.connect() as db:
             jobs = db.execute(
@@ -134,7 +134,7 @@ def archive_sheet(repository, crm, now, *, invalid_dates=None):
             else:
                 pending.add(payload["inquiry_id"])
         count, indices = crm.archive_completed_sheet_rows(now=datetime.fromtimestamp(now, MOSCOW),
-                                                          pending_ids=pending, invalid_dates=invalid_dates)
+                                                          pending_ids=pending)
         with repository.write() as db:
             jobs = db.execute("SELECT c.job_id,c.inquiry_id FROM inquiry_cards c JOIN delivery_jobs j "
                               "ON j.id=c.job_id WHERE j.method='appendSheetRow' AND j.status='sent'")
@@ -178,10 +178,9 @@ def run_maintenance_cycle(repository, crm=None, *, now=None, backup_dir="backups
     with repository.sidecar_lock("maintenance"):
         summary = maintain_sqlite(repository, now)
         summary["sheet_rows_archived"] = 0
-        summary["sheet_invalid_dates"] = []
         if crm is not None and not isinstance(crm, MemoryCRM):
             try:
-                summary["sheet_rows_archived"] = archive_sheet(repository, crm, now, invalid_dates=summary["sheet_invalid_dates"])
+                summary["sheet_rows_archived"] = archive_sheet(repository, crm, now)
             except Exception as error:
                 summary["sheet_error"] = type(error).__name__
         summary["backup_path"] = compact_and_backup(repository, backup_dir,
@@ -193,9 +192,6 @@ async def maintenance_loop(repository, crm, stop):
     while not stop.is_set():
         try:
             result = await asyncio.to_thread(run_maintenance_cycle, repository, crm)
-            if invalid_dates := result.get("sheet_invalid_dates"):
-                print("Архивация пропустила заявки с некорректными датами: "
-                      + json.dumps(invalid_dates, ensure_ascii=False), flush=True)
             if error := result.get("sheet_error"):
                 print(f"Архивация Google Таблиц не завершена ({error}).", flush=True)
         except Exception as error:

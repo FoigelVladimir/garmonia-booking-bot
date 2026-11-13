@@ -13,7 +13,7 @@ from garmonia_demo.application.quotes import DEFAULT_SELECTION, Quotes
 from garmonia_demo.storage.maintenance import ANONYMIZED, DAY, maintenance_loop, run_maintenance_cycle
 from garmonia_demo.storage.repository import Repository, encode
 from garmonia_demo.storage.sheets_crm import (
-    APPLICATION_HEADERS, CHECK, COMPLETED, CONFIRMED, HEADERS, MOSCOW, NEW, STATUSES, SheetsCRM,
+    APPLICATION_HEADERS, COMPLETED, CONFIRMED, HEADERS, MOSCOW, NEW, STATUSES, SheetsCRM,
 )
 
 
@@ -30,43 +30,6 @@ def tab():
 
 
 class SheetLifecycleTests(unittest.TestCase):
-    def test_invalid_archive_dates_are_reported_and_rows_preserved(self):
-        crm = SheetsCRM("test", "unused", "Заявки")
-        crm.worksheet = sheet = tab()
-        crm.spreadsheet = Mock()
-        rows = [sheet_row(10, bath="32.11.2026"), sheet_row(11)]
-        rows[1][1] = "15 ноября 2026"
-        sheet.get.side_effect = [rows, rows, [row[:3] for row in rows]]
-        invalid = []
-        self.assertEqual(crm.archive_completed_sheet_rows(now=NOW, invalid_dates=invalid),
-                         (0, {10: 2, 11: 3}))
-        self.assertEqual(invalid, [
-            {"inquiry_id": 10, "fields": ["bath_date"]},
-            {"inquiry_id": 11, "fields": ["created_at"]},
-        ])
-        crm.spreadsheet.batch_update.assert_not_called()
-
-    def test_status_cache_expires_filters_ids_and_retries_failed_refresh(self):
-        crm = SheetsCRM("test", "unused", "Заявки")
-        crm.status_sheet = sheet = Mock()
-        sheet.get.return_value = [[10, "", NEW], [11, "", CONFIRMED], [12, "", CHECK]]
-        with patch("garmonia_demo.storage.sheets_crm.time.monotonic") as clock:
-            clock.return_value = 100
-            self.assertEqual(crm.fetch_sheet_statuses([10]), {10: NEW})
-            self.assertEqual(crm.fetch_sheet_statuses([11, 12]), {11: CONFIRMED})
-            self.assertEqual(sheet.get.call_count, 1)
-            clock.return_value = 130
-            sheet.get.side_effect = TimeoutError
-            with self.assertRaises(TimeoutError):
-                crm.fetch_sheet_statuses([10])
-            sheet.get.side_effect = None
-            sheet.get.return_value = [[10, "", CONFIRMED]]
-            self.assertEqual(crm.fetch_sheet_statuses([10]), {10: CONFIRMED})
-            self.assertEqual(sheet.get.call_count, 3)
-            crm.invalidate_status_cache()
-            self.assertEqual(crm.fetch_sheet_statuses([10]), {10: CONFIRMED})
-            self.assertEqual(sheet.get.call_count, 4)
-
     def test_migrate_header_append_only_bot_columns_and_find_id_after_shift(self):
         crm = SheetsCRM("test", "unused", "Заявки")
         crm.spreadsheet = Mock()
@@ -86,7 +49,6 @@ class SheetLifecycleTests(unittest.TestCase):
                                                  table_range="A1:S1", insert_data_option="INSERT_ROWS")
         self.assertEqual(crm.update_sheet_status(42, COMPLETED), 4)
         sheet.update_cell.assert_called_once_with(4, 3, COMPLETED)
-        self.assertIsNone(crm._statuses)
 
     def test_archive_preserves_notes_and_future_visits_and_deletes_bottom_up(self):
         crm = SheetsCRM("test", "unused", "Заявки")
@@ -255,7 +217,7 @@ class SQLiteLifecycleTests(unittest.TestCase):
         crm.archive_completed_sheet_rows.return_value = (1, {inquiry: 2})
         result = run_maintenance_cycle(self.repo, crm, now=self.now, backup_dir=self.root / "backups")
         self.assertEqual(result["sheet_rows_archived"], 1)
-        crm.archive_completed_sheet_rows.assert_called_once_with(now=NOW, pending_ids={inquiry}, invalid_dates=[])
+        crm.archive_completed_sheet_rows.assert_called_once_with(now=NOW, pending_ids={inquiry})
         crm.scrub_archives.assert_called_once_with(now=NOW, excluded_ids={inquiry})
         with self.repo.connect() as db:
             indices = db.execute("SELECT remote_message_id FROM delivery_jobs WHERE id IN (?,?) ORDER BY id",
