@@ -1,6 +1,7 @@
 {
   "spreadsheet_id": "1e99EFAKIciqQD1KK9uILoUpxRWpfPCf1kvhu60_TUQU",
-  "status": "prepared_not_applied",
+  "status": "applied_with_recorded_adjustments_2026-11-14",
+  "application_record": "COMMERCIAL_TABLE_APPLIED.md; original proposal below is preserved for traceability, not a replay-ready final patch",
   "source_code_commit": "6bb4298",
   "source_sheet_read": "Previous conversation turn; re-read target cells and formulas before applying",
   "policy": "Keep prices and commercial groups. Webhook and mini-network remain offered adaptation work. SLA is a proposed service target; conversion lift is an unverified hypothesis. Do not change formulas or their selector labels without dependency checks.",
