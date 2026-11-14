@@ -136,7 +136,10 @@ class PreviewHandler(BaseHTTPRequestHandler):
                 raise ValueError("Некорректный запрос.")
             if self.path == "/api/widget-query":
                 day = date.fromisoformat(body.get("day") or "")
-                return self.json(booking.widget_query(chat, body.get("payload"), day))
+                edit = body.get("edit")
+                if edit is not None and (type(edit) is not int or edit < 1):
+                    raise ValueError("Некорректный номер заявки.")
+                return self.json(booking.widget_query(chat, body.get("payload"), day, edit))
             if self.path == "/api/message" and isinstance(body.get("text"), str):
                 content = body["text"].strip()
                 if not 0 < len(content) <= 500:
@@ -144,8 +147,7 @@ class PreviewHandler(BaseHTTPRequestHandler):
                 booking.chat_message(chat, content)
                 return self.json({"ok": 1})
             if self.path == "/api/callback" and isinstance(body.get("action"), str):
-                booking.callback(chat, body["action"])
-                return self.json({"ok": 1})
+                return self.json({"ok": 1, **(booking.callback(chat, body["action"]) or {})})
             return self.json({"error": "Действие не найдено."}, HTTPStatus.NOT_FOUND)
         except (ValueError, TypeError) as error:
             message = str(error) if type(error) is ValueError and str(error).endswith(".") else "Некорректный запрос."

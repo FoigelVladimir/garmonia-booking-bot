@@ -577,6 +577,7 @@ class Inquiries:
         if snapshot.get('simple_visit'):
             from garmonia_demo.application.simple_booking import summary
             text = summary(snapshot['simple_visit']) + f"\nИмя: {snapshot['client_name']}\nТелефон: {snapshot['client_phone']}"
+        text = self.contact_confirmation_text(snapshot, text)
         if snapshot.get("note"):
             text += f"\nПожелание: {snapshot['note']}"
         if previous:
@@ -609,6 +610,9 @@ class Inquiries:
             job_id = self.message(db, ctx, chat, text, prompt["quote_id"], {"inline_keyboard": buttons})
         db.execute("UPDATE inquiry_prompts SET token=?,kind='contact_confirm',job_id=?,data=? WHERE token=?",
                    (token, job_id, encode(data), prompt["token"]))
+
+    def contact_confirmation_text(self, snapshot, text):
+        return text
 
     def finalize_inquiry(self, db, ctx, prompt, *, username=None):
         """Finalize within Repository.write(): selection, replacement and outbox commit together."""
@@ -716,7 +720,7 @@ class Inquiries:
             job = queue(db, ctx[0], ctx[1], "appendSheetRow",
                         {"row": row_data, "replaces": replaces}, quote_id)
             db.execute("INSERT INTO inquiry_cards(inquiry_id,job_id) VALUES(?,?)", (inquiry_id, job))
-            self.message(db, ctx, chat, f"Заявка №{inquiry_id} сохранена. Передаём её администратору."
+            self.message(db, ctx, chat, self.submission_text(inquiry_id)
                          + ("\n" + snapshot["update_notice"] if snapshot.get("update_notice") else ""),
                          quote_id, my_requests_markup(self.active_count(db, chat, ctx[2]), reentry=True))
 
@@ -740,6 +744,9 @@ class Inquiries:
                     "chat_data": adapter.chat_data(state),
                 }, quote_id)
         return True
+
+    def submission_text(self, inquiry_id):
+        return f"Заявка №{inquiry_id} сохранена. Передаём её администратору."
 
     def sheet_row(self, inquiry_id, created_at, snapshot, username):
         return build_sheet_row(inquiry_id, created_at, snapshot, username,

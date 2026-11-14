@@ -54,6 +54,32 @@ def test_midnight_uses_selected_business_day(tmp_path):
     assert row["snapshot"]["end"].startswith("2026-11-20T02:00")
 
 
+def test_manage_request_edit_cancel_and_cutoff(tmp_path):
+    booking = Booking(tmp_path / "quotes.sqlite3", clock=THURSDAY.timestamp)
+    booking.callback(123, "my_requests")
+    assert booking.messages(123)[-1]["text"] == "У вас пока нет заявок."
+    book(booking, 123, Visit(offset=3))
+    with pytest.raises(ValueError, match="не найдена"):
+        booking.callback(456, "mylnya:open:1")
+    state = booking.callback(123, "mylnya:edit:1")["widget"]
+    assert state["edit"] == 1 and state["visit"][:7] == [0, 0, 3, 18, 3, 6, 0]
+    booking.widget_query(123, Visit(offset=4, hall=1).payload(), THURSDAY.date(), edit_id=1)
+    booking.chat_message(123, "Иван, +79991234567")
+    card = booking.messages(123)[-1]
+    assert "Мироновна" in card["text"] and "заменяет заявку №1" in card["text"]
+    booking.callback(123, card["reply_markup"]["inline_keyboard"][0][0]["callback_data"])
+    booking.callback(123, "mylnya:ask:2")
+    assert booking.messages(123)[-1]["text"] == "Отменить заявку №2?"
+    booking.callback(123, "mylnya:cancel:2")
+    while booking.worker.send_one():
+        pass
+    assert [row["status"] for row in booking.inquiries_table(123)] == ["cancelled", "superseded"]
+    assert booking.crm.rows[-1][2] == "Отменена клиентом"
+    book(booking, 123, Visit(offset=1))
+    with pytest.raises(ValueError, match="48 часов"):
+        booking.callback(123, "mylnya:cancel:3")
+
+
 def test_legacy_crm_settings_are_ignored(monkeypatch):
     monkeypatch.setenv("MYLNYA_GOOGLE_SHEETS_ID", "")
     monkeypatch.setenv("MYLNYA_GOOGLE_CREDENTIALS_FILE", "")
@@ -116,6 +142,9 @@ def test_browser_full_booking(tmp_path):
                 while server.booking.worker.send_one():
                     pass
                 assert len(server.booking.crm.rows) == 1
+                page.locator("#my-requests").click()
+                page.get_by_role("button", name="Открыть заявку №1").click()
+                expect(page.get_by_text("Сохранена в стенде", exact=False).last).to_be_visible()
                 browser.close()
         finally:
             server.shutdown()

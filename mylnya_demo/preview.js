@@ -2,7 +2,7 @@ const $ = (id) => document.getElementById(id);
 const frame = $("widget");
 const chat = $("chat");
 const messages = $("messages");
-let widget, cursor = 0, polling = false, rowsVisible = false;
+let widget, frameState, cursor = 0, polling = false, rowsVisible = false;
 
 async function api(path, body) {
   const response = await fetch("/api/" + path, body === undefined ? {} : {
@@ -26,6 +26,10 @@ function endOfChat() {
 }
 
 function embed(state) {
+  frameState = state;
+  $("editing").hidden = !state.edit;
+  $("editing").textContent = state.edit ? "Изменение заявки №" + state.edit +
+    ". Текущая заявка будет заменена после подтверждения нового расчёта." : "";
   const json = (value) => JSON.stringify(value).replaceAll("<", "\\u003c");
   const bridge = `<script>
 const parentOrigin = ${json(location.origin)};
@@ -77,7 +81,7 @@ window.addEventListener("message", async (event) => {
   $("payload-size").toggleAttribute("data-fail", bytes > 64);
   let answer;
   try {
-    answer = await api("widget-query", {payload: data.payload, day: widget.state.day});
+    answer = await api("widget-query", {payload: data.payload, day: frameState.day, edit: frameState.edit});
   } catch {
     answer = {error: "Стенд недоступен. Проверьте, что сервер запущен."};
   }
@@ -88,7 +92,7 @@ window.addEventListener("message", async (event) => {
 function addMessage(message) {
   node(messages, "p", message.text, "bubble");
   const keys = (message.reply_markup?.inline_keyboard ?? []).flat()
-    .filter(({callback_data}) => /:(confirm_contact|edit_contact)$/.test(callback_data ?? ""));
+    .filter(({callback_data}) => /^(my_requests$|mylnya:|new_calculation$)|:(confirm_contact|edit_contact)$/.test(callback_data ?? ""));
   if (!keys.length) return;
   const replies = node(messages, "div", "", "replies");
   for (const key of keys) {
@@ -97,16 +101,27 @@ function addMessage(message) {
       const choices = [...replies.children];
       choices.forEach((choice) => choice.disabled = true);
       try {
-        const result = await api("callback", {action: key.callback_data});
-        if (result.error) throw Error(result.error);
-        replies.remove();
-        await refreshMessages();
+        const isPrompt = /:(confirm_contact|edit_contact)$/.test(key.callback_data);
+        await runAction(key.callback_data);
+        if (isPrompt || /:cancel:|:ask:/.test(key.callback_data)) replies.remove();
+        else choices.forEach((choice) => choice.disabled = false);
         if (rowsVisible) await showRows();
       } catch (error) {
         $("feedback").textContent = error.message;
         choices.forEach((choice) => choice.disabled = false);
       }
     });
+  }
+}
+
+async function runAction(action) {
+  $("feedback").textContent = "";
+  const result = await api("callback", {action});
+  if (result.error) throw Error(result.error);
+  await refreshMessages();
+  if (result.widget) {
+    embed(result.widget);
+    frame.scrollIntoView({block:"nearest"});
   }
 }
 
@@ -148,7 +163,7 @@ $("compose").addEventListener("submit", async (event) => {
 });
 
 function scenario(name) {
-  const state = {...widget.state, visit: widget.state.visit.slice()};
+  const state = {...frameState, visit: frameState.visit.slice()};
   const base = Date.parse(state.day + "T00:00:00Z");
   const day = (new Date(base).getUTCDay() + 6) % 7;
   let offset = 1, hour = 14, duration = 3, birthday = 0;
@@ -201,6 +216,7 @@ async function start() {
   document.querySelectorAll("[data-case]").forEach(button =>
     button.addEventListener("click", () => scenario(button.dataset.case)));
   $("show-rows").addEventListener("click", () => showRows().catch(report));
+  $("my-requests").addEventListener("click", () => runAction("my_requests").catch(report));
   await refreshMessages();
   setInterval(() => refreshMessages().catch(report), 1200);
   setInterval(() => { if (rowsVisible) showRows().catch(report); }, 2500);

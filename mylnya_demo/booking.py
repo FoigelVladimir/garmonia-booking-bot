@@ -10,7 +10,9 @@ from types import SimpleNamespace
 from garmonia_demo.application.inquiries import Inquiries, parse_contact
 from garmonia_demo.delivery.worker import Worker
 from garmonia_demo.storage.repository import Repository, encode
-from garmonia_demo.storage.sheets_crm import MemoryCRM
+from garmonia_demo.storage.sheets_crm import CANCELLED_BY_CLIENT, MemoryCRM, parse_sheet_status
+from garmonia_demo.telegram.entry import NEW_CALCULATION
+from garmonia_demo.telegram.widget_adapter import queue
 
 from mylnya_demo.crm import MylnyaSheets, inquiry_row
 from mylnya_demo.pricing import (
@@ -19,11 +21,34 @@ from mylnya_demo.pricing import (
 
 CATALOG_VERSION = 1
 SESSION_SECONDS = 900
+CHANGE_NOTICE = "Изменить или отменить заявку в чате можно за 48 часов до визита или раньше."
+NAVIGATION = [[{"text": "Мои заявки", "callback_data": "my_requests"}],
+              [{"text": "Новый расчёт", "callback_data": "mylnya:new"}]]
 
 
 class MylnyaInquiries(Inquiries):
     def sheet_row(self, inquiry_id, created_at, snapshot, username):
         return inquiry_row(inquiry_id, created_at, snapshot)
+
+    def contact_confirmation_text(self, snapshot, text):
+        return Booking.summary(snapshot, detailed=True) + "\n\n" + text
+
+    def submission_text(self, inquiry_id):
+        if isinstance(self.crm, MemoryCRM):
+            return f"Заявка №{inquiry_id} сохранена в стенде. Статус можно посмотреть в разделе «Мои заявки»."
+        return f"Заявка №{inquiry_id} сохранена. Передаём её администратору. Статус доступен в разделе «Мои заявки»."
+
+    def replacement_candidate(self, db, chat, now, snapshot):
+        if edit := snapshot.get("edit_id"):
+            rows = self.active_rows(db, chat, now)
+            return next((row for row in rows if row["id"] == edit), None), False
+        return super().replacement_candidate(db, chat, now, snapshot)
+
+    @staticmethod
+    def replacement_notice(previous, eviction):
+        if eviction:
+            return Inquiries.replacement_notice(previous, eviction)
+        return f"🔄 Этот расчёт заменяет заявку №{previous['id']}."
 
 
 class Booking:
@@ -56,7 +81,7 @@ class Booking:
     def context(now):
         return (0, secrets.randbits(61), int(now.timestamp()))
 
-    def widget_query(self, chat, payload, base_day):
+    def widget_query(self, chat, payload, base_day, edit_id=None):
         now = self.now()
         if base_day != now.date():
             raise ValueError("В Омске наступил новый день. Обновите страницу и выберите дату.")
@@ -80,11 +105,17 @@ class Booking:
                             if visit.preparation & (1 << index)],
         }
         ctx = self.context(now)
+        if edit_id:
+            self.refresh_statuses(chat, ctx[2])
         with self.repository.write() as db:
+            if edit_id:
+                self.editable(db, chat, edit_id, ctx[2], snapshot["business_day"])
+                snapshot["edit_id"] = edit_id
             prior = self.current_prompt(db, chat, ctx[2])
             prior_data = json.loads(prior["data"]) if prior else {}
             if (prior_data.get("payload") == payload and
-                    prior_data["snapshot"]["start"] == start.isoformat()):
+                    prior_data["snapshot"]["start"] == start.isoformat() and
+                    prior_data["snapshot"].get("edit_id") == edit_id):
                 return {"ok": 1, "total": amount["total"]}
             db.execute("UPDATE inquiry_prompts SET expires_at=? WHERE chat_id=? AND result_id IS NULL",
                        (ctx[2], chat))
@@ -109,14 +140,22 @@ class Booking:
         return {"ok": 1, "total": amount["total"]}
 
     @staticmethod
-    def summary(snapshot):
+    def summary(snapshot, *, detailed=False):
         start = datetime.fromisoformat(snapshot["start"])
         end = datetime.fromisoformat(snapshot["end"])
         total = f"{snapshot['total']:,}".replace(",", " ")
         advance = f"{ADVANCE:,}".replace(",", " ")
-        return (f"{snapshot['hall']} — {snapshot['format']}\n"
-                f"{start:%d.%m.%Y}, {start:%H:%M}–{end:%H:%M}, гостей: {snapshot['guests']}\n"
-                f"Итого {total} ₽, предоплата {advance} ₽")
+        lines = [f"{snapshot['hall']} — {snapshot['format']}",
+                 f"{start:%d.%m.%Y}, {start:%H:%M}–{end:%H:%M}, гостей: {snapshot['guests']}"]
+        if detailed:
+            lines.extend(f"{name} × {quantity} — {cost} ₽" for name, quantity, cost in snapshot["extras"])
+            lines.extend(snapshot["preparation"])
+            if snapshot["free"]:
+                lines.append(f"Часы в подарок: {snapshot.get('gift_hours', 1)}")
+            if snapshot["birthday"]:
+                lines.append(f"Скидка ко дню рождения: {snapshot['birthday']} ₽")
+        lines.append(f"Итого {total} ₽, предоплата {advance} ₽")
+        return "\n".join(lines)
 
     @staticmethod
     def current_prompt(db, chat, now):
@@ -135,15 +174,23 @@ class Booking:
             self.inquiries.apply_sheet_statuses(db, rows, now, statuses)
 
     def chat_message(self, chat, text):
+        if text.casefold() in ("/my", "мои заявки"):
+            self.callback(chat, "my_requests")
+            return
         ctx = self.context(self.now())
         contact = parse_contact(text)
         if contact:
             self.refresh_statuses(chat, ctx[2])
         with self.repository.write() as db:
             prompt = self.current_prompt(db, chat, ctx[2])
-            if not prompt or prompt["kind"] != "mylnya_contact":
+            if not prompt:
                 self.inquiries.message(db, ctx, chat,
-                                       "Сначала отправьте расчёт из карточки или подтвердите контакты.")
+                                       "Чтобы оставить заявку, отправьте расчёт из карточки.",
+                                       markup={"inline_keyboard": NAVIGATION})
+            elif prompt["kind"] == "contact_confirm":
+                self.inquiries.message(db, ctx, chat,
+                                       "Нажмите «Да, отправить заявку» под карточкой. "
+                                       "Чтобы исправить данные, выберите «Изменить имя/телефон».")
             elif not contact:
                 self.inquiries.message(db, ctx, chat, "Напишите имя и телефон, например: Иван, +79991234567.",
                                        prompt["quote_id"])
@@ -155,6 +202,10 @@ class Booking:
             self.release_chat(db, ctx)
 
     def callback(self, chat, action):
+        if action == NEW_CALCULATION:
+            action = "mylnya:new"
+        if action == "my_requests" or action.startswith("mylnya:"):
+            return self.manage(chat, action)
         ctx = self.context(self.now())
         if action.endswith(":confirm_contact"):
             self.refresh_statuses(chat, ctx[2])
@@ -174,8 +225,95 @@ class Booking:
                 self.inquiries.message(db, ctx, chat, "Время визита прошло. Обновите расчёт и отправьте его снова.")
                 db.execute("UPDATE inquiry_prompts SET expires_at=? WHERE token=?", (ctx[2], prompt["token"]))
             else:
+                snapshot = data["snapshot"]
+                if edit := snapshot.get("edit_id"):
+                    self.editable(db, chat, edit, ctx[2], snapshot["business_day"])
                 self.inquiries.finalize_inquiry(db, ctx, prompt)
             self.release_chat(db, ctx)
+        return {}
+
+    def editable(self, db, chat, inquiry_id, now, business_day=None):
+        rows = self.inquiries.active_rows(db, chat, now)
+        row = next((item for item in rows if item["id"] == inquiry_id), None)
+        if row is None:
+            raise ValueError("Заявку уже нельзя изменить в чате. Если нужно, свяжитесь с администратором.")
+        snapshot = json.loads(row["snapshot"])
+        if datetime.fromisoformat(snapshot["start"]).timestamp() - now < 48 * 3600:
+            raise ValueError(CHANGE_NOTICE)
+        if business_day and any(item["id"] != inquiry_id and item["visit_date_key"] == business_day for item in rows):
+            raise ValueError("На эту дату уже есть другая заявка. Выберите другую дату.")
+        return row
+
+    def manage(self, chat, action):
+        ctx = self.context(self.now())
+        if action == "mylnya:new":
+            return {"widget": self.initial()}
+        self.refresh_statuses(chat, ctx[2])
+        with self.repository.write() as db:
+            recent = self.read_inquiries(db, chat)
+            if action == "my_requests":
+                rows = recent[:5]
+                text = "У вас пока нет заявок."
+                buttons = NAVIGATION[1:]
+                if rows:
+                    text = "Последние заявки\n\n" + "\n\n".join(self.status_card(row) for row in rows)
+                    buttons = [[{"text": f"Открыть заявку №{row['id']}", "callback_data": f"mylnya:open:{row['id']}"}]
+                               for row in rows] + NAVIGATION[1:]
+            else:
+                _, command, ident = action.split(":")
+                inquiry_id = int(ident)
+                selected = next((row for row in recent if row["id"] == inquiry_id), None)
+                if not selected:
+                    raise ValueError("Заявка не найдена. Откройте «Мои заявки».")
+                buttons = NAVIGATION
+                if command == "open":
+                    text = self.status_card(selected)
+                    try:
+                        self.editable(db, chat, inquiry_id, ctx[2])
+                    except ValueError:
+                        text += "\n\nПо вопросам записи свяжитесь с комплексом: +7 983 627 45 99."
+                    else:
+                        buttons = [[{"text": "Изменить визит", "callback_data": f"mylnya:edit:{inquiry_id}"},
+                                    {"text": "Отменить заявку", "callback_data": f"mylnya:ask:{inquiry_id}"}],
+                                   *NAVIGATION]
+                elif command == "edit":
+                    row = self.editable(db, chat, inquiry_id, ctx[2])
+                    payload = db.execute("SELECT selection FROM quote_revisions WHERE quote_id=? AND revision=?",
+                                         (row["quote_id"], row["quote_revision"])).fetchone()[0]
+                    visit = [int(value) for value in json.loads(payload).split("|")[1:]]
+                    initial = self.initial()
+                    offset = (datetime.fromisoformat(row["visit_date_key"]).date() - self.now().date()).days
+                    if not 0 <= offset <= HORIZON:
+                        raise ValueError("Эта дата вне календаря виджета. Свяжитесь с администратором.")
+                    visit[2] = offset
+                    return {"widget": {**initial, "visit": visit, "edit": inquiry_id}}
+                elif command == "ask":
+                    self.editable(db, chat, inquiry_id, ctx[2])
+                    text = f"Отменить заявку №{inquiry_id}?"
+                    buttons = [[{"text": "Да, отменить", "callback_data": f"mylnya:cancel:{inquiry_id}"},
+                                {"text": "Оставить заявку", "callback_data": f"mylnya:open:{inquiry_id}"}]]
+                elif command == "cancel":
+                    row = self.editable(db, chat, inquiry_id, ctx[2])
+                    self.inquiries.transition(db, ctx, row, chat, "cancelled")
+                    queue(db, *ctx[:2], "updateSheetStatus", {"inquiry_id": inquiry_id,
+                          "status": CANCELLED_BY_CLIENT}, row["quote_id"])
+                    text = f"Заявка №{inquiry_id} отменена."
+                else:
+                    raise ValueError("Действие не найдено.")
+            self.inquiries.message(db, ctx, chat, text, markup={"inline_keyboard": buttons})
+            self.release_chat(db, ctx)
+        return {}
+
+    def status_card(self, row):
+        status = parse_sheet_status(row["sheet_status"])
+        labels = {"confirmed": "Бронь подтверждена", "completed": "Визит состоялся", "in_review": "В работе",
+                  "no_answer": "Администратор не дозвонился", "declined": "Заявка отклонена",
+                  "cancelled": "Заявка отменена", "no_show": "Визит не состоялся", "superseded": "Заявка заменена"}
+        local = isinstance(self.crm, MemoryCRM)
+        default = ("Сохранена в стенде" if local else "У администратора, ожидает подтверждения"
+                   ) if row["delivery"] == "sent" else "В очереди на доставку"
+        label = labels.get(row["status"], labels.get(status, default))
+        return f"Заявка №{row['id']}\n{self.summary(row['snapshot'])}\n{label}"
 
     @staticmethod
     def release_chat(db, ctx):
@@ -190,11 +328,16 @@ class Booking:
 
     def inquiries_table(self, chat):
         with self.repository.connect() as db:
-            rows = db.execute(
-                "SELECT i.id,i.snapshot,i.status,i.sheet_status,j.status AS delivery FROM inquiries i "
-                "JOIN quotes q ON q.id=i.quote_id JOIN inquiry_cards c ON c.inquiry_id=i.id "
-                "JOIN delivery_jobs j ON j.id=c.job_id WHERE q.owner_id=? ORDER BY i.id DESC LIMIT 50", (chat,),
-            ).fetchall()
+            return self.read_inquiries(db, chat)
+
+    @staticmethod
+    def read_inquiries(db, chat):
+        rows = db.execute(
+            "SELECT i.id,i.snapshot,i.status,i.sheet_status,j.status AS delivery FROM inquiries i "
+            "JOIN quotes q ON q.id=i.quote_id JOIN inquiry_cards c ON c.inquiry_id=i.id "
+            "JOIN delivery_jobs j ON j.id=c.job_id WHERE q.owner_id=? AND q.chat_id=? ORDER BY i.id DESC LIMIT 50",
+            (chat, chat),
+        ).fetchall()
         return [{**dict(row), "snapshot": json.loads(row["snapshot"])} for row in rows]
 
     def maintenance(self):
