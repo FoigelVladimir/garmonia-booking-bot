@@ -6,6 +6,8 @@ import pytest
 from playwright.sync_api import expect, sync_playwright
 
 from mylnya_demo.booking import Booking
+from mylnya_demo.bot import TelegramBooking
+from garmonia_demo.telegram.transport import TelegramError
 from mylnya_demo.crm import MylnyaSheets
 from mylnya_demo.preview_server import PreviewServer, configured_crm
 from mylnya_demo.pricing import ZONE, Visit
@@ -88,6 +90,42 @@ def test_legacy_crm_settings_are_ignored(monkeypatch):
     assert configured_crm() is None
 
 
+def test_telegram_widget_and_simple_use_same_booking_flow(tmp_path):
+    calls = []
+
+    def call(method, payload):
+        calls.append((method, payload))
+        if method == "sendWidget":
+            return {"message_id": 42}
+
+    booking = Booking(tmp_path / "telegram.sqlite3", clock=THURSDAY.timestamp)
+    telegram = TelegramBooking(call, booking)
+    chat = {"id": 123, "type": "private"}
+    telegram.process({"message": {"chat": chat, "text": "/start"}})
+    assert calls[-1][0] == "sendWidget"
+    assert len(calls[-1][1]["chat_data"].encode()) <= 1024
+    telegram.process({"widget_query": {"id": "w", "chat": chat, "from": {"id": 123}, "message_id": 42,
+                                       "data": Visit(hall=2, offset=1).payload()}})
+    assert calls[-1][0] == "answerWidgetQuery" and '"ok":1' in calls[-1][1]["data"]
+    assert "Любая свободная" in booking.messages(123)[-1]["text"]
+    telegram.process({"message": {"chat": chat, "text": "/simple 2026-11-21 18 3 6 любая баня"}})
+    assert "21.11.2026" in booking.messages(123)[-1]["text"]
+    telegram.process({"message": {"chat": chat, "text": "Иван, +79991234567"}})
+    action = booking.messages(123)[-1]["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+    telegram.process({"callback_query": {"id": "b", "message": {"chat": chat},
+                                         "from": {"id": 123}, "data": action}})
+    assert booking.inquiries_table(123)[0]["snapshot"]["hall_id"] == "any"
+
+    def unavailable(method, payload):
+        if method == "sendWidget":
+            raise TelegramError("sendWidget: unavailable", definite=True)
+        call(method, payload)
+
+    telegram.call = unavailable
+    telegram.process({"message": {"chat": chat, "text": "/start"}})
+    assert calls[-1][0] == "sendMessage" and "/simple" in calls[-1][1]["text"]
+
+
 def test_browser_full_booking(tmp_path):
     with PreviewServer(0, Booking(tmp_path / "preview.sqlite3", clock=THURSDAY.timestamp)) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -105,16 +143,22 @@ def test_browser_full_booking(tmp_path):
                 expect(frame.get_by_text("за 48 часов", exact=False)).to_be_visible()
                 frame.get_by_role("button", name="Назад").click()
                 frame.get_by_role("button", name="Выбрать 5 ч").click()
-                expect(frame.get_by_text("Учтён 1 час в подарок")).to_be_visible()
+                expect(frame.get_by_text("Учтены часы в подарок: 1")).to_be_visible()
                 page.get_by_role("button", name="Пятница 14:00–17:00").click()
                 frame.get_by_role("button", name="Выбрать 5 ч").click()
                 frame.get_by_role("button", name="Выбрать 10 ч").click()
-                expect(frame.get_by_text("Учтены 2 часа в подарок")).to_be_visible()
+                expect(frame.get_by_text("Учтены часы в подарок: 2")).to_be_visible()
                 frame.get_by_role("button", name="03 Расчёт").click()
-                expect(frame.get_by_text("Акция 8+2")).to_be_visible()
-                expect(frame.get_by_text("28 500 ₽", exact=True)).to_be_visible()
+                expect(frame.get_by_text("Акция 8+2", exact=False)).to_be_visible()
+                expect(frame.get_by_text("27 500 ₽", exact=True)).to_be_visible()
                 page.get_by_role("button", name="Дневной 14:00–17:00").click()
                 expect(frame.get_by_text("6 000 ₽", exact=True)).to_be_visible()
+                frame.get_by_role("button", name="Любая свободная").click()
+                expect(frame.get_by_text("Зал уточнит администратор")).to_be_visible()
+                expect(frame.locator(".line button")).to_have_count(16)
+                frame.get_by_role("button", name="13:00", exact=True).click()
+                expect(frame.get_by_text("4 500 ₽", exact=True)).to_be_visible()
+                frame.get_by_role("button", name="14:00", exact=True).click()
                 expect(frame.get_by_text("Пятый час бесплатно", exact=False)).to_be_visible()
                 expect(frame.get_by_text("Дневной тариф с акцией не суммируется")).to_be_visible()
                 expect(frame.get_by_role("button", name="Выбрать 5 ч")).to_have_count(0)
@@ -128,7 +172,7 @@ def test_browser_full_booking(tmp_path):
                 bounds = page.locator("#widget").bounding_box()
                 assert bounds["width"] == 375
                 assert bounds["height"] <= 600
-                frame.get_by_role("button", name="Сохранить и отправить").click()
+                frame.get_by_role("button", name="Сохранить и отправить заявку").click()
                 expect(page.locator("#payload")).to_contain_text("m1|")
                 assert len(page.locator("#payload").inner_text().encode()) <= 64
                 expect(page.get_by_text("Напишите имя и номер телефона", exact=False)).to_be_visible()

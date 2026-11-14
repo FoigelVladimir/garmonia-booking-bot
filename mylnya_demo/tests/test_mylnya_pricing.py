@@ -22,7 +22,7 @@ SATURDAY = date(2026, 11, 21)
     (THURSDAY, Visit(hour=18, duration=2), (3500, 3500), 7000),
     (FRIDAY, Visit(hour=14), (3000, 3500, 3500), 10000),
     (FRIDAY, Visit(hour=14, mode=1), (2300, 2800, 2800), 7900),
-    (FRIDAY, Visit(hour=14, duration=5), (3000, 3500, 3500, 3500, 3500), 14000),
+    (FRIDAY, Visit(hour=14, duration=5), (3000, 3500, 3500, 3500, 3500), 13500),
     (SATURDAY, Visit(hour=17, duration=5, birthday=1), (3500,) * 5, 12600),
     (THURSDAY, Visit(hour=11, duration=5, birthday=1), (1500,) * 5, 7500),
     (SATURDAY, Visit(hour=14, duration=12), (3500,) * 12, 35000),

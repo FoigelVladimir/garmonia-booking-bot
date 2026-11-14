@@ -8,12 +8,37 @@ from pathlib import Path
 
 from minify_html import minify
 
-from garmonia_demo.build_widget import compact
+from garmonia_demo.build_widget import compact, pack_widget_copy
 from mylnya_demo.pricing import (
     ADVANCE, BIRTHDAY_MIN_HOURS, DAYTIME_RATE, GIFT_THRESHOLDS, HALLS, ITEMS, MODES, PREPARATIONS, RATES,
 )
 
 HERE = Path(__file__).resolve().parent
+WIDGET_COPY = [
+    "Мыльня-Купальня", "Правила бани", "Назад", "Визит", "Дополнения", "Расчёт",
+    "🔥 Дровяная парная", "🌊 Бассейн +30°", "🍖 Мангал", "Зал уточнит администратор",
+    "Пар и веники", "Мангал", "Текстиль", "Лёгкий пар", "Мягкий жар", "Плотный пар", "Крупный лист",
+    "Подготовим к приезду", "🌿 Травяной чай включён", "Ваши подарки и экономия",
+    "Комплекс открыт ежедневно с 10:00 до 02:00 по Омску.",
+    "До 15 взрослых. Дети младше 10 лет посещают бесплатно.",
+    "Отмена возможна за 48 часов до визита или раньше.",
+    "Скидка ко дню рождения действует при бронировании от 3 часов. При продлении скидка не действует.",
+    "Скидка 15% для гостей с инвалидностью. Условия уточнит администратор.",
+    "Дневной тариф с акцией не суммируется", "До 6 гостей в дневном окне — 1 500 ₽/ч",
+    "Продолжите запись в чате.", "Запрос не отправлен. Попробуйте ещё раз.",
+    "Сохранить и отправить заявку",
+]
+
+
+def widget_copy():
+    return pack_widget_copy(WIDGET_COPY)
+
+
+def widget_state(state):
+    data = {**state, "copy": widget_copy()}
+    if len(compact(data).encode()) > 1024:
+        raise ValueError("Widget chat_data exceeds 1024 bytes")
+    return data
 
 
 def public_data():

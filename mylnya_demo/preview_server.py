@@ -15,7 +15,7 @@ from pathlib import Path
 from garmonia_demo.storage.repository import encode
 
 from mylnya_demo.booking import Booking
-from mylnya_demo.build_widget import build, public_data
+from mylnya_demo.build_widget import build, public_data, widget_state
 from mylnya_demo.crm import MylnyaSheets
 
 HERE = Path(__file__).resolve().parent
@@ -24,7 +24,7 @@ COOKIE = "mylnya_preview"
 STATIC = {"/": ("preview.html", "text/html"), "/preview.js": ("preview.js", "text/javascript")}
 
 
-def configured_crm():
+def local_settings():
     path = HERE / ".env"
     config = {}
     if path.is_file():
@@ -32,7 +32,11 @@ def configured_crm():
             key, sep, value = line.partition("=")
             if sep and key.strip().startswith("MYLNYA_"):
                 config[key.strip()] = value.strip().strip("'\"")
-    settings = {**config, **os.environ}
+    return {**config, **os.environ}
+
+
+def configured_crm():
+    settings = local_settings()
     sheet = settings.get("MYLNYA_GOOGLE_SHEETS_ID")
     key = settings.get("MYLNYA_GOOGLE_CREDENTIALS_FILE")
     if not sheet and not key:
@@ -112,7 +116,8 @@ class PreviewHandler(BaseHTTPRequestHandler):
             return self.json({"error": "Обновите страницу стенда."}, HTTPStatus.UNAUTHORIZED)
         booking = self.server.booking
         if self.path == "/api/widget":
-            return self.json({"html": self.server.widget, "sizes": self.server.sizes, "state": booking.initial(),
+            return self.json({"html": self.server.widget, "sizes": self.server.sizes,
+                              "state": widget_state(booking.initial()),
                               "public": self.server.public_data, "sheets": isinstance(booking.crm, MylnyaSheets)})
         if self.path.startswith("/api/messages?after="):
             cursor = self.path.partition("=")[2]
@@ -147,7 +152,10 @@ class PreviewHandler(BaseHTTPRequestHandler):
                 booking.chat_message(chat, content)
                 return self.json({"ok": 1})
             if self.path == "/api/callback" and isinstance(body.get("action"), str):
-                return self.json({"ok": 1, **(booking.callback(chat, body["action"]) or {})})
+                result = booking.callback(chat, body["action"]) or {}
+                if "widget" in result:
+                    result["widget"] = widget_state(result["widget"])
+                return self.json({"ok": 1, **result})
             return self.json({"error": "Действие не найдено."}, HTTPStatus.NOT_FOUND)
         except (ValueError, TypeError) as error:
             message = str(error) if type(error) is ValueError and str(error).endswith(".") else "Некорректный запрос."
@@ -158,9 +166,13 @@ def main():
     parser = argparse.ArgumentParser(description="Браузерный стенд «Мыльня-Купальня»")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--db", type=Path, default=HERE / "var" / "preview.sqlite3")
+    parser.add_argument("--sheets", action="store_true", help="Подключить Google Sheets вместо локальной CRM")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    booking = Booking(args.db, configured_crm())
+    crm = configured_crm() if args.sheets else None
+    if args.sheets and crm is None:
+        parser.error("Настройте Google Sheets в mylnya_demo/.env.")
+    booking = Booking(args.db, crm)
     with PreviewServer(args.port, booking) as server:
         stop = threading.Event()
         worker = threading.Thread(target=server.run_worker, args=(stop,), daemon=True)

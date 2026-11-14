@@ -21,8 +21,9 @@ def local_settings():
     return {**{key.strip(): value.strip().strip("'\"") for key, value in values.items()}, **os.environ}
 
 
-def telegram_client():
-    token = local_settings().get("BOT_TOKEN", "")
+def telegram_client(token=None):
+    if token is None:
+        token = local_settings().get("BOT_TOKEN", "")
     if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token):
         raise TelegramError("Invalid BOT_TOKEN")
 

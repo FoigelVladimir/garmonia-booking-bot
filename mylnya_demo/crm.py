@@ -16,7 +16,7 @@ HEADERS = [
 STAMP = "%d.%m.%Y в %H:%M"
 
 
-def inquiry_row(inquiry_id, created_at, snapshot):
+def inquiry_row(inquiry_id, created_at, snapshot, *, source):
     start = datetime.fromisoformat(snapshot["start"]).astimezone(ZONE)
     end = datetime.fromisoformat(snapshot["end"]).astimezone(ZONE)
     extras = ", ".join(f"{name} × {quantity} ({cost} ₽)" for name, quantity, cost in snapshot["extras"])
@@ -24,7 +24,7 @@ def inquiry_row(inquiry_id, created_at, snapshot):
                           ((("8+2" if snapshot.get("gift_hours") == 2 else "4+1"), "free"),
                            ("День рождения", "birthday")) if snapshot[key])
     return [inquiry_id, datetime.fromtimestamp(created_at, ZONE).strftime(STAMP), NEW,
-            safe_text(snapshot["client_name"]), "'" + snapshot["client_phone"], "Браузерный стенд",
+            safe_text(snapshot["client_name"]), "'" + snapshot["client_phone"], source,
             f"{snapshot['hall']} / {snapshot['format']}", start.strftime(STAMP),
             snapshot["hours"], snapshot["guests"], extras, ", ".join(snapshot["preparation"]),
             end.strftime(STAMP), snapshot["hall"], discounts,

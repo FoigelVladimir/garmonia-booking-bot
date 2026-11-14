@@ -5,8 +5,8 @@ from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 ZONE = ZoneInfo("Asia/Omsk")
-HALLS = ("Никитична", "Мироновна")
-HALL_IDS = ("nikitichna", "mironovna")
+HALLS = ("Никитична", "Мироновна", "Любая свободная")
+HALL_IDS = ("nikitichna", "mironovna", "any")
 MODES = ("Баня с парной", "Беседка Комфорт")
 MODE_IDS = ("banya", "besedka")
 ADVANCE = 1500
@@ -47,7 +47,7 @@ class Visit:
 
     def __post_init__(self):
         fields = (self.hall, self.mode, self.offset, self.hour, self.duration, self.guests, self.birthday)
-        limits = ((0, 1), (0, 1), (0, HORIZON), (10, 24), (2, 12), (1, 15), (0, 1))
+        limits = ((0, len(HALLS) - 1), (0, 1), (0, HORIZON), (10, 24), (2, 12), (1, 15), (0, 1))
         if any(type(value) is not int or not low <= value <= high
                for value, (low, high) in zip(fields, limits, strict=True)):
             raise ValueError("Проверьте зал, формат, дату, время и число гостей.")
@@ -97,7 +97,7 @@ def price(visit, base_day):
     )
     rent = sum(rates)
     gift_hours = 0 if daily else sum(visit.duration >= threshold for threshold in GIFT_THRESHOLDS)
-    free = gift_hours * min(rates)
+    free = sum(rates[threshold - 1] for threshold in GIFT_THRESHOLDS[:gift_hours])
     birthday = (rent - free) // 10 if visit.birthday and not daily and visit.duration >= BIRTHDAY_MIN_HOURS else 0
     extras = [quantity * item[1] for quantity, item in zip(visit.quantities, ITEMS, strict=True)]
     total = rent - free - birthday + sum(extras)

@@ -27,8 +27,10 @@ NAVIGATION = [[{"text": "Мои заявки", "callback_data": "my_requests"}],
 
 
 class MylnyaInquiries(Inquiries):
+    source_label = "Браузерный стенд"
+
     def sheet_row(self, inquiry_id, created_at, snapshot, username):
-        return inquiry_row(inquiry_id, created_at, snapshot)
+        return inquiry_row(inquiry_id, created_at, snapshot, source=self.source_label)
 
     def contact_confirmation_text(self, snapshot, text):
         return Booking.summary(snapshot, detailed=True) + "\n\n" + text
@@ -52,14 +54,16 @@ class MylnyaInquiries(Inquiries):
 
 
 class Booking:
-    def __init__(self, db_path, crm=None, clock=time.time):
+    def __init__(self, db_path, crm=None, clock=time.time, *, transport=None):
         path = Path(db_path)
         path.parent.mkdir(parents=True, exist_ok=True)
         self.repository = Repository(path)
         self.crm = crm if crm is not None else MemoryCRM()
         self.clock = clock
         self.inquiries = MylnyaInquiries(SimpleNamespace(timezone=ZONE), crm=self.crm)
-        self.worker = Worker(self.repository, preview_send, clock, crm=self.crm, telegram_admin=False,
+        if transport:
+            self.inquiries.source_label = "Telegram"
+        self.worker = Worker(self.repository, transport or preview_send, clock, crm=self.crm, telegram_admin=False,
                              local_preview=isinstance(self.crm, MemoryCRM))
         with self.repository.write() as db:
             db.execute("INSERT OR IGNORE INTO catalog_versions VALUES(?,?,?)",
