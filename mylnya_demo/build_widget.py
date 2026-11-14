@@ -9,13 +9,16 @@ from pathlib import Path
 from minify_html import minify
 
 from garmonia_demo.build_widget import compact
-from mylnya_demo.pricing import ADVANCE, DAYTIME_RATE, HALLS, ITEMS, MODES, PREPARATIONS, RATES
+from mylnya_demo.pricing import (
+    ADVANCE, BIRTHDAY_MIN_HOURS, DAYTIME_RATE, GIFT_THRESHOLDS, HALLS, ITEMS, MODES, PREPARATIONS, RATES,
+)
 
 HERE = Path(__file__).resolve().parent
 
 
 def public_data():
-    data = compact([HALLS, MODES, ITEMS, PREPARATIONS, RATES, DAYTIME_RATE, ADVANCE])
+    data = compact([HALLS, MODES, ITEMS, PREPARATIONS, RATES, DAYTIME_RATE, ADVANCE,
+                    GIFT_THRESHOLDS, BIRTHDAY_MIN_HOURS])
     if len(data.encode()) > 1024:
         raise ValueError("Widget public_data exceeds 1024 bytes")
     return data

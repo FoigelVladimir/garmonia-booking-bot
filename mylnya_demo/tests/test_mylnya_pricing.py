@@ -33,6 +33,19 @@ def test_rates(day, visit, rates, total):
     assert (cost["rates"], cost["total"]) == (rates, total)
 
 
+@pytest.mark.parametrize(("duration", "gift_hours", "total"), [
+    (4, 0, 14000), (5, 1, 14000), (8, 1, 24500), (9, 1, 28000), (10, 2, 28000),
+])
+def test_gift_hours_are_part_of_the_selected_duration(duration, gift_hours, total):
+    cost = price(Visit(hour=14, duration=duration), SATURDAY)
+    assert (cost["gift_hours"], cost["total"]) == (gift_hours, total)
+
+
+def test_birthday_discount_requires_three_hours():
+    assert price(Visit(hour=18, duration=2, birthday=1), SATURDAY)["birthday"] == 0
+    assert price(Visit(hour=18, duration=3, birthday=1), SATURDAY)["birthday"] == 1050
+
+
 def test_halls_use_the_same_rates_and_discount_excludes_extras():
     quantities = (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0)
     first = price(Visit(duration=5, birthday=1, quantities=quantities, preparation=3), SATURDAY)

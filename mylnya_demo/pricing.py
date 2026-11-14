@@ -29,6 +29,8 @@ ITEMS = (
 PREPARATIONS = ("Запарить веники к приезду", "Разжечь угли к приезду")
 RATES = ((3000, 3500), (2300, 2800))
 DAYTIME_RATE = 1500
+GIFT_THRESHOLDS = (5, 10)
+BIRTHDAY_MIN_HOURS = 3
 
 
 @dataclass(frozen=True)
@@ -94,9 +96,10 @@ def price(visit, base_day):
         for hour in hours
     )
     rent = sum(rates)
-    free = 0 if daily else visit.duration // 5 * min(rates)
-    birthday = (rent - free) // 10 if visit.birthday and not daily else 0
+    gift_hours = 0 if daily else sum(visit.duration >= threshold for threshold in GIFT_THRESHOLDS)
+    free = gift_hours * min(rates)
+    birthday = (rent - free) // 10 if visit.birthday and not daily and visit.duration >= BIRTHDAY_MIN_HOURS else 0
     extras = [quantity * item[1] for quantity, item in zip(visit.quantities, ITEMS, strict=True)]
     total = rent - free - birthday + sum(extras)
-    return {"rates": rates, "rent": rent, "daily": daily, "free": free, "birthday": birthday,
+    return {"rates": rates, "rent": rent, "daily": daily, "free": free, "gift_hours": gift_hours, "birthday": birthday,
             "extras": extras, "total": total, "per_guest": (total * 2 + visit.guests) // (2 * visit.guests)}

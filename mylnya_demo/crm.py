@@ -21,7 +21,8 @@ def inquiry_row(inquiry_id, created_at, snapshot):
     end = datetime.fromisoformat(snapshot["end"]).astimezone(ZONE)
     extras = ", ".join(f"{name} × {quantity} ({cost} ₽)" for name, quantity, cost in snapshot["extras"])
     discounts = ", ".join(f"{label}: −{snapshot[key]} ₽" for label, key in
-                          (("4+1", "free"), ("День рождения", "birthday")) if snapshot[key])
+                          ((("8+2" if snapshot.get("gift_hours") == 2 else "4+1"), "free"),
+                           ("День рождения", "birthday")) if snapshot[key])
     return [inquiry_id, datetime.fromtimestamp(created_at, ZONE).strftime(STAMP), NEW,
             safe_text(snapshot["client_name"]), "'" + snapshot["client_phone"], "Браузерный стенд",
             f"{snapshot['hall']} / {snapshot['format']}", start.strftime(STAMP),

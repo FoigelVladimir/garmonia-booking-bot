@@ -73,7 +73,7 @@ class Booking:
             "hall": HALLS[visit.hall], "format": MODES[visit.mode], "hours": visit.duration,
             "guests": visit.guests, "price": {"tot": amount["total"] * 100, "reasons": []},
             "total": amount["total"], "advance": ADVANCE, "rent": amount["rent"],
-            "birthday": amount["birthday"], "free": amount["free"],
+            "birthday": amount["birthday"], "free": amount["free"], "gift_hours": amount["gift_hours"],
             "extras": [[item[0], quantity, cost] for item, quantity, cost in
                        zip(ITEMS, visit.quantities, amount["extras"], strict=True) if quantity],
             "preparation": [label for index, label in enumerate(PREPARATIONS)
