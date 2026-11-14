@@ -405,6 +405,10 @@ def build_sheet_row(inquiry_id, created_at, snapshot, username=None, *, bath_adv
 
 
 class SheetsCRM:
+    headers = HEADERS
+    timezone = MOSCOW
+    archive_year = staticmethod(archive_year)
+
     def __init__(self, spreadsheet_id, credentials_file, worksheet_name):
         self.spreadsheet_id = spreadsheet_id
         self.credentials_file = credentials_file
@@ -445,10 +449,10 @@ class SheetsCRM:
                          cols=max(sheet.col_count, 20))
         header = sheet.row_values(1)[:20]
         if not any(header):
-            sheet.update(values=[HEADERS], range_name="A1:T1", value_input_option="RAW")
-        elif header[:19] == APPLICATION_HEADERS and not any(header[19:]):
-            sheet.update(values=[[HEADERS[-1]]], range_name="T1", value_input_option="RAW")
-        elif header != HEADERS:
+            sheet.update(values=[self.headers], range_name="A1:T1", value_input_option="RAW")
+        elif header[:19] == self.headers[:19] and not any(header[19:]):
+            sheet.update(values=[[self.headers[-1]]], range_name="T1", value_input_option="RAW")
+        elif header != self.headers:
             raise ValueError("Заголовки таблицы отличаются от ожидаемых")
         sheet.freeze(rows=1)
         sheet.format("A1:T1", {"textFormat": {"bold": True},
@@ -646,7 +650,7 @@ class SheetsCRM:
     def archive_completed_sheet_rows(self, retention_days=35, *, now=None, pending_ids=(), fallback_rows=None, unparseable_rows=None):
         if retention_days < 1:
             raise ValueError("Срок архивации должен быть положительным")
-        cutoff = (now or datetime.now(MOSCOW)).astimezone(MOSCOW) - timedelta(days=retention_days)
+        cutoff = (now or datetime.now(self.timezone)).astimezone(self.timezone) - timedelta(days=retention_days)
         with self._lock:
             sheet = self.ensure_sheet_initialized(layout=False)
             candidates = defaultdict(dict)
@@ -661,8 +665,9 @@ class SheetsCRM:
                 inquiry = int(value) if re.fullmatch(r"[1-9][0-9]*", value) else None
                 if inquiry in pending_ids:
                     continue
-                year = archive_year(row, cutoff, fallback=fallback_rows.get(inquiry),
-                                    unparseable_rows=unparseable_rows, row_number=index, worksheet=self.worksheet_name)
+                year = self.archive_year(row, cutoff, fallback=fallback_rows.get(inquiry),
+                                         unparseable_rows=unparseable_rows, row_number=index,
+                                         worksheet=self.worksheet_name)
                 # Never move ambiguous/duplicate or manually unnumbered rows automatically.
                 if inquiry in valid and valid[inquiry][0] == index and year is not None:
                     candidates[year][inquiry] = row
@@ -711,17 +716,17 @@ class SheetsCRM:
 
 
     def scrub_archives(self, *, now, excluded_ids=(), fallback_rows=None):
-        cutoff = now.astimezone(MOSCOW) - timedelta(days=60)
+        cutoff = now.astimezone(self.timezone) - timedelta(days=60)
         with self._lock:
             for sheet in self.spreadsheet.worksheets():
                 if not re.fullmatch(r"Архив [0-9]{4}", sheet.title):
                     continue
-                if sheet.row_values(1)[:20] != HEADERS:
+                if sheet.row_values(1)[:20] != self.headers:
                     continue
                 rows = indexed_rows(sheet.get("A2:T", value_render_option="UNFORMATTED_VALUE"))
                 ranges = []
                 for inquiry, (index, row) in rows.items():
-                    if inquiry in excluded_ids or archive_year(row, cutoff, fallback=(fallback_rows or {}).get(inquiry)) is None:
+                    if inquiry in excluded_ids or self.archive_year(row, cutoff, fallback=(fallback_rows or {}).get(inquiry)) is None:
                         continue
                     if any(row[3:6]):
                         ranges.append(f"D{index}:F{index}")

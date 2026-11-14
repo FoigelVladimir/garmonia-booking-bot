@@ -1,0 +1,47 @@
+"""Build the exact widget HTML served by the simulator."""
+
+import re
+import shutil
+import subprocess
+import zlib
+from pathlib import Path
+
+from minify_html import minify
+
+from garmonia_demo.build_widget import compact
+from mylnya_demo.pricing import ADVANCE, DAYTIME_RATE, HALLS, ITEMS, MODES, PREPARATIONS, RATES
+
+HERE = Path(__file__).resolve().parent
+
+
+def public_data():
+    data = compact([HALLS, MODES, ITEMS, PREPARATIONS, RATES, DAYTIME_RATE, ADVANCE])
+    if len(data.encode()) > 1024:
+        raise ValueError("Widget public_data exceeds 1024 bytes")
+    return data
+
+
+def build():
+    template = (HERE / "widget.html").read_text(encoding="utf-8")
+    head, script = template.split("<script>", 1)
+    script = script.removesuffix("</script>\n")
+    node = shutil.which("node")
+    terser = HERE.parent / "node_modules/terser/bin/terser"
+    if not node or not terser.is_file():
+        raise RuntimeError("Установите Node.js и выполните npm ci.")
+    script = subprocess.run(
+        [node, str(terser), "--compress", "passes=3,toplevel=true", "--mangle", "toplevel"],
+        input=script, encoding="utf-8", capture_output=True, check=True,
+    ).stdout.strip()
+    html = minify(head + "<script>" + script + "</script>", minify_css=True)
+    raw = html.encode()
+    sizes = {"raw": len(raw), "zlib": len(zlib.compress(raw, 9))}
+    if re.search(r"innerHTML|outerHTML|insertAdjacentHTML|fetch\b|XMLHttpRequest|WebSocket|https?://|·|\x00", html):
+        raise ValueError("Widget uses unsupported DOM or network features")
+    if sizes["raw"] > 32768 or sizes["zlib"] > 4096:
+        raise ValueError(f"Widget exceeds Telegram limits: {sizes}")
+    return html, sizes
+
+
+if __name__ == "__main__":
+    print(build()[1])

@@ -39,7 +39,7 @@ def visit_has_aged(snapshot, cutoff):
             if visit["mode"]:
                 dates.append(moment(visit["cottage_day"]) + timedelta(days=visit["nights"]))
         else:
-            if start := snapshot.get("start"):
+            if start := snapshot.get("end") or snapshot.get("start"):
                 dates.append(moment(start))
             if cottage := snapshot.get("cottage"):
                 dates.append(moment(cottage["day"]) + timedelta(days=cottage["nights"]))
@@ -57,8 +57,8 @@ def anonymize(snapshot):
             visit.pop(key, None)
 
 
-def scrub_inquiries(db, now):
-    cutoff = datetime.fromtimestamp(now, MOSCOW) - timedelta(days=60)
+def scrub_inquiries(db, now, *, timezone=MOSCOW):
+    cutoff = datetime.fromtimestamp(now, timezone) - timedelta(days=60)
     rows = db.execute(
         "SELECT i.id,i.quote_id,i.quote_revision,i.snapshot,i.anonymized_at,j.id AS job_id,j.method,j.payload "
         "FROM inquiries i JOIN inquiry_events e ON e.inquiry_id=i.id AND e.version=1 "
@@ -101,7 +101,7 @@ def scrub_inquiries(db, now):
     return count
 
 
-def maintain_sqlite(repository, now):
+def maintain_sqlite(repository, now, *, timezone=MOSCOW):
     with repository.write() as db:
         db.execute("PRAGMA secure_delete=ON")
         prompts = db.execute("DELETE FROM inquiry_prompts WHERE updated_at<?", (now - 7 * DAY,)).rowcount
@@ -120,7 +120,7 @@ def maintain_sqlite(repository, now):
         ).rowcount
         simple = db.execute("DELETE FROM simple_bookings WHERE status IN ('active','paused','cancelled') "
                             "AND updated_at<?", (now - 7 * DAY,)).rowcount
-        anonymized = scrub_inquiries(db, now)
+        anonymized = scrub_inquiries(db, now, timezone=timezone)
     return {"drafts_deleted": prompts + quotes + simple, "jobs_deleted": jobs, "inquiries_anonymized": anonymized}
 
 
@@ -190,10 +190,10 @@ def compact_and_backup(repository, directory, today):
     return str(target)
 
 
-def run_maintenance_cycle(repository, crm=None, *, now=None, backup_dir="backups"):
+def run_maintenance_cycle(repository, crm=None, *, now=None, backup_dir="backups", timezone=MOSCOW):
     now = int(time.time()) if now is None else now
     with repository.sidecar_lock("maintenance"):
-        summary = maintain_sqlite(repository, now)
+        summary = maintain_sqlite(repository, now, timezone=timezone)
         summary["sheet_rows_archived"] = 0
         summary["unparseable_rows"] = []
         if crm is not None and not isinstance(crm, MemoryCRM):
@@ -202,7 +202,7 @@ def run_maintenance_cycle(repository, crm=None, *, now=None, backup_dir="backups
             except Exception as error:
                 summary["sheet_error"] = type(error).__name__
         summary["backup_path"] = compact_and_backup(repository, backup_dir,
-                                                   datetime.fromtimestamp(now, MOSCOW).date())
+                                                   datetime.fromtimestamp(now, timezone).date())
     return summary
 
 

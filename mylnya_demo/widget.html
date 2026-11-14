@@ -1,0 +1,202 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+*{box-sizing:border-box}body{margin:0;padding:12px;background:#f6efe2;color:#2c2920;font:14px/1.35 system-ui,sans-serif}
+h2,p{margin:0}h2{font-size:20px}.row{display:flex;align-items:center;justify-content:space-between;gap:4px;margin:8px 0}
+.group{display:flex;gap:4px}.group button{flex:1;min-width:0}
+button{border:0;border-radius:8px;padding:8px 4px;background:#eaddc9;color:#302b21;font:inherit;font-weight:600;white-space:nowrap;box-shadow:0 2px #beaa8f}
+button:active{transform:translateY(2px);box-shadow:none}button:disabled{opacity:.45}
+.on{background:#234739;color:white;box-shadow:0 2px #163328}
+nav button{font-size:12px}small{font-size:12px;color:#5e5445}strong{white-space:nowrap}.money{font-size:24px}
+main{min-height:300px}.item{border-bottom:1px solid #eaddc9;padding-bottom:4px}.count{min-width:18px;text-align:center;align-self:center}
+.step{width:34px;padding:6px 0;font-size:16px}.card{background:#efe4d2;border-radius:8px;padding:8px;margin:8px 0}footer button{width:100%}
+.label{min-width:0}.end{margin-top:8px}.badge{background:#f9f3e9;border-radius:4px;padding:2px 4px;white-space:nowrap}
+</style>
+<div id="app"></div>
+<script>
+const bridge = window.TelegramWidget;
+const [halls, modes, items, preparations, rates, daytime, advance] = JSON.parse(bridge.publicData);
+const initial = JSON.parse(bridge.chatData);
+const base = Date.parse(initial.day + "T00:00:00Z");
+const state = initial.visit.slice();
+const tabs = ["Визит", "Дополнения", "Расчёт"];
+const categories = ["Пар и веники", "Мангал и стол", "Текстиль"];
+const root = document.getElementById("app");
+let tab = 0, category = 0, details = 0, busy = false, notice = "";
+
+function el(parent, tag, text, cls) {
+  const node = document.createElement(tag);
+  if (text != null) node.textContent = text;
+  if (cls) node.className = cls;
+  parent.appendChild(node);
+  return node;
+}
+
+function button(parent, title, run, active, disabled) {
+  const node = el(parent, "button", title, active ? "on" : "");
+  node.disabled = !!disabled;
+  node.addEventListener("click", run);
+  return node;
+}
+
+function group(parent, labels, active, change, tag = "div") {
+  const row = el(parent, tag, null, "row group");
+  labels.forEach((label, index) => button(row, label, () => {
+    change(index);
+    notice = "";
+    render();
+  }, index === active));
+}
+
+function set(index, value) {
+  state[index] = value;
+  if (index === 2 || index === 3) {
+    state[3] = Math.max(state[3], minHour());
+    state[4] = Math.min(state[4], 26 - state[3]);
+  }
+  if (!state.slice(7, 11).some(Boolean)) state[19] &= 2;
+  if (!state[12]) state[19] &= 1;
+  details = 0;
+  notice = "";
+  render();
+}
+
+const date = offset => new Date(base + offset * 86400000);
+const clock = hour => ("0" + hour % 24).slice(-2) + ":00";
+const dayName = () => date(state[2]).toISOString().slice(0, 10).split("-").reverse().join(".");
+const minHour = () => state[2] ? 10 : Math.max(10, initial.min);
+const money = value => String(value).replace(/\B(?=(\d{3})+(?!\d))/g, " ") + " ₽";
+
+function calculate() {
+  const mode = state[1], start = state[3], duration = state[4], guests = state[5];
+  const day = (date(state[2]).getUTCDay() + 6) % 7;
+  const daily = !mode && day < 4 && guests <= 6 && start < 16 && start + duration > 11;
+  let rent = 0, lowest = 9999;
+  for (let hour = start; hour < start + duration; hour++) {
+    const weekend = duration === 2 && !daily || day >= 5 || day === 4 && hour >= 15;
+    const rate = daily && hour >= 11 && hour < 16 ? daytime : rates[mode][+weekend];
+    rent += rate;
+    lowest = Math.min(rate, lowest);
+  }
+  const free = daily ? 0 : Math.floor(duration / 5) * lowest;
+  const birthday = !daily && state[6] ? (rent - free) / 10 : 0;
+  const extras = items.map((item, index) => state[7 + index] * item[1]);
+  const total = rent - free - birthday + extras.reduce((sum, value) => sum + value, 0);
+  return {daily, rent, free, birthday, extras, total};
+}
+
+function step(row, index, min, max, label) {
+  const controls = el(row, "div", null, "group");
+  const value = state[index];
+  button(controls, "−", () => set(index, value - 1), false, value <= min).className = "step";
+  el(controls, "strong", label || value, "count");
+  button(controls, "+", () => set(index, value + 1), false, value >= max).className = "step";
+}
+
+function field(parent, label, index, min, max, value) {
+  const row = el(parent, "div", null, "row");
+  el(row, "span", label);
+  step(row, index, min, max, value);
+}
+
+function visit(parent, cost) {
+  group(parent, modes, state[1], index => state[1] = index);
+  field(parent, "Дата", 2, initial.min > 24 ? 1 : 0, initial.horizon, dayName());
+  field(parent, "Время заезда", 3, minHour(), 24, clock(state[3]));
+  field(parent, "Длительность", 4, 2, Math.min(12, 26 - state[3]), state[4] + " ч");
+  field(parent, "Гостей", 5, 1, 15);
+  if (state[4] === 4 && !cost.daily) el(parent, "small", "🎁 5-й час бесплатно по акции 4+1");
+  const row = el(parent, "div", null, "row card");
+  const title = el(row, "div");
+  el(title, "strong", "В честь дня рождения ");
+  el(title, "small", "−10%", "badge");
+  el(title, "p", cost.daily ? "Не суммируется с дневным тарифом" : "Паспорт, ±3 дня");
+  if (!cost.daily) button(row, state[6] ? "✓ Выбрано" : "Выбрать", () => set(6, 1 - state[6]), state[6]);
+}
+
+function extras(parent) {
+  group(parent, categories, category, index => category = index);
+  const edges = [0, 5, 8, 12];
+  for (let index = edges[category]; index < edges[category + 1]; index++) {
+    const [name, amount, max] = items[index];
+    const row = el(parent, "div", null, "row item");
+    const label = el(row, "div", null, "label");
+    el(label, "p", name);
+    el(label, "small", money(amount));
+    if (max === 1) button(row, state[7 + index] ? "✓ Выбрано" : "Выбрать",
+      () => set(7 + index, 1 - state[7 + index]), state[7 + index]);
+    else step(row, 7 + index, 0, max);
+  }
+  if (category < 2 && (category ? state[12] : state.slice(7, 11).some(Boolean))) {
+    const flag = 1 << category;
+    button(parent, (state[19] & flag ? "✓ " : "") + preparations[category] + " (0 ₽)",
+      () => set(19, state[19] ^ flag), state[19] & flag);
+  }
+}
+
+function receipt(parent, cost) {
+  const entries = [[halls[state[0]] + ", " + state[4] + " ч", money(cost.rent)]];
+  if (cost.free) entries.push(["Акция 4+1", "−" + money(cost.free)]);
+  if (cost.birthday) entries.push(["День рождения −10%", "−" + money(cost.birthday)]);
+  items.forEach((item, index) => {
+    if (cost.extras[index]) entries.push([item[0] + " × " + state[7 + index], money(cost.extras[index])]);
+  });
+  preparations.forEach((label, index) => {
+    if (state[19] & (1 << index)) entries.push([label, "бесплатно"]);
+  });
+  entries.push(["Травяной чай", "комплимент"]);
+  const total = el(parent, "div", null, "row");
+  el(total, "strong", money(cost.total), "money");
+  el(total, "strong", "≈ " + money(Math.round(cost.total / state[5])) + " (на " + state[5] + ")");
+  el(parent, "small", modes[state[1]] + (cost.daily ? " / Дневной тариф 1 500 ₽/ч" : cost.free ? " / Час в подарок" : ""));
+  entries.slice(details * 4, details * 4 + 4).forEach(([label, value]) => {
+    const row = el(parent, "div", null, "row item");
+    el(row, "span", label);
+    el(row, "strong", value);
+  });
+  if (entries.length > 4) {
+    const pages = Math.ceil(entries.length / 4);
+    const row = el(parent, "div", null, "row");
+    button(row, "←", () => { details--; render(); }, false, !details);
+    el(row, "small", (details + 1) + " / " + pages);
+    button(row, "→", () => { details++; render(); }, false, details + 1 === pages);
+  }
+  el(parent, "p", "Предоплата для брони " + money(advance) + (cost.birthday ? " + паспорт именинника" : ""), "card");
+}
+
+async function send() {
+  busy = true;
+  notice = "";
+  render();
+  try {
+    const answer = JSON.parse((await bridge.request("m1|" + state.join("|"))).result);
+    notice = answer.ok ? "Продолжите запись в чате." : answer.error;
+  } catch {
+    notice = "Запрос не отправлен. Попробуйте ещё раз.";
+  }
+  busy = false;
+  render();
+}
+
+function render() {
+  root.textContent = "";
+  el(root, "h2", "Мыльня-Купальня");
+  group(root, halls, state[0], index => state[0] = index);
+  group(root, tabs.map((label, index) => "0" + (index + 1) + " " + label), tab, index => tab = index, "nav");
+  const view = el(root, "main");
+  const cost = calculate();
+  [visit, extras, receipt][tab](view, cost);
+  if (tab < 2) {
+    const row = el(view, "div", null, "row end");
+    el(row, "small", cost.daily ? "Дневной тариф 1 500 ₽/ч" : cost.free ? "Час в подарок" : "Предварительный расчёт");
+    el(row, "strong", money(cost.total));
+  }
+  const footer = el(root, "footer");
+  button(footer, tab < 2 ? "Далее" : busy ? "Отправляем…" : "Сохранить и отправить",
+    tab < 2 ? () => { tab++; render(); } : send, true, busy);
+  if (notice) el(footer, "p", notice, "end");
+}
+
+render();
+bridge.ready();
+</script>

@@ -16,7 +16,7 @@ RETRY_DELAYS = (5, 15, 45, 120, 300)
 
 class Worker:
     def __init__(self, repository, call, clock, *, crm=None, sheets_enabled=True,
-                 telegram_enabled=True, telegram_admin=True, booking_pilot=None):
+                 telegram_enabled=True, telegram_admin=True, booking_pilot=None, local_preview=False):
         self.repository = repository
         self.call = call
         self.clock = clock
@@ -25,6 +25,7 @@ class Worker:
         self.telegram_enabled = telegram_enabled
         self.telegram_admin = telegram_admin
         self.booking_pilot = booking_pilot
+        self.local_preview = local_preview
 
     def send_one(self):
         now = int(self.clock())
@@ -253,8 +254,11 @@ class Worker:
                                        (inquiry_id,)).rowcount
                 if delivered:
                     phone = payload["row"][4].removeprefix("'")
-                    text = (f"✅ Заявка №{inquiry_id} принята! Администратор уже получил ваш расчёт "
-                            f"и свяжется с вами по номеру {phone}.")
+                    if self.local_preview:
+                        text = f"Заявка №{inquiry_id} сохранена в локальной CRM стенда."
+                    else:
+                        text = (f"✅ Заявка №{inquiry_id} принята! Администратор уже получил ваш расчёт "
+                                f"и свяжется с вами по номеру {phone}.")
                     snapshot = json.loads(db.execute("SELECT snapshot FROM inquiries WHERE id=?", (inquiry_id,)).fetchone()[0])
                     if snapshot.get("update_notice"):
                         text += "\n" + snapshot["update_notice"]

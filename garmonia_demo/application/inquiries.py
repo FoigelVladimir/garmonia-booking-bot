@@ -189,6 +189,8 @@ def date_label(snapshot):
 
 def visit_date_key(snapshot):
     """Venue-local bath date for bath/combo, arrival date for cottage only."""
+    if business_day := snapshot.get("business_day"):
+        return business_day
     if visit := snapshot.get("simple_visit"):
         return visit["cottage_day" if visit["mode"] == 1 else "bath_day"]
     if snapshot.get("mode") == 1 or snapshot.get("product") == "cottage" or "cottage" in snapshot["price"]["reasons"]:
@@ -705,9 +707,7 @@ class Inquiries:
             self.message(db, ctx, chat, client_text, quote_id)
 
         else:
-            row_data = build_sheet_row(inquiry_id, ctx[2], snapshot,
-                                       username,
-                                       bath_advance=self.quotes.terms["advance"])
+            row_data = self.sheet_row(inquiry_id, ctx[2], snapshot, username)
             if snapshot.get("update_notice"):
                 row_data[18] += "\n" + snapshot["update_notice"]
             if self.booking_pilot:
@@ -740,6 +740,10 @@ class Inquiries:
                     "chat_data": adapter.chat_data(state),
                 }, quote_id)
         return True
+
+    def sheet_row(self, inquiry_id, created_at, snapshot, username):
+        return build_sheet_row(inquiry_id, created_at, snapshot, username,
+                               bath_advance=self.quotes.terms["advance"])
 
     def apply_date(self, db, ctx, row, text):
         chat = row["chat_id"]

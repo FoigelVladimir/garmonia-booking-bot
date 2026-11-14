@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Мыльня-Купальня — стенд Telegram iOS</title>
+<style>
+*{box-sizing:border-box}
+:root{font-family:Geist,system-ui,sans-serif;color:#f5f1e7;background:#181818;line-height:1.45}
+body{margin:0}h1,h2,p,dl{margin:0}h1{font-size:16px}h2{font-size:20px}
+small,dt{color:#b7b2a7;font-size:12px}button,input{font:inherit}
+button{cursor:pointer}button:disabled{cursor:wait;opacity:.6}
+:focus-visible{outline:2px solid #a3e1ba;outline-offset:2px}
+main{display:grid;grid-template-columns:minmax(0,401px) minmax(0,420px);align-items:start;justify-content:center;gap:32px;padding:24px 12px}
+.phone{min-width:0;background:#131209;border:1px solid #404039;border-radius:24px;overflow:hidden}
+.statusbar,.top,.compose{background:#272727}
+.statusbar{padding:8px 16px;display:flex;justify-content:space-between;font-size:12px}
+.top{display:flex;align-items:center;gap:8px;padding:8px 12px}
+.avatar{background:#234739;border-radius:100%;width:32px;height:32px;display:grid;place-items:center;font-weight:600}
+.chat{padding:8px 12px;max-height:76vh;overflow:auto;scrollbar-width:thin}
+.bubble{white-space:pre-wrap;overflow-wrap:anywhere;background:#313131;border-radius:12px;padding:8px 12px;margin:8px 0;max-width:100%;width:fit-content;font-size:14px}
+.mine{background:#234739;margin-left:auto}
+iframe{border:0;width:100%;max-width:375px;height:430px;max-height:600px;overflow:hidden;border-radius:12px;display:block}
+.compose{display:flex;gap:8px;padding:8px 12px}
+input{width:100%;min-width:0;border:1px solid #525247;border-radius:16px;padding:8px 12px;background:#181818;color:inherit}
+button{border:1px solid #545149;border-radius:8px;background:#313131;color:inherit;padding:8px 12px}
+button:hover{background:#44433a}button:active{transform:translateY(1px)}
+.primary{background:#234739}
+.replies{display:grid;gap:4px;margin:8px 0}
+aside{display:grid;gap:16px;padding:16px;background:#1f1f1f;border-radius:16px;border:1px solid #3c3a32}
+.metrics{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.metrics div,.payload{padding:12px;background:#272727;border-radius:8px}
+dd{margin:4px 0 0;font-variant-numeric:tabular-nums}
+output{color:#a3e1ba}output[data-fail]{color:#ffb4a9}
+code{white-space:pre-wrap;overflow-wrap:anywhere}
+.scenarios{display:flex;flex-wrap:wrap;gap:8px;font-size:14px}
+#rows{overflow:auto}table{border-collapse:collapse;width:100%;font-size:12px}th,td{padding:8px;text-align:left;border-bottom:1px solid #545149}
+#feedback:empty{display:none}#feedback{padding:4px 12px;color:#ffb4a9}
+@media(max-width:740px){main{grid-template-columns:minmax(0,401px);gap:16px}.chat{max-height:76vh}}
+</style>
+<main>
+  <section class="phone" aria-label="Чат Telegram iOS">
+    <div class="statusbar"><span id="clock">--:--</span><span aria-label="Связь и батарея">▮▮▮ ▰</span></div>
+    <header class="top"><span class="avatar" aria-hidden="true">М</span><div><h1>Мыльня-Купальня бот</h1><small>бот</small></div></header>
+    <div class="chat" id="chat">
+      <p class="bubble">Здравствуйте! Подберите зал и формат отдыха. Бассейн +30 °C и мангальная зона входят в оба формата.<br><br>Омск, СТ Садовод, 250</p>
+      <iframe title="Калькулятор визита" id="widget" sandbox="allow-scripts"></iframe>
+      <section id="messages" aria-live="polite"></section>
+    </div>
+    <p id="feedback" role="status"></p>
+    <form class="compose" id="compose">
+      <input id="text" aria-label="Сообщение боту" placeholder="Сообщение..." maxlength="500" required>
+      <button class="primary" type="submit" aria-label="Отправить сообщение">↑</button>
+    </form>
+  </section>
+  <aside aria-labelledby="inspector">
+    <header><h2 id="inspector">Dev Inspector</h2><small id="crm">Подключаем CRM…</small></header>
+    <dl class="metrics">
+      <div><dt>Raw HTML Bytes</dt><dd id="raw">—</dd></div>
+      <div><dt>Zlib (level=9) Bytes</dt><dd id="zlib">—</dd></div>
+    </dl>
+    <div class="payload"><small>Last Payload</small><p><code id="payload">—</code></p><output id="payload-size">0 / 64 bytes</output></div>
+    <section aria-label="Сценарии проверки" class="scenarios">
+      <button type="button" data-case="day">Дневной 14:00–17:00</button>
+      <button type="button" data-case="friday">Пятница 14:00–17:00</button>
+      <button type="button" data-case="promo">4+1 и день рождения</button>
+      <button type="button" data-case="late">00:00–02:00</button>
+      <button type="button" id="show-rows">Заявки в SQLite</button>
+    </section>
+    <section id="rows" aria-live="polite" hidden></section>
+  </aside>
+</main>
+<script src="/preview.js" defer></script>
+</html>
