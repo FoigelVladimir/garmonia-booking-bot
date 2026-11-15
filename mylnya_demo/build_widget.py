@@ -10,28 +10,33 @@ from minify_html import minify
 
 from garmonia_demo.build_widget import compact, pack_widget_copy
 from mylnya_demo.pricing import (
-    ADVANCE, BIRTHDAY_MIN_HOURS, DAYTIME_RATE, GIFT_THRESHOLDS, HALLS, ITEMS, MODES, PREPARATIONS, RATES,
+    ADVANCE, BIRTHDAY_CONFIRMATION, BIRTHDAY_MIN_HOURS, DAYTIME_RATE, GIFT_THRESHOLDS,
+    HALLS, ITEMS, MODES, PREPARATIONS, RATES,
 )
 
 HERE = Path(__file__).resolve().parent
 WIDGET_COPY = [
-    "Мыльня-Купальня", "Правила бани", "Назад", "Визит", "Дополнения", "Расчёт",
-    "🔥 Дровяная парная", "🌊 Бассейн +30°", "🍖 Мангал", "Зал уточнит администратор",
-    "Пар и веники", "Мангал", "Текстиль", "Лёгкий пар", "Мягкий жар", "Плотный пар", "Крупный лист",
-    "Подготовим к приезду", "🌿 Травяной чай включён", "Ваши подарки и экономия",
-    "Комплекс открыт ежедневно с 10:00 до 02:00 по Омску.",
-    "До 15 взрослых. Дети младше 10 лет посещают бесплатно.",
-    "Отмена возможна за 48 часов до визита или раньше.",
-    "Скидка ко дню рождения действует при бронировании от 3 часов. При продлении скидка не действует.",
-    "Скидка 15% для гостей с инвалидностью. Условия уточнит администратор.",
-    "Дневной тариф с акцией не суммируется", "До 6 гостей в дневном окне — 1 500 ₽/ч",
-    "Продолжите запись в чате.", "Запрос не отправлен. Попробуйте ещё раз.",
-    "Сохранить и отправить заявку",
+    "Мыльня-Купальня", "Визит", "Расчёт", "Зал уточнит администратор",
+    "Пар", "Мангал", "Текстиль", "🌿 Травяной чай в подарок", "Подарки для вас",
+    "Мои заявки", "Запрос не отправлен. Попробуйте ещё раз.",
+    "В честь дня рождения −10%", "Место, в котором можно выдохнуть", "Дневной тариф 1 500 ₽/ч",
+    "Предоплата для брони ", " + паспорт именинника",
+    "4+1: час в подарок", "На основном тарифе",
+    "Баня до 6 гостей, Пн–Чт 11:00–16:00",
+    "−15% гостям с инвалидностью", "Уточнит администратор.",
+    "Дети до 10 лет бесплатно", "Отмена за 48 часов до визита или раньше",
+    "От 3 ч. Без скидки на продление.", "8+2: два часа в подарок",
+    "Выбрать", "Выбрано", "Не действует с дневным тарифом.", "Забронировать визит →",
+    "Банные опции", "Бесплатная подготовка", "Ваш банный билет",
+    "Аренда со скидкой", "Аренда", "Беседка (без топки)", "Опции беседки",
+    "Дата заезда", "Время начала", "Часов отдыха", "Гостей (до 15)",
+    "Вс Пн Вт Ср Чт Пт Сб", "Отправляем…", "День рождения −10%", BIRTHDAY_CONFIRMATION,
+    "Опции", "Акции", "Сохранить", "Текст для друзей", "Правила",
 ]
 
 
 def widget_copy():
-    return pack_widget_copy(WIDGET_COPY)
+    return "|".join(pack_widget_copy(WIDGET_COPY[:36]))
 
 
 def widget_state(state):
@@ -43,7 +48,7 @@ def widget_state(state):
 
 def public_data():
     data = compact([HALLS, MODES, ITEMS, PREPARATIONS, RATES, DAYTIME_RATE, ADVANCE,
-                    GIFT_THRESHOLDS, BIRTHDAY_MIN_HOURS])
+                    GIFT_THRESHOLDS, BIRTHDAY_MIN_HOURS, "|".join(pack_widget_copy(WIDGET_COPY[36:]))])
     if len(data.encode()) > 1024:
         raise ValueError("Widget public_data exceeds 1024 bytes")
     return data
@@ -57,8 +62,9 @@ def build():
     terser = HERE.parent / "node_modules/terser/bin/terser"
     if not node or not terser.is_file():
         raise RuntimeError("Установите Node.js и выполните npm ci.")
+    # Leave statements separate: this template compresses better with zlib that way.
     script = subprocess.run(
-        [node, str(terser), "--compress", "passes=3,toplevel=true", "--mangle", "toplevel"],
+        [node, str(terser), "--compress", "passes=3,toplevel=true,sequences=false", "--mangle", "toplevel"],
         input=script, encoding="utf-8", capture_output=True, check=True,
     ).stdout.strip()
     html = minify(head + "<script>" + script + "</script>", minify_css=True)

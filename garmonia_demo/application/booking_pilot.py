@@ -118,9 +118,8 @@ class BookingPilot:
     def __init__(self, repository, crm, quotes, settings):
         self.repository = repository
         self.crm = crm
+        self.quotes = quotes
         self.timezone = quotes.timezone
-        self.check_in = wall_time.fromisoformat(quotes.catalog["cottage"]["check_in_from"])
-        self.check_out = wall_time.fromisoformat(quotes.catalog["cottage"]["check_out_by"])
         self.reminders = sorted({int(hour) for hour in settings.get("REMINDER_HOURS_BEFORE", "24,3").split(",")}, reverse=True)
         self.review_delay = int(settings.get("REVIEW_DELAY_HOURS", "12"))
         self.quiet_start = int(settings.get("QUIET_HOURS_START", "22"))
@@ -140,8 +139,13 @@ class BookingPilot:
     def local_datetime(self, timestamp):
         return datetime.fromtimestamp(timestamp, self.timezone)
 
+    def booking_window(self, snapshot):
+        cottage = self.quotes.catalog["cottage"]
+        return visit_window(snapshot, self.timezone, wall_time.fromisoformat(cottage["check_in_from"]),
+                            wall_time.fromisoformat(cottage["check_out_by"]))
+
     def record(self, db, order, snapshot, created_at, row):
-        start, end = visit_window(snapshot, self.timezone, self.check_in, self.check_out)
+        start, end = self.booking_window(snapshot)
         total = row[15] if isinstance(row[15], int) else 0
         db.execute(
             "INSERT OR IGNORE INTO bookings(order_id,phone_normalized,telegram_id,visit_start_dt,visit_end_dt,"
@@ -165,6 +169,19 @@ class BookingPilot:
             for order in rows:
                 self.record(db, order, json.loads(order["snapshot"]), order["opened"],
                             json.loads(order["payload"])["row"])
+
+    @staticmethod
+    def manual_activity(row):
+        padded = list(row[:20]) + [""] * max(0, 20 - len(row))
+        created, category, bath, leave, _ = archive_dates(padded)
+        if category == BOOKING_LABELS[1]:
+            bath = None
+        if category == BOOKING_LABELS[0]:
+            leave = None
+        if bath:
+            hours = row[8] if len(row) > 8 and isinstance(row[8], (int, float)) else 3
+            bath += timedelta(hours=hours)
+        return created, max((value for value in (bath, leave) if value), default=None)
 
     def sync_sheet_statuses(self, now):
         data = self.crm.read_booking_rows(include_archives=True)
@@ -193,17 +210,8 @@ class BookingPilot:
                     status = parse_sheet_status(row[2])
                     if not phone or status is None:
                         continue
-                    padded = list(row[:20]) + [""] * max(0, 20 - len(row))
-                    created, category, bath, leave, _ = archive_dates(padded)
-                    if category == BOOKING_LABELS[1]:
-                        bath = None
-                    if category == BOOKING_LABELS[0]:
-                        leave = None
-                    if bath:
-                        hours = row[8] if len(row) > 8 and isinstance(row[8], (int, float)) else 3
-                        bath += timedelta(hours=hours)
-                    ends = [value for value in (bath, leave) if value]
-                    end = int(max(ends).timestamp()) if ends else None
+                    created, leave = self.manual_activity(row)
+                    end = int(leave.timestamp()) if leave else None
                     last_activity = end if end is not None else int(created.timestamp()) if created else None
                     if last_activity is not None and last_activity < now - 60 * 86400:
                         continue
@@ -287,7 +295,10 @@ class BookingPilot:
         sent = {(row["order_id"], row["kind"]) for row in db.execute("SELECT order_id,kind FROM booking_messages")}
         return [(booking, kind) for booking in self.candidate_bookings(db, now)
                 if (kind := self.due_message(booking, now)) and (booking["order_id"], kind) not in sent
-                and self.crm.is_monthly(booking["sheet_title"] or "")]
+                and self.notification_sheet(booking["sheet_title"] or "")]
+
+    def notification_sheet(self, title):
+        return self.crm.is_monthly(title)
 
     def enqueue_due(self, db, now, statuses):
         for booking, kind in self.pending_messages(db, now):

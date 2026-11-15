@@ -31,6 +31,7 @@ RATES = ((3000, 3500), (2300, 2800))
 DAYTIME_RATE = 1500
 GIFT_THRESHOLDS = (5, 10)
 BIRTHDAY_MIN_HOURS = 3
+BIRTHDAY_CONFIRMATION = "Скидку подтвердит администратор."
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,7 @@ class Visit:
     birthday: int = 0
     quantities: tuple[int, ...] = (0,) * len(ITEMS)
     preparation: int = 0
+    accessibility_discount: bool = False
 
     def __post_init__(self):
         fields = (self.hall, self.mode, self.offset, self.hour, self.duration, self.guests, self.birthday)
@@ -58,7 +60,9 @@ class Visit:
             for quantity, item in zip(self.quantities, ITEMS, strict=True)
         ):
             raise ValueError("Проверьте количество дополнений.")
-        allowed = int(any(self.quantities[:4])) + 2 * int(bool(self.quantities[5]))
+        if self.mode and any(self.quantities[:5]):
+            raise ValueError("Веники и веер доступны только для бани с парной.")
+        allowed = int(not self.mode and any(self.quantities[:4])) + 2 * int(bool(self.quantities[5]))
         if type(self.preparation) is not int or not 0 <= self.preparation <= 3 or self.preparation & ~allowed:
             raise ValueError("Подготовка доступна при выборе веников или угля.")
 
@@ -67,7 +71,7 @@ class Visit:
 
     def payload(self):
         fields = (self.hall, self.mode, self.offset, self.hour, self.duration, self.guests,
-                  self.birthday, *self.quantities, self.preparation)
+                  self.birthday, *self.quantities, self.preparation | (4 * self.accessibility_discount))
         return "m1|" + "|".join(map(str, fields))
 
     @classmethod
@@ -81,7 +85,11 @@ class Visit:
         ):
             raise ValueError("Некорректный запрос виджета.")
         values = tuple(map(int, fields))
-        return cls(*values[:7], quantities=values[7:-1], preparation=values[-1])
+        flags = values[-1]
+        if flags > 7:
+            raise ValueError("Некорректный запрос виджета.")
+        return cls(*values[:7], quantities=values[7:-1], preparation=flags & 3,
+                   accessibility_discount=bool(flags & 4))
 
 
 def price(visit, base_day):

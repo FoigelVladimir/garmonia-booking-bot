@@ -1,31 +1,37 @@
 <!doctype html>
 <meta charset="utf-8">
 <style>
-:root{--bg-widget:#1c211e;--bg-card:#262d29;--text-main:#f2efe9;--text-muted:#9da39e;--accent:#2e6f56;--accent-gold:#e59a43;--outline:#ffffff12}
-*{box-sizing:border-box}body{margin:0;padding:12px;background:var(--bg-widget);color:var(--text-main);font:14px/1.3 system-ui,sans-serif;font-variant-numeric:tabular-nums}
-h2,p{margin:0}h2{font-size:20px}.row{display:flex;align-items:center;justify-content:space-between;gap:4px;margin:8px 0}
-.group{display:flex;gap:4px}.group button{flex:1;min-width:0}
-button{border:0;border-radius:14px;padding:7px 4px;background:var(--bg-card);color:inherit;font:inherit;font-weight:600;white-space:nowrap;box-shadow:0 2px #161917}
-button:active{transform:translateY(2px);box-shadow:none}button:disabled{opacity:.45}
-.on{background:var(--accent);color:white;box-shadow:0 2px #1e4837}
-nav button{font-size:12px}small{font-size:12px;color:var(--text-muted)}strong,.price{white-space:nowrap}.money{font-size:24px}
-main{min-height:0}.item{border-bottom:1px solid var(--outline);padding-bottom:4px}.count{min-width:18px;text-align:center;align-self:center}
-.step{width:34px;padding:6px 0;font-size:16px}.card{background:var(--bg-card);border:1px solid var(--outline);box-shadow:inset 0 1px #ffffff0f;border-radius:12px;padding:8px;margin:8px 0}footer button{width:100%}
-.label{min-width:0}.end{margin-top:8px}.badge{background:#3a2e1f;border-radius:4px;padding:2px 4px;white-space:nowrap}
-.promo,.badge{background:#3a2e1f;color:var(--accent-gold)}.rules p{margin:8px 0}
-.slot{height:25px;padding:0;border-radius:4px;font-size:11px}.line{display:grid;grid-template-columns:repeat(16,minmax(0,1fr));gap:2px}.day{background:#28514b}.gift{background:#3a2e1f;color:var(--accent-gold)}.progress{display:flex;gap:3px}.progress span{flex:1;height:4px;background:var(--accent);border-radius:4px}.progress .gift{background:var(--accent-gold)}.tear{position:relative;border-top:1.5px dashed #ffffff2e;padding:8px 0}.tear:before,.tear:after{content:"";position:absolute;top:-6px;width:12px;height:12px;border-radius:100%;background:var(--bg-widget);left:-15px}.tear:after{left:auto;right:-15px}.chips{font-size:11px;text-align:center;white-space:nowrap;color:var(--text-muted)}.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+:root{--paper:#f6f3eb;--card:#faf7f0;--sand:#e9e3d5;--line:#d8cdb7;--ink:#201e1b;--muted:#756d5f;--green:#204438;--gold:#b96012;--gold-bg:#fbefd8;--serif:Georgia,"Times New Roman",serif}
+*{box-sizing:border-box}body{margin:0;padding:8px 16px;background:var(--paper);color:var(--ink);font:13px/1.2 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+h2,p{margin:0}h2,.label p,.promo strong,footer button,.ticket p{font-family:var(--serif)}h2{font-size:20px;font-weight:600}header h2{font-size:26px;line-height:1.05}
+.row,.group{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:4px 0}.group button{flex:1;min-width:0}
+button{border:1px solid transparent;border-radius:999px;padding:6px 4px;background:var(--sand);color:var(--muted);font:600 12px/1.15 system-ui,sans-serif;white-space:nowrap}button:active{transform:translateY(1px)}button:disabled{opacity:.45}
+.on{background:var(--green);color:var(--card)}.segment{padding:3px;background:var(--sand);border:1px solid var(--line);border-radius:999px}.segment .on{background:var(--card);color:var(--ink)}.hall .on{background:var(--green);color:var(--card)}
+small{color:var(--muted);font-size:11px}strong{white-space:nowrap}.money{font-size:26px}.count{min-width:66px;text-align:center}.step{width:30px;height:30px;padding:0;color:var(--ink);border-color:var(--line);font-size:15px}.step:disabled{color:var(--muted)}
+.card,.item{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:6px;margin:4px 0}.card .item{border:0;border-radius:0;padding:3px 0;margin:0}.card .item+.item{border-top:1px solid var(--line)}
+.label{min-width:0}.label p,.ticket p{font-size:15px}
+.promo,.badge{background:var(--gold-bg);color:var(--gold);border:1px solid #edce9f}.promo small{color:inherit}.prep{background:var(--sand);color:var(--green)}.prep strong{font-size:14px}.prep .row{margin:0}.tile{padding:4px;display:flex;align-items:center;gap:6px;background:none;color:inherit}.mark{width:16px;height:16px;text-align:center;border:1px solid;border-radius:50%}.on .mark{background:var(--green);color:var(--card)}
+.ticket{padding:8px;border-radius:12px}.tear{position:relative;border-top:1px dashed var(--line);padding-top:6px}.tear:before,.tear:after{content:"";position:absolute;top:-9px;left:-9px;width:8px;height:16px;border:1px solid var(--line);border-left:0;border-radius:0 999px 999px 0;background:var(--paper)}.tear:after{left:auto;right:-9px;transform:rotate(180deg)}
+.stub>.row{margin-top:0}.tagline{font:13px/1.15 var(--serif);border-left:2px solid var(--line);padding-left:6px;color:var(--green)}
+.estimate .money{font-size:20px}.estimate{flex-wrap:wrap}.gifts{font-size:11px}.gifts strong{font-family:inherit}.gifts .row{margin:2px 0}
+.options .label{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 6px}.options .label p,.options .label small{font-size:12px;white-space:nowrap}.options .label small{font-size:11px}.options .count{min-width:16px}.options .step{width:26px;height:26px}.options .group{flex-shrink:0}
+
+.badge{border-radius:999px;padding:4px 8px;white-space:nowrap}footer>.on{width:100%;min-height:44px;font-size:16px;margin-top:4px}
+.hall-note{display:block;line-height:16px;min-height:16px}header .group button{flex:none}
+.card .item .group{margin:0}.field{font:500 14px ui-rounded,system-ui}
+@media(max-width:340px){body{padding-inline:10px}header h2{font-size:24px}}
 </style>
 <div id="app"></div>
 <script>
 const bridge = window.TelegramWidget;
-const [halls, modes, items, preparations, rates, daytime, advance, thresholds, birthdayMin] = JSON.parse(bridge.publicData);
+const [halls, modes, items, preparations, rates, daytime, advance, thresholds, birthdayMin, labels] = JSON.parse(bridge.publicData);
 const initial = JSON.parse(bridge.chatData);
 const base = Date.parse(initial.day + "T00:00:00Z");
 const state = initial.visit.slice();
-const copy = initial.copy.map(line => line.replace(/~(.)|[@-_]/g, (c, l) => l || String.fromCharCode(c.charCodeAt() + 1008)));
+const copy = (initial.copy + "|" + labels).split("|").map(line => line.replace(/~(.)|[@-_]/g, (c, l) => l || String.fromCharCode(c.charCodeAt() + 1008)));
 const edges = [0, 5, 8, 12];
 const root = document.getElementById("app");
-let tab = 0, category = 0, details = 0, busy = false, notice = "", showRules = false, calendar = false;
+let tab = 0, category = 0, details = 0, busy = false, notice = "";
 
 function el(parent, tag, text, cls) {
   const node = document.createElement(tag);
@@ -42,14 +48,22 @@ function button(parent, title, run, active, disabled) {
   return node;
 }
 
-function group(parent, labels, active, change, tag = "div") {
-  const row = el(parent, tag, null, "row group");
+function group(parent, labels, active, change, tag = "div", cls = "", disabled = -1) {
+  const row = el(parent, tag, null, "group " + cls);
   labels.forEach((label, index) => button(row, label, () => {
     change(index);
     notice = "";
     render();
-  }, index === active));
+  }, index === active, index === disabled));
 }
+
+function dropSteam() {
+  state.fill(0, 7, 7 + edges[1]);
+  state[19] &= 6;
+  category ||= 1;
+}
+
+if (state[1]) dropSteam();
 
 function set(index, value) {
   state[index] = value;
@@ -57,8 +71,8 @@ function set(index, value) {
     state[3] = Math.max(state[3], minHour());
     state[4] = Math.min(state[4], 26 - state[3]);
   }
-  if (!state.slice(7, 11).some(Boolean)) state[19] &= 2;
-  if (!state[12]) state[19] &= 1;
+  if (!state.slice(7, 11).some(Boolean)) state[19] &= 6;
+  if (!state[12]) state[19] &= 5;
   details = 0;
   notice = "";
   render();
@@ -66,9 +80,13 @@ function set(index, value) {
 
 const date = offset => new Date(base + offset * 86400000);
 const clock = hour => ("0" + hour % 24).slice(-2) + ":00";
-const dayName = () => date(state[2]).toISOString().slice(0, 10).split("-").reverse().join(".");
+const dayName = () => {
+  const day = date(state[2]);
+  return copy[40].split(" ")[day.getUTCDay()] + ", " + day.toISOString().slice(0, 10).split("-").reverse().join(".");
+};
 const minHour = () => state[2] ? 10 : Math.max(10, initial.min);
 const money = value => String(value).replace(/\B(?=(\d{3})+(?!\d))/g, " ") + " ₽";
+const share = total => "≈ " + money(Math.round(total / state[5])) + " (на " + state[5] + ")";
 
 function isDaily(duration) {
   const start = state[3];
@@ -91,7 +109,7 @@ function calculate() {
   const birthday = !daily && state[6] && duration >= birthdayMin ? (rent - free) / 10 : 0;
   const extras = items.map((item, index) => state[7 + index] * item[1]);
   const total = rent - free - birthday + extras.reduce((sum, value) => sum + value, 0);
-  return {daily, rent, gifts, free, birthday, extras, total, savings: free + birthday + (daily ? rates[mode][0] * duration - rent : 0)};
+  return {daily, rent, gifts, free, birthday, extras, total};
 }
 
 function step(row, index, min, max, label) {
@@ -103,94 +121,84 @@ function step(row, index, min, max, label) {
 }
 
 function field(parent, label, index, min, max, value) {
-  const row = el(parent, "div", null, "row");
-  el(row, "span", label);
+  const row = el(parent, "div", null, "row item");
+  el(row, "span", label, "field");
   step(row, index, min, max, value);
 }
 
-function visit(parent, cost) {
-  group(parent, modes, state[1], index => state[1] = index);
-  const [,, offset, start, duration, guests, birthday] = state;
-  const next = thresholds.find(hours => hours > duration);
-  const promo = el(parent, "div", null, "card promo");
-  el(promo, "strong", "🎁 Пятый час бесплатно");
-  const active = !cost.daily && next && start + next <= 26 && !isDaily(next);
-  const weekday = date(offset).getUTCDay();
-  const dayWindow = !state[1] && weekday >= 1 && weekday <= 4;
-  const hint = dayWindow && guests > 6 && start < 16 && start + duration > 11;
-  el(promo, "p", cost.daily ? copy[25] :
-    cost.gifts ? "Учтены часы в подарок: " + cost.gifts :
-    hint ? copy[26] : "Основной тариф: 4+1 или 8+2 часа");
-  if (active) button(promo, "Выбрать " + next + " ч", () => set(4, next));
-  const day = el(parent, "div", null, "row");
-  button(day, "Дата ▾", () => { calendar = !calendar; render(); });
-  step(day, 2, +(initial.min > 24), initial.horizon, dayName());
-  if (calendar) {
-    const grid = el(parent, "div", null, "cal");
-    for (let d = +(initial.min > 24); d <= initial.horizon; d++) {
-      button(grid, date(d).toISOString().slice(5, 10).split("-").reverse().join("."), () => {
-        calendar = false;
-        set(2, d);
-      }, d === offset);
-    }
-    return;
-  }
-  field(parent, "Начало", 3, minHour(), 24, clock(start));
-  const line = el(parent, "div", null, "line");
-  for (let hour = 10; hour < 26; hour++) {
-    const chosen = hour >= start && hour < start + duration;
-    const gift = chosen && !cost.daily && thresholds.includes(hour - start + 1);
-    const node = button(line, gift ? "🎁" : "", () => set(3, hour), chosen, hour < minHour() || hour > 24);
-    node.className += " slot" + (gift ? " gift" : !chosen && dayWindow && guests <= 6 && hour >= 11 && hour < 16 ? " day" : "");
-    node.setAttribute("aria-label", clock(hour));
-  }
-  const scale = el(parent, "div", null, "row");
-  ["10:00", "16:00", "02:00"].forEach(label => el(scale, "small", label));
-  field(parent, "Часов", 4, 2, Math.min(12, 26 - start), duration + " ч");
-  const progress = el(parent, "div", null, "progress");
-  for (let i = 1; i <= duration; i++) el(progress, "span", null, !cost.daily && thresholds.includes(i) ? "gift" : "");
-  field(parent, "Гостей", 5, 1, 15);
-  const row = el(parent, "div", null, "row");
-  el(row, "small", "В честь дня рождения −10%");
-  button(row, birthday ? "✓ Выбрано" : "Выбрать", () => set(6, 1 - birthday), birthday, cost.daily || duration < birthdayMin);
-  el(parent, "small", copy[24]);
+function visit(parent) {
+  const [,,, start, duration] = state;
+  const fields = el(parent, "section", null, "card");
+  field(fields, copy[36], 2, +(initial.min > 24), initial.horizon, dayName());
+  field(fields, copy[37], 3, minHour(), 24, clock(start));
+  field(fields, copy[38], 4, 2, Math.min(12, 26 - start), duration + " ч");
+  field(fields, copy[39], 5, 1, 15);
+  el(parent, "small", copy[21]);
+}
+
+function offers(parent, cost) {
+  const birthday = state[6];
+  const rows = [
+    [copy[16], copy[17]],
+    [copy[24], copy[17]],
+    [copy[13], copy[18]],
+    [copy[11], copy[cost.daily ? 27 : 23] + " " + copy[43], () => set(6, 1 - birthday), birthday,
+      !birthday && (cost.daily || state[4] < birthdayMin)],
+    [copy[19], copy[20], () => set(19, state[19] ^ 4), state[19] & 4],
+  ];
+  rows.forEach(([title, detail, choose, selected, disabled]) => {
+    const row = el(parent, "div", null, "row card");
+    const label = el(row, "div");
+    el(label, "p", title);
+    el(label, "small", detail);
+    if (choose) button(row, copy[selected ? 26 : 25], choose, selected, disabled);
+  });
 }
 
 function extras(parent) {
+  el(parent, "h2", copy[state[1] ? 35 : 29]);
   group(parent, edges.slice(0, 3).map((edge, i) =>
-    copy[10 + i] + " (" + state.slice(7 + edge, 7 + edges[i + 1]).filter(Boolean).length + ")"),
-    category, index => category = index);
+    copy[4 + i] + " (" + state.slice(7 + edge, 7 + edges[i + 1]).filter(Boolean).length + ")"),
+    category, index => category = index, "div", "", state[1] ? 0 : -1);
+  const list = el(parent, "div", null, "options");
   for (let index = edges[category]; index < edges[category + 1]; index++) {
     const [name, amount, max] = items[index];
-    const row = el(parent, "div", null, "row item");
+    const row = el(list, "div", null, "row item");
     const label = el(row, "div", null, "label");
     el(label, "p", name);
-    el(label, "small", money(amount) + (index < 4 ? " / " + copy[13 + index] : ""));
+    el(label, "small", money(amount));
     if (max === 1) button(row, state[7 + index] ? "✓ Выбрано" : "Выбрать",
       () => set(7 + index, 1 - state[7 + index]), state[7 + index]);
     else step(row, 7 + index, 0, max);
   }
-  const prep = el(parent, "div", null, "card");
-  el(prep, "small", copy[17]);
+  const prep = el(parent, "div", null, "card prep");
+  el(prep, "strong", copy[30]);
   preparations.forEach((label, i) => {
+    if (!i && state[1]) return;
     const flag = 1 << i;
-    button(el(prep, "div", null, "row"), (state[19] & flag ? "✓ " : "□ ") + label + " 0 ₽",
+    const tile = button(el(prep, "div", null, "row"), null,
       () => set(19, state[19] ^ flag), state[19] & flag, !(i ? state[12] : state.slice(7, 11).some(Boolean)));
+    tile.className += " tile";
+    tile.setAttribute("aria-pressed", !!(state[19] & flag));
+    el(tile, "span", state[19] & flag ? "✓" : "", "mark");
+    el(tile, "span", label + " 0 ₽");
   });
-  el(prep, "small", copy[18]);
+  el(prep, "small", copy[7]);
 }
 
 function receipt(parent, cost) {
-  const ticket = el(parent, "article", null, "card");
+  el(parent, "h2", copy[31]);
+  const ticket = el(parent, "article", null, "card ticket");
   const head = el(ticket, "div", null, "row");
-  ["Зал|" + halls[state[0]], "Время|" + clock(state[3]) + "–" + clock(state[3] + state[4]), "Гостей|" + state[5]]
+  [(state[1] ? "Беседка|" : "Баня|") + halls[state[0]], "Время|" + clock(state[3]) + "–" + clock(state[3] + state[4]), "Гостей|" + state[5]]
     .forEach(value => {
       const [label, data] = value.split("|"), cell = el(head, "div");
       el(cell, "small", label);
       el(cell, "p", data);
     });
   el(ticket, "small", dayName() + " / " + modes[state[1]]);
-  const entries = [["Аренда, " + state[4] + " ч", money(cost.rent)]];
+  const rental = cost.daily || cost.free || cost.birthday ? copy[32] : copy[33];
+  const entries = [[rental + ", " + state[4] + " ч", money(cost.rent - cost.free - cost.birthday)]];
   items.forEach((item, i) => {
     if (cost.extras[i]) entries.push([item[0] + " × " + state[7 + i], money(cost.extras[i])]);
   });
@@ -206,38 +214,41 @@ function receipt(parent, cost) {
   if (entries.length > 4) {
     const pages = Math.ceil(entries.length / 4);
     const row = el(parent, "div", null, "row");
-    button(row, "←", () => { details--; render(); }, false, !details);
+    button(row, "←", () => { details--; render(); }, false, !details).className = "step";
     el(row, "small", (details + 1) + " / " + pages);
-    button(row, "→", () => { details++; render(); }, false, details + 1 === pages);
+    button(row, "→", () => { details++; render(); }, false, details + 1 === pages).className = "step";
   }
-  const gifts = el(ticket, "div", null, "card promo");
-  el(gifts, "strong", "🎁 " + copy[19]);
-  if (cost.free) el(gifts, "p", "Акция " + (cost.gifts === 2 ? "8+2" : "4+1") + " / −" + money(cost.free));
-  if (cost.birthday) el(gifts, "p", "День рождения −10% / −" + money(cost.birthday));
-  if (cost.daily) el(gifts, "p", "Дневной тариф 1 500 ₽/ч");
-  if (cost.savings) el(gifts, "p", "Экономия " + money(cost.savings));
-  el(gifts, "small", copy[18] + (state[19] & 1 ? " / запарка бесплатно" : ""));
-  const total = el(ticket, "div", null, "row tear");
+  const gifts = el(ticket, "div", null, "card promo gifts");
+  el(gifts, "strong", "🎁 " + copy[8]);
+  el(el(gifts, "div"), "small", copy[7]);
+  const bonuses = [
+    [cost.free, "Акция " + (cost.gifts === 2 ? "8+2" : "4+1")],
+    [cost.birthday, copy[42]],
+  ];
+  bonuses.forEach(([value, label]) => {
+    if (!value) return;
+    const row = el(gifts, "div", null, "row");
+    el(row, "span", label);
+    el(row, "strong", money(value));
+  });
+  if (state[19] & 4) el(gifts, "div", copy[19] + " " + copy[20]);
+  const stub = el(ticket, "div", null, "tear stub");
+  const total = el(stub, "div", null, "row");
   el(total, "strong", money(cost.total), "money");
-  el(total, "strong", "≈ " + money(Math.round(cost.total / state[5])) + " (на " + state[5] + ")");
-  el(ticket, "small", "Предоплата для брони " + money(advance) + (cost.birthday ? " + паспорт именинника" : ""));
+  el(total, "strong", share(cost.total));
+  el(stub, "small", copy[14] + money(advance) + (cost.birthday ? copy[15] : ""));
+  el(el(stub, "p"), "small", copy[22]);
 }
 
-function rules(parent) {
-  const panel = el(parent, "section", null, "card rules");
-  el(panel, "h2", copy[1]);
-  copy.slice(20, 24).forEach(line => el(panel, "p", line));
-}
-
-async function send() {
+async function send(payload) {
   busy = true;
   notice = "";
   render();
   try {
-    const answer = JSON.parse((await bridge.request("m1|" + state.join("|"))).result);
-    notice = answer.ok ? copy[27] : answer.error;
+    const answer = JSON.parse((await bridge.request(payload)).result);
+    notice = answer.ok ? "" : answer.error;
   } catch {
-    notice = copy[28];
+    notice = copy[10];
   }
   busy = false;
   render();
@@ -245,31 +256,40 @@ async function send() {
 
 function render() {
   root.textContent = "";
-  const heading = el(root, "div", null, "row");
+  const heading = el(root, "header");
+  const top = el(heading, "div", null, "row");
+  el(top, "small", copy[12], "tagline");
+  const actions = el(top, "div", null, "group");
+  button(actions, copy[9], () => send("my_requests"), false, busy);
+  button(actions, copy[48], () => send("rules"), false, busy);
   el(heading, "h2", copy[0]);
-  button(heading, copy[showRules ? 2 : 1], () => {
-    showRules = !showRules;
-    render();
-  });
-  if (showRules) {
-    rules(root);
-    return;
+  group(root, [copy[1], copy[44], copy[45], copy[2]],
+    tab, index => tab = index, "nav");
+  group(root, [state[1] ? modes[0] : "✓ " + modes[0], state[1] ? "✓ " + copy[34] : copy[34]], state[1], index => {
+    state[1] = index;
+    if (index) dropSteam();
+    details = 0;
+  }, "div", "segment");
+  if (!tab) {
+    group(root, [halls[0], halls[1], "Любая"], state[0], index => state[0] = index, "div", "segment hall");
+    el(root, "small", state[0] === 2 ? copy[3] : "", "hall-note");
   }
-  group(root, halls, state[0], index => state[0] = index);
-  if (!tab) el(root, "p", state[0] === 2 ? copy[9] : copy.slice(state[1] ? 7 : 6, 9).join(" / "), "chips");
-  group(root, copy.slice(3, 6).map((label, index) => "0" + (index + 1) + " " + label), tab, index => tab = index, "nav");
   const view = el(root, "main");
   const cost = calculate();
-  [visit, extras, receipt][tab](view, cost);
-  if (!tab && calendar) return;
-  if (tab < 2) {
-    const row = el(view, "div", null, "row end");
-    el(row, "small", cost.daily ? "Дневной тариф 1 500 ₽/ч" : cost.free ? "Час в подарок" : "Предварительный расчёт");
-    el(row, "strong", money(cost.total));
+  [visit, extras, offers, receipt][tab](view, cost);
+  if (!tab) {
+    const total = el(root, "div", null, "row estimate");
+    el(total, "strong", money(cost.total), "money");
+    if (cost.gifts) el(total, "small", cost.gifts === 1 ? "Час в подарок" : "2 часа в подарок", "badge");
+    el(total, "small", share(cost.total), "badge");
   }
   const footer = el(root, "footer");
-  button(footer, tab < 2 ? "Далее" : busy ? "Отправляем…" : copy[29],
-    tab < 2 ? () => { tab++; render(); } : send, true, busy);
+  if (tab === 3) {
+    const actions = el(footer, "div", null, "group");
+    [46, 47].forEach((label, i) => button(actions, copy[label],
+      () => send((i ? "f1|" : "s1|") + state.join("|")), false, busy));
+    button(footer, copy[busy ? 41 : 28], () => send("m1|" + state.join("|")), true, busy);
+  }
   if (notice) el(footer, "p", notice, "end");
 }
 

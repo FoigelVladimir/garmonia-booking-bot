@@ -31,7 +31,7 @@ def book(booking, chat, visit):
 def test_same_day_replacement_quota_and_omsk_sheet_row(tmp_path):
     booking = Booking(tmp_path / "quotes.sqlite3", clock=THURSDAY.timestamp)
     for offset in (1, 1, 2, 3, 4):
-        book(booking, 123, Visit(offset=offset))
+        book(booking, 123, Visit(offset=offset, birthday=1))
     rows = list(reversed(booking.inquiries_table(123)))
     assert [row["status"] for row in rows] == ["superseded", "superseded", "delivered", "delivered", "delivered"]
     assert len(booking.crm.rows) == 5
@@ -43,6 +43,8 @@ def test_same_day_replacement_quota_and_omsk_sheet_row(tmp_path):
     sheet_row = booking.inquiries.sheet_row(5, THURSDAY.timestamp(), snapshot, None)
     assert sheet_row[1] == "19.11.2026 в 10:00"
     assert sheet_row[7].endswith("18:00")
+    assert "День рождения:" in sheet_row[14] and "Скидку подтвердит администратор." in sheet_row[14]
+    assert any("Скидку подтвердит администратор." in message["text"] for message in booking.messages(123))
     assert MylnyaSheets.archive_year(sheet_row, datetime(2026, 12, 1, tzinfo=ZONE)) == 2026
     assert MylnyaSheets.archive_year(sheet_row, datetime.fromisoformat(snapshot["start"])) is None
 
@@ -93,40 +95,75 @@ def test_legacy_crm_settings_are_ignored(monkeypatch):
 def test_telegram_widget_and_simple_use_same_booking_flow(tmp_path):
     calls = []
 
-    def call(method, payload):
+    def call(method, payload, *, timeout):
         calls.append((method, payload))
         if method == "sendWidget":
             return {"message_id": 42}
 
-    booking = Booking(tmp_path / "telegram.sqlite3", clock=THURSDAY.timestamp)
-    telegram = TelegramBooking(call, booking)
+    transport = call
+
+    def dispatch(method, payload, *, timeout):
+        return transport(method, payload, timeout=timeout)
+
+    booking = Booking(tmp_path / "telegram.sqlite3", clock=THURSDAY.timestamp, transport=dispatch)
+    telegram = TelegramBooking(dispatch, booking)
     chat = {"id": 123, "type": "private"}
-    telegram.process({"message": {"chat": chat, "text": "/start"}})
+    update_id = 0
+
+    def process(update, *, deliver_widget=False):
+        nonlocal update_id
+        update_id += 1
+        if "message" in update:
+            update["message"]["from"] = {"id": 123}
+        telegram.poller.process(0, {"update_id": update_id, **update})
+        if deliver_widget:
+            while booking.worker.send_one():
+                pass
+
+    process({"message": {"chat": chat, "text": "/start"}}, deliver_widget=True)
     assert calls[-1][0] == "sendWidget"
     assert len(calls[-1][1]["chat_data"].encode()) <= 1024
-    telegram.process({"widget_query": {"id": "w", "chat": chat, "from": {"id": 123}, "message_id": 42,
+    process({"widget_query": {"id": "w", "chat": chat, "from": {"id": 123}, "message_id": 42,
                                        "data": Visit(hall=2, offset=1).payload()}})
     assert calls[-1][0] == "answerWidgetQuery" and '"ok":1' in calls[-1][1]["data"]
     assert "Любая свободная" in booking.messages(123)[-1]["text"]
-    telegram.process({"message": {"chat": chat, "text": "/simple 2026-11-21 18 3 6 любая баня"}})
+    for payload, reply in (("rules", "Правила бани"), ("my_requests", "У вас пока нет заявок.")):
+        process({"widget_query": {"id": payload, "chat": chat, "from": {"id": 123},
+                                           "message_id": 42, "data": payload}})
+        assert calls[-1][0] == "answerWidgetQuery" and '"ok":1' in calls[-1][1]["data"]
+        assert reply in booking.messages(123)[-1]["text"]
+    process({"message": {"chat": chat, "text": "/simple 2026-11-21 18 3 6 любая баня"}})
     assert "21.11.2026" in booking.messages(123)[-1]["text"]
-    telegram.process({"message": {"chat": chat, "text": "Иван, +79991234567"}})
+    process({"message": {"chat": chat, "text": "Иван, +79991234567"}})
     action = booking.messages(123)[-1]["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
-    telegram.process({"callback_query": {"id": "b", "message": {"chat": chat},
+    process({"callback_query": {"id": "b", "message": {"chat": chat},
                                          "from": {"id": 123}, "data": action}})
     assert booking.inquiries_table(123)[0]["snapshot"]["hall_id"] == "any"
 
-    def unavailable(method, payload):
+    def unavailable(method, payload, *, timeout):
         if method == "sendWidget":
             raise TelegramError("sendWidget: unavailable", definite=True)
-        call(method, payload)
+        return call(method, payload, timeout=timeout)
 
-    telegram.call = unavailable
-    telegram.process({"message": {"chat": chat, "text": "/start"}})
-    assert calls[-1][0] == "sendMessage" and "/simple" in calls[-1][1]["text"]
+    transport = unavailable
+    process({"message": {"chat": chat, "text": "/start"}}, deliver_widget=True)
+    notice = next(payload for method, payload in reversed(calls)
+                  if method == "sendMessage" and "Калькулятор не открылся" in payload["text"])
+    action = notice["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+    process({"callback_query": {"id": "fallback", "message": {"chat": chat}, "from": {"id": 123}, "data": action}})
+    assert "Что хотите забронировать?" in booking.messages(123)[-1]["text"]
 
 
-def test_browser_full_booking(tmp_path):
+def test_mylnya_crm_rejects_harmony_spreadsheet(monkeypatch):
+    monkeypatch.setenv("GOOGLE_SHEETS_ID", "harmony")
+    monkeypatch.setenv("MYLNYA_GOOGLE_SHEETS_ID", "harmony")
+    monkeypatch.setenv("MYLNYA_GOOGLE_CREDENTIALS_FILE", "unused.json")
+    with pytest.raises(ValueError, match="отдельную Google Таблицу"):
+        configured_crm()
+
+
+@pytest.mark.parametrize("width", [320, 390])
+def test_browser_full_booking(tmp_path, width):
     with PreviewServer(0, Booking(tmp_path / "preview.sqlite3", clock=THURSDAY.timestamp)) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -135,50 +172,162 @@ def test_browser_full_booking(tmp_path):
                 browser = playwright.chromium.launch(channel=os.getenv("MYLNYA_TEST_BROWSER"))
                 page = browser.new_page(viewport={"width": 980, "height": 900})
                 page.goto(server.origin)
+                page.add_style_tag(content=f".phone{{width:{width + 26}px}}#widget{{max-width:none}}")
                 frame = page.frame_locator("#widget")
+                steps = ["Визит", "Опции", "Акции", "Расчёт"]
+                expect(frame.locator("nav button")).to_have_text(steps)
+                for step in steps:
+                    frame.get_by_role("button", name=step, exact=True).click()
+                    assert frame.locator("body").evaluate(
+                        """body => body.scrollWidth === innerWidth && body.offsetHeight <= 600 &&
+                            [...body.querySelectorAll('button')].every(b => b.scrollWidth <= b.clientWidth + 1)"""
+                    ), (width, step)
+                primary = frame.locator("footer>.on")
+                expect(frame.locator(".ticket .row small").first).to_have_text("Баня")
+                expect(frame.locator(".gifts > strong")).to_have_text("🎁 Подарки для вас")
+                expect(frame.locator(".gifts > div").first).to_have_text("🌿 Травяной чай в подарок")
+                assert primary.bounding_box()["height"] >= 44
+                assert primary.evaluate("button => getComputedStyle(button).fontFamily.startsWith('Georgia')")
+                frame.get_by_role("button", name="Визит", exact=True).click()
+                expect(frame.get_by_text("Место, в котором можно выдохнуть")).to_be_visible()
+                expect(frame.get_by_text("Предварительный расчёт")).to_have_count(0)
+                expect(frame.get_by_text("Дети до 10 лет бесплатно")).to_be_visible()
+                expect(frame.get_by_text("Отмена за 48 часов до визита или раньше")).to_have_count(0)
+                frame.get_by_role("button", name="Акции").click()
+                expect(frame.get_by_text("−15% гостям с инвалидностью")).to_be_visible()
+                accessibility = frame.locator(".card", has_text="−15% гостям с инвалидностью").get_by_role("button")
+                accessibility.click()
+                expect(accessibility).to_have_text("Выбрано")
+                assert not server.booking.messages(123)
+                frame.get_by_role("button", name="Расчёт").click()
+                expect(frame.locator(".ticket")).to_contain_text("−15% гостям с инвалидностью")
+                frame.get_by_role("button", name="Акции").click()
+                accessibility.click()
+                expect(frame.get_by_text("Без скидки на продление", exact=False)).to_be_visible()
+                frame.get_by_role("button", name="Визит", exact=True).click()
+                day = frame.locator(".item", has_text="Дата заезда")
+                previous = day.locator(".count").inner_text()
+                assert previous == "Чт, 19.11.2026"
+                day.get_by_role("button", name="+").click()
+                expect(day.locator(".count")).to_have_text("Пт, 20.11.2026")
+                day.get_by_role("button", name="−").click()
+                expect(day.locator(".count")).to_have_text(previous)
+                expect(frame.get_by_role("button", name="Дата заезда")).to_have_count(0)
+                expect(frame.get_by_role("button", name="След. выходные")).to_have_count(0)
                 expect(page.locator("#zlib")).to_contain_text("PASS")
-                expect(frame.get_by_text("Пятый час бесплатно", exact=False)).to_be_visible()
-                expect(frame.get_by_text("Скидка 15%", exact=False)).to_be_visible()
-                frame.get_by_role("button", name="Правила бани").click()
-                expect(frame.get_by_text("за 48 часов", exact=False)).to_be_visible()
-                frame.get_by_role("button", name="Назад").click()
-                frame.get_by_role("button", name="Выбрать 5 ч").click()
-                expect(frame.get_by_text("Учтены часы в подарок: 1")).to_be_visible()
+                frame.get_by_role("button", name="Правила").click()
+                expect(page.get_by_text("Скидка 15%", exact=False)).to_be_visible()
+                expect(page.get_by_text("за 48 часов", exact=False)).to_be_visible()
+                expect(frame.get_by_text("Дата заезда", exact=True)).to_be_visible()
                 page.get_by_role("button", name="Пятница 14:00–17:00").click()
-                frame.get_by_role("button", name="Выбрать 5 ч").click()
-                frame.get_by_role("button", name="Выбрать 10 ч").click()
-                expect(frame.get_by_text("Учтены часы в подарок: 2")).to_be_visible()
-                frame.get_by_role("button", name="03 Расчёт").click()
+                frame.get_by_role("button", name="Акции").click()
+                expect(frame.locator(".card", has_text="4+1: час в подарок").get_by_role("button")).to_have_count(0)
+                frame.get_by_role("button", name="Визит", exact=True).click()
+                hours = frame.locator(".item", has_text="Часов отдыха").get_by_role("button", name="+")
+                for _ in range(2):
+                    hours.click()
+                frame.get_by_role("button", name="Акции").click()
+                birthday = frame.locator(".card", has_text="В честь дня рождения").get_by_role("button")
+                expect(frame.locator(".card", has_text="В честь дня рождения")).to_contain_text(
+                    "Скидку подтвердит администратор."
+                )
+                birthday.click()
+                expect(birthday).to_have_text("Выбрано")
+                frame.get_by_role("button", name="Расчёт").click()
+                expect(frame.locator(".money")).to_have_text("12 150 ₽")
+                frame.get_by_role("button", name="Акции").click()
+                birthday.click()
+                frame.get_by_role("button", name="Визит", exact=True).click()
+                expect(frame.locator(".estimate")).to_contain_text("Час в подарок")
+                expect(frame.locator(".estimate")).to_contain_text("13 500 ₽")
+                frame.get_by_role("button", name="Расчёт").click()
+                expect(frame.locator(".ticket .item").first).to_have_text("Аренда со скидкой, 5 ч13 500 ₽")
+                expect(frame.locator(".ticket .stub")).to_contain_text("≈ 2 700 ₽ (на 5)")
+                expect(frame.locator(".ticket .stub")).to_contain_text("Предоплата для брони")
+                expect(frame.locator(".ticket")).to_contain_text("Пт, 20.11.2026")
+                expect(frame.locator(".ticket .stub")).to_contain_text("Отмена за 48 часов до визита или раньше")
+                expect(frame.locator(".ticket .tear")).to_have_count(2)
+                expect(frame.locator(".ticket")).not_to_contain_text("экономия", ignore_case=True)
+                frame.get_by_role("button", name="Визит", exact=True).click()
+                for _ in range(5):
+                    hours.click()
+                frame.get_by_role("button", name="Расчёт").click()
+                expect(frame.locator(".ticket .stub")).to_be_visible()
                 expect(frame.get_by_text("Акция 8+2", exact=False)).to_be_visible()
-                expect(frame.get_by_text("27 500 ₽", exact=True)).to_be_visible()
+                expect(frame.locator(".money")).to_have_text("27 500 ₽")
                 page.get_by_role("button", name="Дневной 14:00–17:00").click()
                 expect(frame.get_by_text("6 000 ₽", exact=True)).to_be_visible()
-                frame.get_by_role("button", name="Любая свободная").click()
+                position = frame.locator("main").evaluate("node => node.offsetTop")
+                height = frame.locator("body").evaluate("node => node.offsetHeight")
+                frame.get_by_role("button", name="Любая").click()
                 expect(frame.get_by_text("Зал уточнит администратор")).to_be_visible()
-                expect(frame.locator(".line button")).to_have_count(16)
-                frame.get_by_role("button", name="13:00", exact=True).click()
+                assert frame.locator("main").evaluate("node => node.offsetTop") == position
+                assert frame.locator("body").evaluate("node => node.offsetHeight") == height
+                expect(frame.get_by_text("Дата заезда", exact=True)).to_be_visible()
+                frame.locator(".item", has_text="Время начала").get_by_role("button", name="−").click()
                 expect(frame.get_by_text("4 500 ₽", exact=True)).to_be_visible()
-                frame.get_by_role("button", name="14:00", exact=True).click()
-                expect(frame.get_by_text("Пятый час бесплатно", exact=False)).to_be_visible()
-                expect(frame.get_by_text("Дневной тариф с акцией не суммируется")).to_be_visible()
-                expect(frame.get_by_role("button", name="Выбрать 5 ч")).to_have_count(0)
+                frame.locator(".item", has_text="Время начала").get_by_role("button", name="+").click()
+                frame.get_by_role("button", name="Акции").click()
+                expect(frame.locator(".card", has_text="Дневной тариф 1 500 ₽/ч").get_by_role("button")).to_have_count(0)
+                expect(birthday).to_be_disabled()
+                expect(frame.get_by_text("Не действует с дневным тарифом.", exact=False)).to_be_visible()
+                accessibility.click()
+                frame.get_by_role("button", name="Визит", exact=True).click()
                 frame.get_by_role("button", name="Мироновна").click()
                 expect(frame.get_by_text("6 000 ₽", exact=True)).to_be_visible()
-                frame.get_by_role("button", name="02 Дополнения").click()
+                frame.get_by_role("button", name="Опции").click()
+                expect(frame.locator(".money")).to_have_count(0)
+                expect(frame.locator(".options .item")).to_have_count(5)
+                for category, count in (("Мангал", 3), ("Текстиль", 4), ("Пар", 5)):
+                    frame.get_by_role("button", name=f"{category} (0)").click()
+                    expect(frame.locator(".options .item")).to_have_count(count)
+                    assert frame.locator(".options").evaluate(
+                        """list => [...list.querySelectorAll('.item')].every(row =>
+                            row.scrollWidth <= row.clientWidth + 1 &&
+                            [...row.querySelectorAll('.label > *')].every(label => label.getClientRects().length === 1))"""
+                    )
+                frame.locator(".item", has_text="Веник Дуб Канадский").get_by_role("button", name="+").click()
+                assert frame.locator("body").evaluate("b => b.offsetHeight <= 600 && b.scrollWidth === innerWidth")
+                frame.locator(".item", has_text="Веник Дуб Канадский").get_by_role("button", name="−").click()
                 frame.locator(".item", has_text="Веник Берёза").get_by_role("button", name="+").click()
                 frame.get_by_role("button", name="Запарить веники", exact=False).click()
-                frame.get_by_role("button", name="03 Расчёт").click()
-                expect(frame.get_by_text("6 400 ₽", exact=True)).to_be_visible()
+                frame.get_by_role("button", name="Беседка (без топки)").click()
+                expect(frame.get_by_text("Опции беседки")).to_be_visible()
+                expect(frame.get_by_role("button", name="Пар (0)")).to_be_disabled()
+                expect(frame.get_by_text("Запарить веники", exact=False)).to_have_count(0)
+                expect(frame.get_by_text("Уголь для мангала")).to_be_visible()
+                frame.get_by_role("button", name="Расчёт").click()
+                expect(frame.locator(".ticket .row small").first).to_have_text("Беседка")
+                expect(frame.locator(".ticket")).not_to_contain_text("Веник")
+                frame.get_by_role("button", name="Баня с парной").click()
+                frame.get_by_role("button", name="Опции").click()
+                frame.get_by_role("button", name="Пар (0)").click()
+                frame.locator(".item", has_text="Веник Берёза").get_by_role("button", name="+").click()
+                frame.get_by_role("button", name="Запарить веники", exact=False).click()
+                frame.get_by_role("button", name="Расчёт").click()
+                expect(frame.locator(".money")).to_have_text("6 400 ₽")
+                expect(frame.locator(".ticket")).to_contain_text("−15% гостям с инвалидностью")
                 bounds = page.locator("#widget").bounding_box()
-                assert bounds["width"] == 375
+                assert bounds["width"] == width
                 assert bounds["height"] <= 600
-                frame.get_by_role("button", name="Сохранить и отправить заявку").click()
+                frame.get_by_role("button", name="Текст для друзей").click()
+                share = page.locator("#messages .bubble").filter(has_text="Мыльня-Купальня").last
+                expect(share).to_contain_text("6 400 ₽")
+                expect(share).not_to_contain_text("инвалидностью")
+                frame.get_by_role("button", name="Сохранить", exact=True).click()
+                expect(page.get_by_text("Расчёт сохранён.", exact=False)).to_be_visible()
+                page.get_by_role("button", name="Открыть расчёт").click()
+                frame.get_by_role("button", name="Расчёт", exact=True).click()
+                expect(frame.locator(".money")).to_have_text("6 400 ₽")
+                expect(frame.locator(".ticket")).to_contain_text("−15% гостям с инвалидностью")
+                frame.get_by_role("button", name="Забронировать визит").click()
                 expect(page.locator("#payload")).to_contain_text("m1|")
                 assert len(page.locator("#payload").inner_text().encode()) <= 64
                 expect(page.get_by_text("Напишите имя и номер телефона", exact=False)).to_be_visible()
                 page.get_by_role("textbox", name="Сообщение боту").fill("Иван, будем к 18:00, +79991234567")
                 page.get_by_role("button", name="Отправить сообщение").click()
                 expect(page.get_by_text("Пожелание: будем к 18:00", exact=False)).to_be_visible()
+                expect(page.get_by_text("Скидка 15% для гостей с инвалидностью: уточнит администратор.", exact=False)).to_be_visible()
                 page.get_by_role("button", name="Да, отправить заявку").click()
                 expect(page.get_by_text("Заявка №1 сохранена", exact=False)).to_be_visible()
                 page.get_by_role("button", name="Заявки в SQLite").click()
@@ -186,7 +335,8 @@ def test_browser_full_booking(tmp_path):
                 while server.booking.worker.send_one():
                     pass
                 assert len(server.booking.crm.rows) == 1
-                page.locator("#my-requests").click()
+                assert "Скидка 15%" in server.booking.crm.rows[0][14]
+                frame.get_by_role("button", name="Мои заявки").click()
                 page.get_by_role("button", name="Открыть заявку №1").click()
                 expect(page.get_by_text("Сохранена в стенде", exact=False).last).to_be_visible()
                 browser.close()

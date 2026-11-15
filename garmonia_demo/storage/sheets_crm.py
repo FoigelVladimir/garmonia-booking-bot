@@ -752,6 +752,9 @@ def monthly_title(day):
 
 
 class MonthlySheetsCRM(SheetsCRM):
+    template_title = TEMPLATE_TITLE
+    monthly_headers = MONTHLY_HEADERS
+
     def __init__(self, *args):
         super().__init__(*args)
         self._monthly_tabs = {}
@@ -760,15 +763,15 @@ class MonthlySheetsCRM(SheetsCRM):
     def _ensure_template(self):
         if self._template is not None:
             return self._template
-        sheet = self.ensure_tab(TEMPLATE_TITLE, layout=False)
-        if sheet.col_count < len(MONTHLY_HEADERS):
-            sheet.resize(cols=len(MONTHLY_HEADERS))
+        sheet = self.ensure_tab(self.template_title, layout=False)
+        if sheet.col_count < len(self.monthly_headers):
+            sheet.resize(cols=len(self.monthly_headers))
         extra_headers = sheet.row_values(1)[20:24]
-        if any(extra_headers) and extra_headers[:3] != MONTHLY_HEADERS[20:23]:
+        if any(extra_headers) and extra_headers[:3] != self.monthly_headers[20:23]:
             raise ValueError("Столбцы шаблона заявок отличаются от ожидаемых")
         formula = sheet.get("X1", value_render_option="FORMULA")
-        if extra_headers != MONTHLY_HEADERS[20:24] or not formula or not formula[0] or formula[0][0] != BALANCE_FORMULA:
-            sheet.update(range_name="U1:X1", values=[MONTHLY_HEADERS[20:23] + [BALANCE_FORMULA]],
+        if extra_headers != self.monthly_headers[20:24] or not formula or not formula[0] or formula[0][0] != BALANCE_FORMULA:
+            sheet.update(range_name="U1:X1", values=[self.monthly_headers[20:23] + [BALANCE_FORMULA]],
                          value_input_option="USER_ENTERED")
         sheet.hide()
         sheet.format("U1:X1", {"textFormat": {"bold": True},
@@ -849,7 +852,8 @@ class MonthlySheetsCRM(SheetsCRM):
             if title:
                 self._ensure_template()
                 sheet = self._monthly_tabs.get(title) or self.spreadsheet.worksheet(title)
-                data = {title: sheet.get("A2:W", value_render_option="UNFORMATTED_VALUE")}
+                data = {title: sheet.get("A2:W" if self.is_monthly(title) else "A2:S",
+                                         value_render_option="UNFORMATTED_VALUE")}
             else:
                 data = self.read_booking_rows()
         matches = []
@@ -889,10 +893,13 @@ class MonthlySheetsCRM(SheetsCRM):
             self._status_cache = {order: values[0] for order, values in statuses.items() if len(values) == 1}
             self._status_expires = time.monotonic() + SHEETS_STATUS_CACHE_TTL_SEC
 
+    def existing_order(self, inquiry_id, title):
+        return self.locate(inquiry_id, title)
+
     def append_monthly(self, row, day, label, replaces=None):
         with self._lock:
             sheet = self.get_or_create_monthly_sheet(day)
-            existing = self.locate(row[0], sheet.title)
+            existing = self.existing_order(row[0], sheet.title)
             if existing is None:
                 number = normalize_phone(row[4])
                 values = [*row[:19], "", "Telegram", safe_text(label)]
@@ -905,7 +912,9 @@ class MonthlySheetsCRM(SheetsCRM):
                     raise RuntimeError("Таблица не вернула номер строки")
                 index = int(match[1])
             else:
-                index = existing[1]
+                title, index, _ = existing
+                if title != sheet.title:
+                    sheet = self.spreadsheet.worksheet(title)
             if replaces:
                 self.set_status(replaces, f"{REPLACED}{row[0]}")
             self._sheet_content_changed(sheet)
@@ -952,7 +961,7 @@ class MonthlySheetsCRM(SheetsCRM):
 
     def scrub_archives(self, *, now, excluded_ids=(), fallback_rows=None):
         super().scrub_archives(now=now, excluded_ids=excluded_ids, fallback_rows=fallback_rows)
-        cutoff = now.astimezone(MOSCOW) - timedelta(days=60)
+        cutoff = now.astimezone(self.timezone) - timedelta(days=60)
         with self._lock:
             for title, rows in self.read_booking_rows().items():
                 if not self.is_monthly(title):
@@ -961,7 +970,7 @@ class MonthlySheetsCRM(SheetsCRM):
                 self._ensure_sheet_status_rules(sheet, statuses=MONTHLY_STATUSES)
                 ranges = []
                 for order, (index, row) in self.numbered_rows(rows, monthly=True).items():
-                    if order in excluded_ids or archive_year(row, cutoff, fallback=(fallback_rows or {}).get(order)) is None:
+                    if order in excluded_ids or self.archive_year(row, cutoff, fallback=(fallback_rows or {}).get(order)) is None:
                         continue
                     if any(row[3:6]):
                         ranges.append(f"D{index}:F{index}")

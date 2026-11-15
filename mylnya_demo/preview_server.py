@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from garmonia_demo.storage.repository import encode
+from garmonia_demo.telegram.transport import local_settings as garmonia_settings
 
 from mylnya_demo.booking import Booking
 from mylnya_demo.build_widget import build, public_data, widget_state
@@ -43,6 +44,8 @@ def configured_crm():
         return None
     if not sheet or not key:
         raise ValueError("Укажите оба параметра MYLNYA_GOOGLE_SHEETS_ID и MYLNYA_GOOGLE_CREDENTIALS_FILE.")
+    if sheet.strip() == garmonia_settings().get("GOOGLE_SHEETS_ID", "").strip():
+        raise ValueError("Укажите отдельную Google Таблицу для «Мыльни-Купальни».")
     credential = Path(key).expanduser()
     if not credential.is_absolute():
         credential = HERE / credential

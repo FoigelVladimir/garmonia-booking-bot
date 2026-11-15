@@ -58,6 +58,8 @@ def test_halls_use_the_same_rates_and_discount_excludes_extras():
     {"hour": 24, "duration": 3}, {"hour": 9}, {"duration": 1}, {"duration": 13},
     {"guests": 16}, {"guests": 0}, {"mode": 2}, {"preparation": 1},
     {"quantities": (1,)}, {"quantities": (11,) + (0,) * 11},
+    {"mode": 1, "quantities": (1,) + (0,) * 11},
+    {"mode": 1, "quantities": (0,) * 4 + (1,) + (0,) * 7},
 ])
 def test_rejects_invalid_visits(kwargs):
     with pytest.raises(ValueError):
@@ -65,7 +67,7 @@ def test_rejects_invalid_visits(kwargs):
 
 
 def test_payload_and_build_budgets():
-    visit = Visit(1, 1, 30, 14, 12, 15, 1, tuple(item[2] for item in ITEMS), 3)
+    visit = Visit(1, 0, 30, 14, 12, 15, 1, tuple(item[2] for item in ITEMS), 3, accessibility_discount=True)
     payload = visit.payload()
     assert len(payload.encode()) <= 64
     assert Visit.from_payload(payload) == visit

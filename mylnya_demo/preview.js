@@ -216,7 +216,6 @@ async function start() {
   document.querySelectorAll("[data-case]").forEach(button =>
     button.addEventListener("click", () => scenario(button.dataset.case)));
   $("show-rows").addEventListener("click", () => showRows().catch(report));
-  $("my-requests").addEventListener("click", () => runAction("my_requests").catch(report));
   await refreshMessages();
   setInterval(() => refreshMessages().catch(report), 1200);
   setInterval(() => { if (rowsVisible) showRows().catch(report); }, 2500);
