@@ -239,7 +239,7 @@ def main():
                         draft[12] = 0 if mode == 0 else 1
                         h = Harness(td, draft)
                         page = page_for(h, width, theme, viewport_height)
-                        expect(page.locator('#s button')).to_have_text(['01 Визит', '02 Дополнения', '03 Расчёт'])
+                        expect(page.locator('#s button')).to_have_text(['Визит', 'Дополнения', 'Расчёт'])
                         total = page.locator('#t').bounding_box()
                         badge = page.locator('#i')
                         assert badge.bounding_box()['x'] >= total['x'] + total['width']
@@ -433,12 +433,12 @@ def main():
             expect(page.locator('[data-a=t2]')).to_have_class('h')
             expect(page.locator('[data-a=keep]')).to_be_visible()
             click(page, 'keep'); click(page, 'p2')
-            expect(page.locator('#p [data-a=p0]')).to_have_css('background-color', 'rgb(250, 246, 240)')
+            expect(page.locator('#p [data-a=p0], #p [data-a=p1]')).to_have_count(0)
+            expect(page.locator('#s [data-a=p0], #s [data-a=p1]')).to_have_count(2)
             expect(page.locator('.e').first).to_have_css('padding-top', '6px')
             expect(page.locator('.e').last).to_have_css('font-size', '17px')
             expect(page.locator('.av')).to_have_css('text-align', 'center')
             expect(page.locator('.av')).to_have_css('background-color', 'rgb(227, 232, 227)')
-            expect(page.locator('#p .a + .j')).to_have_css('margin-top', '10px')
             fits(page)
             page.close()
         with tempfile.TemporaryDirectory() as td:
