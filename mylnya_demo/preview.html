@@ -18,9 +18,11 @@ main{display:grid;grid-template-columns:minmax(0,401px) minmax(0,420px);align-it
 .top{display:flex;align-items:center;gap:8px;padding:8px 12px}
 .avatar{background:#234739;border-radius:100%;width:32px;height:32px;display:grid;place-items:center;font-weight:600}
 .chat{padding:8px 12px;max-height:76vh;overflow:auto;scrollbar-width:thin}
+.chat:has(> iframe[data-receipt]){max-height:100vh}
 .bubble{white-space:pre-wrap;overflow-wrap:anywhere;background:#313131;border-radius:12px;padding:8px 12px;margin:8px 0;max-width:100%;width:fit-content;font-size:14px}
 .mine{background:#234739;margin-left:auto}
 iframe{border:0;width:100%;max-width:375px;height:430px;max-height:600px;overflow:hidden;border-radius:12px;display:block}
+iframe[data-receipt]{max-height:none}
 .compose{display:flex;gap:8px;padding:8px 12px}
 input{width:100%;min-width:0;border:1px solid #525247;border-radius:16px;padding:8px 12px;background:#181818;color:inherit}
 button{border:1px solid #545149;border-radius:8px;background:#313131;color:inherit;padding:8px 12px}
@@ -57,8 +59,8 @@ code{white-space:pre-wrap;overflow-wrap:anywhere}
   <aside aria-labelledby="inspector">
     <header><h2 id="inspector">Dev Inspector</h2><small id="crm">Подключаем CRM…</small></header>
     <dl class="metrics">
-      <div><dt>Raw HTML Bytes</dt><dd id="raw">—</dd></div>
-      <div><dt>Zlib (level=9) Bytes</dt><dd id="zlib">—</dd></div>
+      <div><dt>Telegram HTML Bytes</dt><dd id="raw">—</dd></div>
+      <div><dt>Telegram Zlib (level=9) Bytes</dt><dd id="zlib">—</dd></div>
     </dl>
     <div class="payload"><small>Last Payload</small><p><code id="payload">—</code></p><output id="payload-size">0 / 64 bytes</output></div>
     <section aria-label="Сценарии проверки" class="scenarios">

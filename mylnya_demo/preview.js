@@ -57,21 +57,27 @@ window.TelegramWidget = {
     });
   }
 };
-const reportSize = () => parent.postMessage({type:"height", height:document.body.scrollHeight},parentOrigin);
+const reportSize = () => parent.postMessage({
+  type: "height",
+  height: document.body.scrollHeight,
+  receipt: !!document.querySelector(".receipt-finance")
+}, parentOrigin);
 addEventListener("DOMContentLoaded", () => {
   new ResizeObserver(reportSize).observe(document.body);
   reportSize();
 });
 </script>`;
   const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">`;
-  frame.srcdoc = widget.html.replace(/<script>/, () => policy + bridge + "<script>");
+  frame.srcdoc = widget.html.replace(/<!doctype html>/i, doctype => doctype + policy)
+    .replace(/<script>/, () => bridge + "<script>");
 }
 
 window.addEventListener("message", async (event) => {
   if (event.source !== frame.contentWindow || event.origin !== "null") return;
   const data = event.data;
   if (data?.type === "height") {
-    frame.style.height = Math.min(600, Math.max(50, Number(data.height) || 0)) + "px";
+    frame.toggleAttribute("data-receipt", data.receipt === true);
+    frame.style.height = Math.max(50, Number(data.height) || 0) + "px";
     return;
   }
   if (data?.type !== "query" || typeof data.payload !== "string") return;

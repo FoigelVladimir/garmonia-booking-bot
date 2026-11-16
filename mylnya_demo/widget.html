@@ -2,33 +2,47 @@
 <meta charset="utf-8">
 <style>
 :root{--paper:#f6f3eb;--card:#faf7f0;--sand:#e9e3d5;--line:#d8cdb7;--ink:#201e1b;--muted:#756d5f;--green:#204438;--gold:#b96012;--gold-bg:#fbefd8;--serif:Georgia,"Times New Roman",serif}
-*{box-sizing:border-box}body{margin:0;padding:8px 16px;background:var(--paper);color:var(--ink);font:13px/1.2 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+*{box-sizing:border-box}body{margin:0;padding:8px 16px;background:var(--paper);color:var(--ink);font:13px/1.2 system-ui,sans-serif}
 h2,p{margin:0}h2,.label p,.promo strong,footer button,.ticket p{font-family:var(--serif)}h2{font-size:20px;font-weight:600}header h2{font-size:26px;line-height:1.05}
 .row,.group{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:4px 0}.group button{flex:1;min-width:0}
 button{border:1px solid transparent;border-radius:999px;padding:6px 4px;background:var(--sand);color:var(--muted);font:600 12px/1.15 system-ui,sans-serif;white-space:nowrap}button:active{transform:translateY(1px)}button:disabled{opacity:.45}
-.on{background:var(--green);color:var(--card)}.segment{padding:3px;background:var(--sand);border:1px solid var(--line);border-radius:999px}.segment .on{background:var(--card);color:var(--ink)}.hall .on{background:var(--green);color:var(--card)}
+.segment{padding:3px;background:var(--sand);border:1px solid var(--line);border-radius:999px}.segment .on{background:var(--card);color:var(--ink)}
 small{color:var(--muted);font-size:11px}strong{white-space:nowrap}.money{font-size:26px}.count{min-width:66px;text-align:center}.step{width:30px;height:30px;padding:0;color:var(--ink);border-color:var(--line);font-size:15px}.step:disabled{color:var(--muted)}
-.card,.item{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:6px;margin:4px 0}.card .item{border:0;border-radius:0;padding:3px 0;margin:0}.card .item+.item{border-top:1px solid var(--line)}
-.label{min-width:0}.label p,.ticket p{font-size:15px}
-.promo,.badge{background:var(--gold-bg);color:var(--gold);border:1px solid #edce9f}.promo small{color:inherit}.prep{background:var(--sand);color:var(--green)}.prep strong{font-size:14px}.prep .row{margin:0}.tile{padding:4px;display:flex;align-items:center;gap:6px;background:none;color:inherit}.mark{width:16px;height:16px;text-align:center;border:1px solid;border-radius:50%}.on .mark{background:var(--green);color:var(--card)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:6px;margin:4px 0}.card .item{padding:3px 0;margin:0}.card .item+.item{border-top:1px solid var(--line)}
+.label p,.ticket p{font-size:15px}
+.promo,.badge{background:var(--gold-bg);color:var(--gold);border:1px solid #edce9f}.promo small{color:inherit}
 .ticket{padding:8px;border-radius:12px}.tear{position:relative;border-top:1px dashed var(--line);padding-top:6px}.tear:before,.tear:after{content:"";position:absolute;top:-9px;left:-9px;width:8px;height:16px;border:1px solid var(--line);border-left:0;border-radius:0 999px 999px 0;background:var(--paper)}.tear:after{left:auto;right:-9px;transform:rotate(180deg)}
 .stub>.row{margin-top:0}.tagline{font:13px/1.15 var(--serif);border-left:2px solid var(--line);padding-left:6px;color:var(--green)}
 .estimate .money{font-size:20px}.estimate{flex-wrap:wrap}.gifts{font-size:11px}.gifts strong{font-family:inherit}.gifts .row{margin:2px 0}
-.options .label{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 6px}.options .label p,.options .label small{font-size:12px;white-space:nowrap}.options .label small{font-size:11px}.options .count{min-width:16px}.options .step{width:26px;height:26px}.options .group{flex-shrink:0}
+.options h2{font:17px var(--serif);margin:8px 0}
+.chips button,.pick{background:#fff8;color:var(--green);border-color:var(--line)}
+.on,.hall .on,.chips .on,.pick.on,.on .mark{background:var(--green);color:var(--card)}
+.dot,.free{border-radius:999px;background:#8883;color:inherit;padding:2px 5px}
+.dot{margin-left:4px}.filled{background:var(--gold-bg);color:var(--gold)}
+.options .item,.prep{background:white;border:0;border-radius:16px;padding:6px 10px;box-shadow:0 2px 8px #00000008}
+.options .selected{box-shadow:0 2px 8px #00000008,0 0 0 1px #819783;color:var(--green)}
+.options .count{min-width:16px}.options .step{width:26px;height:26px}.item .group{margin:0}
+.pick{border-color:var(--green);padding-inline:8px}
+.prep{margin-top:8px;background:linear-gradient(#edf1e6,#dce5d1);color:var(--green)}
+.tile{width:100%;margin:0;background:none;color:inherit}
+.tile:disabled{opacity:.72}.mark{width:15px;height:15px;text-align:center;border:1px solid;border-radius:4px}
+.free{margin-left:auto;background:#fff8}
+.gift{display:block;border-top:1px dashed var(--line);padding-top:6px;color:inherit}
 
 .badge{border-radius:999px;padding:4px 8px;white-space:nowrap}footer>.on{width:100%;min-height:44px;font-size:16px;margin-top:4px}
 .hall-note{display:block;line-height:16px;min-height:16px}header .group button{flex:none}
-.card .item .group{margin:0}.field{font:500 14px ui-rounded,system-ui}
+.field{font:500 14px ui-rounded,system-ui}
 @media(max-width:340px){body{padding-inline:10px}header h2{font-size:24px}}
 </style>
 <div id="app"></div>
 <script>
 const bridge = window.TelegramWidget;
-const [halls, modes, items, preparations, rates, daytime, advance, thresholds, birthdayMin, labels] = JSON.parse(bridge.publicData);
+const unpack = line => line.replace(/~(.)|[@-_]/g, (c, l) => l || String.fromCharCode(c.charCodeAt() + 1008));
+const [halls, modes, items, preparations, rates, daytime, advance, thresholds, birthdayMin, labels] = JSON.parse(unpack(bridge.publicData));
 const initial = JSON.parse(bridge.chatData);
 const base = Date.parse(initial.day + "T00:00:00Z");
 const state = initial.visit.slice();
-const copy = (initial.copy + "|" + labels).split("|").map(line => line.replace(/~(.)|[@-_]/g, (c, l) => l || String.fromCharCode(c.charCodeAt() + 1008)));
+const copy = (unpack(initial.copy) + "|" + labels).split("|");
 const edges = [0, 5, 8, 12];
 const root = document.getElementById("app");
 let tab = 0, category = 0, details = 0, busy = false, notice = "";
@@ -55,7 +69,14 @@ function group(parent, labels, active, change, tag = "div", cls = "", disabled =
     notice = "";
     render();
   }, index === active, index === disabled));
+  return row;
 }
+
+function pressed(node, value) {
+  node.setAttribute("aria-pressed", !!value);
+}
+
+const hasBrooms = () => state.slice(7, 11).some(Boolean);
 
 function dropSteam() {
   state.fill(0, 7, 7 + edges[1]);
@@ -71,7 +92,7 @@ function set(index, value) {
     state[3] = Math.max(state[3], minHour());
     state[4] = Math.min(state[4], 26 - state[3]);
   }
-  if (!state.slice(7, 11).some(Boolean)) state[19] &= 6;
+  if (!hasBrooms()) state[19] &= 6;
   if (!state[12]) state[19] &= 5;
   details = 0;
   notice = "";
@@ -85,8 +106,8 @@ const dayName = () => {
   return copy[40].split(" ")[day.getUTCDay()] + ", " + day.toISOString().slice(0, 10).split("-").reverse().join(".");
 };
 const minHour = () => state[2] ? 10 : Math.max(10, initial.min);
-const money = value => String(value).replace(/\B(?=(\d{3})+(?!\d))/g, " ") + " ₽";
-const share = total => "≈ " + money(Math.round(total / state[5])) + " (на " + state[5] + ")";
+const money = value => String(value).replace(/\B(?=(\d{3})+(?!\d))/g, " ") + " " + copy[62];
+const share = total => copy[63] + money(Math.round(total / state[5])) + copy[64] + state[5] + ")";
 
 function isDaily(duration) {
   const start = state[3];
@@ -107,15 +128,15 @@ function calculate() {
   }
   const gifts = daily ? 0 : thresholds.filter(hours => duration >= hours).length;
   const birthday = !daily && state[6] && duration >= birthdayMin ? (rent - free) / 10 : 0;
-  const extras = items.map((item, index) => state[7 + index] * item[1]);
-  const total = rent - free - birthday + extras.reduce((sum, value) => sum + value, 0);
-  return {daily, rent, gifts, free, birthday, extras, total};
+  const rental = rent - free - birthday;
+  const total = items.reduce((sum, item, i) => sum + state[7 + i] * item[1], rental);
+  return {daily, rent: rental, gifts, free, birthday, total};
 }
 
 function step(row, index, min, max, label) {
   const controls = el(row, "div", null, "group");
   const value = state[index];
-  button(controls, "−", () => set(index, value - 1), false, value <= min).className = "step";
+  button(controls, copy[61], () => set(index, value - 1), false, value <= min).className = "step";
   el(controls, "strong", label || value, "count");
   button(controls, "+", () => set(index, value + 1), false, value >= max).className = "step";
 }
@@ -153,76 +174,92 @@ function offers(parent, cost) {
     el(label, "small", detail);
     if (choose) button(row, copy[selected ? 26 : 25], choose, selected, disabled);
   });
+  /* PREVIEW_OFFERS_LAYOUT */
 }
 
 function extras(parent) {
+  parent.className = "options";
   el(parent, "h2", copy[state[1] ? 35 : 29]);
-  group(parent, edges.slice(0, 3).map((edge, i) =>
-    copy[4 + i] + " (" + state.slice(7 + edge, 7 + edges[i + 1]).filter(Boolean).length + ")"),
-    category, index => category = index, "div", "", state[1] ? 0 : -1);
-  const list = el(parent, "div", null, "options");
+  const chips = group(parent, copy.slice(4, 7).map((name, i) => copy[56 + i] + " " + name),
+    category, index => category = index, "div", "chips", state[1] ? 0 : -1);
+  for (let i = 0; i < 3; i++) {
+    const chip = chips.children[i];
+    const count = state.slice(7 + edges[i], 7 + edges[i + 1]).filter(Boolean).length;
+    chip.setAttribute("aria-label", copy[4 + i] + " (" + count + ")");
+    pressed(chip, i === category);
+    el(chip, "small", count, count ? "dot filled" : "dot");
+  }
   for (let index = edges[category]; index < edges[category + 1]; index++) {
     const [name, amount, max] = items[index];
-    const row = el(list, "div", null, "row item");
+    const quantity = state[7 + index];
+    const row = el(parent, "div", null, quantity ? "row item selected" : "row item");
     const label = el(row, "div", null, "label");
     el(label, "p", name);
     el(label, "small", money(amount));
-    if (max === 1) button(row, state[7 + index] ? "✓ Выбрано" : "Выбрать",
-      () => set(7 + index, 1 - state[7 + index]), state[7 + index]);
+    if (max === 1) button(row, copy[quantity ? 26 : 25],
+      () => set(7 + index, 1 - quantity), quantity).classList.add("pick");
     else step(row, 7 + index, 0, max);
   }
   const prep = el(parent, "div", null, "card prep");
-  el(prep, "strong", copy[30]);
+  el(prep, "strong", copy[59] + copy[30]);
   preparations.forEach((label, i) => {
     if (!i && state[1]) return;
     const flag = 1 << i;
-    const tile = button(el(prep, "div", null, "row"), null,
-      () => set(19, state[19] ^ flag), state[19] & flag, !(i ? state[12] : state.slice(7, 11).some(Boolean)));
-    tile.className += " tile";
-    tile.setAttribute("aria-pressed", !!(state[19] & flag));
-    el(tile, "span", state[19] & flag ? "✓" : "", "mark");
-    el(tile, "span", label + " 0 ₽");
+    const selected = state[19] & flag;
+    const tile = button(prep, null, () => set(19, state[19] ^ flag), selected, !(i ? state[12] : hasBrooms()));
+    tile.className += " row tile";
+    pressed(tile, selected);
+    el(tile, "span", selected ? copy[60] : "", "mark");
+    el(tile, "span", label);
+    el(tile, "span", money(0), "free");
   });
-  el(prep, "small", copy[7]);
+  el(prep, "small", copy[7], "gift");
 }
 
 function receipt(parent, cost) {
   el(parent, "h2", copy[31]);
   const ticket = el(parent, "article", null, "card ticket");
   const head = el(ticket, "div", null, "row");
-  [(state[1] ? "Беседка|" : "Баня|") + halls[state[0]], "Время|" + clock(state[3]) + "–" + clock(state[3] + state[4]), "Гостей|" + state[5]]
-    .forEach(value => {
-      const [label, data] = value.split("|"), cell = el(head, "div");
-      el(cell, "small", label);
-      el(cell, "p", data);
-    });
+  [[state[1] ? 50 : 51, halls[state[0]]],
+    [52, clock(state[3]) + "–" + clock(state[3] + state[4])], [53, state[5]]].forEach(([label, data]) => {
+    const cell = el(head, "div");
+    el(cell, "small", copy[label]);
+    el(cell, "p", data);
+  });
   el(ticket, "small", dayName() + " / " + modes[state[1]]);
   const rental = cost.daily || cost.free || cost.birthday ? copy[32] : copy[33];
-  const entries = [[rental + ", " + state[4] + " ч", money(cost.rent - cost.free - cost.birthday)]];
+  const entries = [[rental + ", " + state[4] + " ч", money(cost.rent)]];
   items.forEach((item, i) => {
-    if (cost.extras[i]) entries.push([item[0] + " × " + state[7 + i], money(cost.extras[i])]);
+    const quantity = state[7 + i];
+    if (quantity) entries.push([item[0] + " × " + quantity, money(quantity * item[1])]);
   });
   preparations.forEach((label, i) => {
-    if (state[19] & (1 << i)) entries.push([label, "0 ₽"]);
+    if (state[19] & (1 << i)) entries.push([label, money(0)]);
   });
+  /* NATIVE_RECEIPT_ITEMS */
   parent = el(ticket, "div", null, "tear");
   entries.slice(details * 4, details * 4 + 4).forEach(([label, value]) => {
     const row = el(parent, "div", null, "row item");
     el(row, "span", label);
     el(row, "strong", value);
   });
-  if (entries.length > 4) {
-    const pages = Math.ceil(entries.length / 4);
+  const pages = Math.ceil(entries.length / 4);
+  if (pages > 1) {
     const row = el(parent, "div", null, "row");
-    button(row, "←", () => { details--; render(); }, false, !details).className = "step";
+    const page = (delta, disabled) => button(row, copy[67 + (delta > 0)], () => {
+      details += delta;
+      render();
+    }, false, disabled).className = "step";
+    page(-1, !details);
     el(row, "small", (details + 1) + " / " + pages);
-    button(row, "→", () => { details++; render(); }, false, details + 1 === pages).className = "step";
+    page(1, details + 1 === pages);
   }
+  /* END_NATIVE_RECEIPT_ITEMS */
   const gifts = el(ticket, "div", null, "card promo gifts");
-  el(gifts, "strong", "🎁 " + copy[8]);
+  el(gifts, "strong", copy[66] + copy[8]);
   el(el(gifts, "div"), "small", copy[7]);
   const bonuses = [
-    [cost.free, "Акция " + (cost.gifts === 2 ? "8+2" : "4+1")],
+    [cost.free, copy[65] + (cost.gifts === 2 ? "8+2" : "4+1")],
     [cost.birthday, copy[42]],
   ];
   bonuses.forEach(([value, label]) => {
@@ -265,32 +302,32 @@ function render() {
   el(heading, "h2", copy[0]);
   group(root, [copy[1], copy[44], copy[45], copy[2]],
     tab, index => tab = index, "nav");
-  group(root, [state[1] ? modes[0] : "✓ " + modes[0], state[1] ? "✓ " + copy[34] : copy[34]], state[1], index => {
+  group(root, [modes[0], copy[34]].map((label, i) => i === state[1] ? copy[60] + label : label), state[1], index => {
     state[1] = index;
     if (index) dropSteam();
     details = 0;
   }, "div", "segment");
   if (!tab) {
-    group(root, [halls[0], halls[1], "Любая"], state[0], index => state[0] = index, "div", "segment hall");
+    group(root, [halls[0], halls[1], copy[49]], state[0], index => state[0] = index, "div", "segment hall");
     el(root, "small", state[0] === 2 ? copy[3] : "", "hall-note");
   }
-  const view = el(root, "main");
   const cost = calculate();
-  [visit, extras, offers, receipt][tab](view, cost);
+  [visit, extras, offers, receipt][tab](el(root, "main"), cost);
   if (!tab) {
     const total = el(root, "div", null, "row estimate");
     el(total, "strong", money(cost.total), "money");
-    if (cost.gifts) el(total, "small", cost.gifts === 1 ? "Час в подарок" : "2 часа в подарок", "badge");
+    if (cost.gifts) el(total, "small", copy[53 + cost.gifts], "badge");
     el(total, "small", share(cost.total), "badge");
   }
   const footer = el(root, "footer");
   if (tab === 3) {
     const actions = el(footer, "div", null, "group");
-    [46, 47].forEach((label, i) => button(actions, copy[label],
-      () => send((i ? "f1|" : "s1|") + state.join("|")), false, busy));
-    button(footer, copy[busy ? 41 : 28], () => send("m1|" + state.join("|")), true, busy);
+    const submit = operation => () => send(operation + "1|" + state.join("|"));
+    [46, 47].forEach((label, i) => button(actions, copy[label], submit(i ? "f" : "s"), false, busy));
+    button(footer, copy[busy ? 41 : 28], submit("m"), true, busy);
+    /* PREVIEW_RECEIPT_LAYOUT */
   }
-  if (notice) el(footer, "p", notice, "end");
+  if (notice) el(footer, "p", notice);
 }
 
 render();

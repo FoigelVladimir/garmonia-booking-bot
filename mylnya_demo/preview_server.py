@@ -16,7 +16,7 @@ from garmonia_demo.storage.repository import encode
 from garmonia_demo.telegram.transport import local_settings as garmonia_settings
 
 from mylnya_demo.booking import Booking
-from mylnya_demo.build_widget import build, public_data, widget_state
+from mylnya_demo.build_widget import build, compile_widget, public_data, widget_state
 from mylnya_demo.crm import MylnyaSheets
 
 HERE = Path(__file__).resolve().parent
@@ -58,7 +58,9 @@ def configured_crm():
 class PreviewServer(ThreadingHTTPServer):
     def __init__(self, port, booking):
         self.booking = booking
-        self.widget, self.sizes = build()
+        _, self.sizes = build()
+        glass_css = (HERE / "preview-glass.css").read_text(encoding="utf-8")
+        self.widget = compile_widget(preview=True).replace("</style>", glass_css + "</style>", 1)
         self.public_data = public_data()
         super().__init__(("127.0.0.1", port), PreviewHandler)
         self.origin = f"http://127.0.0.1:{self.server_port}"

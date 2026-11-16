@@ -10,7 +10,7 @@ from mylnya_demo.bot import TelegramBooking
 from garmonia_demo.telegram.transport import TelegramError
 from mylnya_demo.crm import MylnyaSheets
 from mylnya_demo.preview_server import PreviewServer, configured_crm
-from mylnya_demo.pricing import ZONE, Visit
+from mylnya_demo.pricing import ITEMS, ZONE, Visit, price
 
 
 THURSDAY = datetime(2026, 11, 19, 10, tzinfo=ZONE)
@@ -182,11 +182,11 @@ def test_browser_full_booking(tmp_path, width):
                         """body => body.scrollWidth === innerWidth && body.offsetHeight <= 600 &&
                             [...body.querySelectorAll('button')].every(b => b.scrollWidth <= b.clientWidth + 1)"""
                     ), (width, step)
-                primary = frame.locator("footer>.on")
-                expect(frame.locator(".ticket .row small").first).to_have_text("Баня")
-                expect(frame.locator(".gifts > strong")).to_have_text("🎁 Подарки для вас")
-                expect(frame.locator(".gifts > div").first).to_have_text("🌿 Травяной чай в подарок")
-                assert primary.bounding_box()["height"] >= 44
+                primary = frame.locator(".receipt-finance .receipt-book")
+                expect(frame.locator(".receipt-visit .receipt-description strong")).to_have_text("Никитична • Баня с парной")
+                expect(frame.locator(".receipt-gift .receipt-description strong")).to_have_text("Травяной чай в подарок")
+                expect(frame.locator(".receipt-gift .receipt-amount")).to_have_text("0 ₽")
+                assert primary.bounding_box()["height"] == 48
                 assert primary.evaluate("button => getComputedStyle(button).fontFamily.startsWith('Georgia')")
                 frame.get_by_role("button", name="Визит", exact=True).click()
                 expect(frame.get_by_text("Место, в котором можно выдохнуть")).to_be_visible()
@@ -194,16 +194,26 @@ def test_browser_full_booking(tmp_path, width):
                 expect(frame.get_by_text("Дети до 10 лет бесплатно")).to_be_visible()
                 expect(frame.get_by_text("Отмена за 48 часов до визита или раньше")).to_have_count(0)
                 frame.get_by_role("button", name="Акции").click()
-                expect(frame.get_by_text("−15% гостям с инвалидностью")).to_be_visible()
-                accessibility = frame.locator(".card", has_text="−15% гостям с инвалидностью").get_by_role("button")
+                coupons = frame.locator(".promo-card")
+                expect(coupons).to_have_count(5)
+                expect(frame.locator(".promo-group-heading")).to_have_text(
+                    ["Срабатывают автоматически", "Особые поводы (по выбору)"]
+                )
+                expect(frame.locator(".promo-card-auto")).to_have_text(["✦ Авто"] * 3)
+                expect(frame.locator(".promo-offers summary")).to_have_count(0)
+                expect(frame.locator(".segment")).to_be_hidden()
+                accessibility_card = coupons.filter(has_text="Гостям с инвалидностью")
+                accessibility = accessibility_card.locator(".promo-card-action")
+                expect(accessibility).to_have_text("Выбрать")
                 accessibility.click()
-                expect(accessibility).to_have_text("Выбрано")
+                expect(accessibility).to_have_text("✓ Выбрано")
                 assert not server.booking.messages(123)
                 frame.get_by_role("button", name="Расчёт").click()
                 expect(frame.locator(".ticket")).to_contain_text("−15% гостям с инвалидностью")
                 frame.get_by_role("button", name="Акции").click()
                 accessibility.click()
-                expect(frame.get_by_text("Без скидки на продление", exact=False)).to_be_visible()
+                birthday_card = coupons.filter(has_text="В честь дня рождения")
+                expect(birthday_card).to_contain_text("без продления")
                 frame.get_by_role("button", name="Визит", exact=True).click()
                 day = frame.locator(".item", has_text="Дата заезда")
                 previous = day.locator(".count").inner_text()
@@ -221,18 +231,18 @@ def test_browser_full_booking(tmp_path, width):
                 expect(frame.get_by_text("Дата заезда", exact=True)).to_be_visible()
                 page.get_by_role("button", name="Пятница 14:00–17:00").click()
                 frame.get_by_role("button", name="Акции").click()
-                expect(frame.locator(".card", has_text="4+1: час в подарок").get_by_role("button")).to_have_count(0)
+                expect(coupons.first.locator("button")).to_have_count(0)
                 frame.get_by_role("button", name="Визит", exact=True).click()
                 hours = frame.locator(".item", has_text="Часов отдыха").get_by_role("button", name="+")
                 for _ in range(2):
                     hours.click()
                 frame.get_by_role("button", name="Акции").click()
-                birthday = frame.locator(".card", has_text="В честь дня рождения").get_by_role("button")
-                expect(frame.locator(".card", has_text="В честь дня рождения")).to_contain_text(
-                    "Скидку подтвердит администратор."
+                birthday = birthday_card.locator(".promo-card-action")
+                expect(birthday_card).to_contain_text(
+                    "подтвердит администратор"
                 )
                 birthday.click()
-                expect(birthday).to_have_text("Выбрано")
+                expect(birthday).to_have_text("✓ Выбрано")
                 frame.get_by_role("button", name="Расчёт").click()
                 expect(frame.locator(".money")).to_have_text("12 150 ₽")
                 frame.get_by_role("button", name="Акции").click()
@@ -241,18 +251,21 @@ def test_browser_full_booking(tmp_path, width):
                 expect(frame.locator(".estimate")).to_contain_text("Час в подарок")
                 expect(frame.locator(".estimate")).to_contain_text("13 500 ₽")
                 frame.get_by_role("button", name="Расчёт").click()
-                expect(frame.locator(".ticket .item").first).to_have_text("Аренда со скидкой, 5 ч13 500 ₽")
-                expect(frame.locator(".ticket .stub")).to_contain_text("≈ 2 700 ₽ (на 5)")
-                expect(frame.locator(".ticket .stub")).to_contain_text("Предоплата для брони")
-                expect(frame.locator(".ticket")).to_contain_text("Пт, 20.11.2026")
-                expect(frame.locator(".ticket .stub")).to_contain_text("Отмена за 48 часов до визита или раньше")
-                expect(frame.locator(".ticket .tear")).to_have_count(2)
+                expect(frame.locator(".receipt-visit .receipt-amount strong")).to_have_text("13 500 ₽")
+                expect(frame.locator(".receipt-visit .receipt-amount small")).to_have_text("за 5 ч")
+                expect(frame.locator(".receipt-share")).to_have_text("≈ 2 700 ₽ / чел")
+                expect(frame.locator(".receipt-split > div").first).to_have_text("Предоплата для брони1 500 ₽")
+                expect(frame.locator(".receipt-split > div").last).to_have_text("Остаток на месте12 000 ₽")
+                expect(frame.locator(".receipt-progress")).to_have_attribute("value", "1500")
+                expect(frame.locator(".receipt-progress")).to_have_attribute("max", "13500")
+                expect(frame.locator(".receipt-visit .receipt-description small")).to_have_attribute("title", "Пт, 20.11.2026")
+                expect(frame.locator(".receipt-cancellation")).to_have_text("Отмена за 48 часов до визита или раньше")
                 expect(frame.locator(".ticket")).not_to_contain_text("экономия", ignore_case=True)
                 frame.get_by_role("button", name="Визит", exact=True).click()
                 for _ in range(5):
                     hours.click()
                 frame.get_by_role("button", name="Расчёт").click()
-                expect(frame.locator(".ticket .stub")).to_be_visible()
+                expect(frame.locator(".receipt-finance")).to_be_visible()
                 expect(frame.get_by_text("Акция 8+2", exact=False)).to_be_visible()
                 expect(frame.locator(".money")).to_have_text("27 500 ₽")
                 page.get_by_role("button", name="Дневной 14:00–17:00").click()
@@ -268,7 +281,7 @@ def test_browser_full_booking(tmp_path, width):
                 expect(frame.get_by_text("4 500 ₽", exact=True)).to_be_visible()
                 frame.locator(".item", has_text="Время начала").get_by_role("button", name="+").click()
                 frame.get_by_role("button", name="Акции").click()
-                expect(frame.locator(".card", has_text="Дневной тариф 1 500 ₽/ч").get_by_role("button")).to_have_count(0)
+                expect(coupons.filter(has_text="Дневной тариф").locator("button")).to_have_count(0)
                 expect(birthday).to_be_disabled()
                 expect(frame.get_by_text("Не действует с дневным тарифом.", exact=False)).to_be_visible()
                 accessibility.click()
@@ -297,10 +310,11 @@ def test_browser_full_booking(tmp_path, width):
                 expect(frame.get_by_text("Запарить веники", exact=False)).to_have_count(0)
                 expect(frame.get_by_text("Уголь для мангала")).to_be_visible()
                 frame.get_by_role("button", name="Расчёт").click()
-                expect(frame.locator(".ticket .row small").first).to_have_text("Беседка")
+                expect(frame.locator(".receipt-visit .receipt-description strong")).to_contain_text("Беседка Комфорт")
                 expect(frame.locator(".ticket")).not_to_contain_text("Веник")
-                frame.get_by_role("button", name="Баня с парной").click()
+                expect(frame.locator(".segment")).to_be_hidden()
                 frame.get_by_role("button", name="Опции").click()
+                frame.get_by_role("button", name="Баня с парной").click()
                 frame.get_by_role("button", name="Пар (0)").click()
                 frame.locator(".item", has_text="Веник Берёза").get_by_role("button", name="+").click()
                 frame.get_by_role("button", name="Запарить веники", exact=False).click()
@@ -339,6 +353,41 @@ def test_browser_full_booking(tmp_path, width):
                 frame.get_by_role("button", name="Мои заявки").click()
                 page.get_by_role("button", name="Открыть заявку №1").click()
                 expect(page.get_by_text("Сохранена в стенде", exact=False).last).to_be_visible()
+                browser.close()
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+@pytest.mark.parametrize("visit, count", [
+    (Visit(quantities=(1, 1, 0, 1, 1, 4, 0, 0, 0, 0, 0, 0), preparation=1), 6),
+    (Visit(quantities=tuple(item[2] for item in ITEMS), preparation=3, birthday=1), 14),
+])
+def test_compact_receipt_lists_all_add_ons(tmp_path, monkeypatch, visit, count):
+    booking = Booking(tmp_path / "preview.sqlite3", clock=THURSDAY.timestamp)
+    widget_state = {**booking.initial(), "visit": list(map(int, visit.payload().split("|")[1:]))}
+    monkeypatch.setattr(booking, "initial", lambda: widget_state)
+    with PreviewServer(0, booking) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(channel=os.getenv("MYLNYA_TEST_BROWSER"))
+                page = browser.new_page(viewport={"width": 980, "height": 900})
+                page.goto(server.origin)
+                page.add_style_tag(content=".phone{width:346px}#widget{max-width:none}")
+                frame = page.frame_locator("#widget")
+                frame.get_by_role("button", name="Расчёт", exact=True).click()
+                expect(page.locator("#widget")).to_have_attribute("data-receipt", "")
+                expect(frame.get_by_role("heading", name="Ваш отдых")).to_be_hidden()
+                expect(frame.locator(".ticket button")).to_have_count(0)
+                items = frame.locator(".receipt-items")
+                expect(items.locator("li")).to_have_count(count)
+                assert items.evaluate("el => el.scrollHeight > el.clientHeight") == (count > 6)
+                assert frame.locator(".ticket").evaluate("el => el.scrollHeight === el.clientHeight")
+                assert frame.locator(".receipt-secondary").evaluate("el => el.getBoundingClientRect().bottom <= innerHeight")
+                total = price(visit, THURSDAY.date())["total"]
+                expect(frame.locator(".receipt-progress")).to_have_attribute("max", str(total))
                 browser.close()
         finally:
             server.shutdown()
