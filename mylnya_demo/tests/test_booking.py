@@ -195,12 +195,13 @@ def test_browser_full_booking(tmp_path, width):
                 expect(frame.get_by_text("Отмена за 48 часов до визита или раньше")).to_have_count(0)
                 frame.get_by_role("button", name="Акции").click()
                 coupons = frame.locator(".promo-card")
-                expect(coupons).to_have_count(5)
-                expect(frame.locator(".promo-group-heading")).to_have_text(
-                    ["Срабатывают автоматически", "Особые поводы (по выбору)"]
+                automatic = frame.locator(".promo-automatic")
+                expect(automatic.locator(".promo-benefit")).to_have_text(["+1 час", "+2 часа", "1 500 ₽/ч"])
+                expect(automatic.locator(".promo-note")).to_have_text(
+                    "✦ Привилегии применяются к вашему расчёту автоматически"
                 )
-                expect(frame.locator(".promo-card-auto")).to_have_text(["✦ Авто"] * 3)
-                expect(frame.locator(".promo-offers summary")).to_have_count(0)
+                expect(automatic.locator("button")).to_have_count(0)
+                expect(coupons).to_have_count(2)
                 expect(frame.locator(".segment")).to_be_hidden()
                 accessibility_card = coupons.filter(has_text="Гостям с инвалидностью")
                 accessibility = accessibility_card.locator(".promo-card-action")
@@ -213,7 +214,7 @@ def test_browser_full_booking(tmp_path, width):
                 frame.get_by_role("button", name="Акции").click()
                 accessibility.click()
                 birthday_card = coupons.filter(has_text="В честь дня рождения")
-                expect(birthday_card).to_contain_text("без продления")
+                expect(birthday_card).to_contain_text("От 3 часов")
                 frame.get_by_role("button", name="Визит", exact=True).click()
                 day = frame.locator(".item", has_text="Дата заезда")
                 previous = day.locator(".count").inner_text()
@@ -231,7 +232,6 @@ def test_browser_full_booking(tmp_path, width):
                 expect(frame.get_by_text("Дата заезда", exact=True)).to_be_visible()
                 page.get_by_role("button", name="Пятница 14:00–17:00").click()
                 frame.get_by_role("button", name="Акции").click()
-                expect(coupons.first.locator("button")).to_have_count(0)
                 frame.get_by_role("button", name="Визит", exact=True).click()
                 hours = frame.locator(".item", has_text="Часов отдыха").get_by_role("button", name="+")
                 for _ in range(2):
@@ -281,7 +281,6 @@ def test_browser_full_booking(tmp_path, width):
                 expect(frame.get_by_text("4 500 ₽", exact=True)).to_be_visible()
                 frame.locator(".item", has_text="Время начала").get_by_role("button", name="+").click()
                 frame.get_by_role("button", name="Акции").click()
-                expect(coupons.filter(has_text="Дневной тариф").locator("button")).to_have_count(0)
                 expect(birthday).to_be_disabled()
                 expect(frame.get_by_text("Не действует с дневным тарифом.", exact=False)).to_be_visible()
                 accessibility.click()

@@ -187,96 +187,103 @@ nav button.on {
 
 #app:has(.promo-offers) > .segment { display: none; }
 
-.promo-group-heading {
-  margin: 4px 0 6px 4px;
-  color: #5c645e;
-  font: 600 11.5px/1.2 system-ui, sans-serif;
-  letter-spacing: .05em;
-  text-transform: uppercase;
+#app:has(.promo-offers) > header h2 { font-weight: 500; }
+
+.promo-automatic.card,
+.promo-card.card {
+  border-color: rgba(255, 255, 255, .55);
+  box-shadow: 0 6px 20px rgba(28, 46, 36, .05), inset 0 1px 1px rgba(255, 255, 255, .7);
 }
 
-.promo-personal { margin-top: 8px; }
+.promo-automatic.card {
+  margin: 0 0 12px;
+  padding: 6px 18px;
+  border-radius: 22px;
+}
+
+.promo-row,
+.promo-card.card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 12px;
+}
+
+.promo-row {
+  padding: 12px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, .5);
+}
+
+.promo-benefit {
+  color: #1d3b2b;
+  font: 500 19px/1.2 var(--serif);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.promo-note {
+  display: block;
+  padding: 8px 0 2px;
+  color: #5a6b5e;
+  font-size: 11.5px;
+}
 
 .promo-card.card {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin: 0 0 5px;
-  padding: 3px 14px;
-  border: 1px solid rgba(255, 255, 255, .82);
-  border-radius: 22px;
+  margin: 0 0 10px;
+  padding: 14px 18px;
+  border-radius: 20px;
   background: linear-gradient(135deg, rgba(255, 255, 255, .5), rgba(255, 255, 255, .24) 55%, rgba(255, 255, 255, .42));
-  -webkit-backdrop-filter: blur(24px) saturate(175%);
-  backdrop-filter: blur(24px) saturate(175%);
-  box-shadow: 0 10px 26px rgba(28, 46, 36, .06), inset 0 1.5px 2px rgba(255, 255, 255, .95), inset 0 -1px 1px rgba(255, 255, 255, .35);
 }
 
-.pebble-orb {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 46px;
-  height: 46px;
-  border: 1px solid rgba(255, 255, 255, .95);
-  border-radius: 50%;
-  background: radial-gradient(circle at 30% 25%, rgba(255, 255, 255, .9), rgba(210, 226, 214, .45));
-  box-shadow: 0 4px 12px rgba(30, 58, 42, .08), inset 0 2px 3px #fff;
-  color: #1b3b2a;
-  font: 600 15px/1 var(--serif);
-}
+.promo-card.card:last-child { margin-bottom: 0; }
 
-.promo-group:not(.promo-personal) .promo-card:last-child .pebble-orb { font-size: 18px; }
-
-.promo-personal .pebble-orb {
-  background: radial-gradient(circle at 30% 25%, rgba(255, 252, 245, .92), rgba(238, 214, 182, .5));
-  box-shadow: 0 4px 12px rgba(140, 95, 45, .1), inset 0 2px 3px #fff;
-  color: #6e4720;
-  font: 700 13.5px/1 system-ui, sans-serif;
-  font-variant-numeric: tabular-nums;
-}
-
-.promo-card-description { flex: 1; min-width: 0; }
-.promo-card-description p { color: #1c221e; font: 600 15.5px/1.2 var(--serif); }
+.promo-card-description { min-width: 0; }
+.promo-card-description p { color: #1c241e; font: 500 16px/1.2 var(--serif); }
 .promo-card-description small {
   display: block;
   margin-top: 2px;
-  color: #66625a;
-  font-size: 12px;
+  color: #68645c;
+  font-size: 12.5px;
   line-height: 1.25;
 }
+.promo-card .promo-card-description small { margin-top: 3px; }
 
-.promo-card-auto,
-.promo-card-action { flex: none; white-space: nowrap; }
-
-.promo-card-auto {
-  padding: 4px 10px;
-  border: 1px solid rgba(255, 255, 255, .7);
+.promo-discount {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 8px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, .38);
-  color: #3a5a47;
-  font-size: 11.5px;
-  font-weight: 600;
+  background: rgba(29, 59, 43, .09);
+  color: #1d3b2b;
+  font: 600 12px/1.2 system-ui, sans-serif;
+  vertical-align: 1px;
 }
 
 .promo-card .promo-card-action {
-  padding: 7px 14px;
+  height: 34px;
+  padding: 0 16px;
   border: 1px solid #fff;
-  background: rgba(255, 255, 255, .68);
-  box-shadow: 0 3px 10px rgba(0, 0, 0, .04), inset 0 1px 0 #fff;
-  color: #1b3b2a;
-  font-size: 12.5px;
+  background: rgba(255, 255, 255, .7);
+  color: #1d3b2b;
+  font-size: 13px;
+  font-weight: 500;
 }
 
-.promo-card .promo-card-action.on {
-  background: linear-gradient(180deg, rgba(46, 86, 64, .88), rgba(26, 54, 39, .94));
-  color: #fff;
+.promo-card .promo-card-action.on { background: #1d3b2b; color: #fff; }
+
+@media (max-width: 430px) {
+  .promo-offers .promo-card-description { display: contents; }
+  .promo-offers .promo-card-description p { grid-area: 1 / 1; }
+  .promo-row .promo-card-description small { grid-area: 2 / 1 / auto / -1; }
+  .promo-row .promo-benefit { grid-area: 1 / 2; }
+  .promo-card .promo-card-description p { grid-column: 1 / -1; }
+  .promo-card .promo-card-description small { grid-area: 2 / 1; }
+  .promo-card .promo-card-action { grid-area: 2 / 2; }
 }
 
-@media (max-width: 365px) {
-  .promo-card.card { gap: 8px; padding-inline: 9px; }
-  .promo-card-description small { line-height: 1.15; }
-  .promo-card-auto { padding-inline: 6px; }
-  .promo-card .promo-card-action { padding-inline: 7px; }
+@media (max-width: 340px) {
+  .promo-card.card { column-gap: 8px; }
+  .promo-card .promo-card-action { padding-inline: 10px; }
 }
 
 #app:has(.ticket) > .segment,
