@@ -67,7 +67,9 @@ def compile_widget(*, preview=False):
         script = before_items + "renderReceiptItems(ticket, entries);" + after_items
         script = script.replace("/* PREVIEW_RECEIPT_LAYOUT */", "layoutReceipt(footer, cost);", 1)
         script = script.replace("/* PREVIEW_OFFERS_LAYOUT */", "layoutOffers(parent, cost);", 1)
+        script = script.replace("/* PREVIEW_POLISH_LAYOUT */", "polishPreviewLayout();", 1)
         script = "\n".join([
+            (HERE / "preview-polish.js").read_text(encoding="utf-8"),
             (HERE / "preview-offers.js").read_text(encoding="utf-8"),
             (HERE / "preview-receipt.js").read_text(encoding="utf-8"),
             script,

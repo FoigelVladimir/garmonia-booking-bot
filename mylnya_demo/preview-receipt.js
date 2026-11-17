@@ -16,14 +16,15 @@ function layoutReceipt(footer, cost) {
   const [head, day, list, gifts, oldTotal] = ticket.children;
   const [, , , start, duration, guests] = state;
   const fullDate = dayName();
-  const dateLabel = fullDate.replace(/\.\d{4}$/, "");
+  const dateLabel = shortVisitDate();
   const hours = clock(start) + "–" + clock(start + duration);
   const guestLabel = guests === 1 ? "гость" : guests <= 4 ? "гостя" : "гостей";
   const visit = el(ticket, "div", null, "receipt-visit");
   el(visit, "span", "⌂", "receipt-icon").setAttribute("aria-hidden", "true");
   const description = el(visit, "div", null, "receipt-description");
-  el(description, "strong", halls[state[0]] + " • " + modes[state[1]]);
-  el(description, "small", dateLabel + " • " + hours + " • " + guests + "\u00a0" + guestLabel).title = fullDate;
+  el(description, "strong", state[0] === 2 ? halls[state[0]] : "Зал «" + halls[state[0]] + "»");
+  const modeLabel = state[1] ? "без топки" : "с парной";
+  el(description, "small", dateLabel + " • " + hours + " • " + guests + "\u00a0" + guestLabel + " • " + modeLabel).title = fullDate;
   const rental = el(visit, "div", null, "receipt-amount");
   el(rental, "strong", money(cost.rent));
   el(rental, "small", "за " + duration + " ч");
@@ -38,7 +39,7 @@ function layoutReceipt(footer, cost) {
   gifts.className = "receipt-gifts";
   const gift = el(gifts, "div", null, "receipt-gift");
   const giftLabel = el(gift, "div", null, "receipt-description");
-  el(giftLabel, "span", "🎁 ").setAttribute("aria-hidden", "true");
+  giftLabel.append(outlineIcon("gift", 16));
   el(giftLabel, "strong", "Травяной чай в подарок");
   el(gift, "strong", money(0), "receipt-amount");
   if (discounts.length) el(gifts, "div", null, "receipt-discounts").append(...discounts);

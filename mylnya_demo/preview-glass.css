@@ -76,17 +76,17 @@ nav button.on {
 #app:has(> .hall) {
   display: grid;
   grid-template:
-    "header" "tabs" "mode" "hall" "hall-note" "fields" "rule" "estimate" "footer" / minmax(0, 1fr);
+    "header" "tabs" "mode" "hall" "hall-note" "fields" "estimate" "footer" / minmax(0, 1fr);
 }
 
 #app > .hall {
   grid-area: hall;
   z-index: 2;
-  margin: 6px 7px 0;
-  padding: 3px 0 6px;
+  margin: 6px 7px 4px;
+  padding: 3px 0 12px;
   background: none;
   border: 0;
-  border-bottom: 1px solid rgba(255, 255, 255, .6);
+  border-bottom: 1px solid rgba(255, 255, 255, .55);
   border-radius: 0;
   box-shadow: none;
 }
@@ -97,10 +97,12 @@ nav button.on {
   margin: 0 7px;
 }
 
+#app > .hall-note:empty { display: none; }
+
 #app:has(> .hall) > main {
   display: grid;
   grid-column: 1;
-  grid-row: hall-start / rule-end;
+  grid-row: hall-start / fields-end;
   grid-template-rows: subgrid;
 }
 
@@ -113,15 +115,16 @@ nav button.on {
 .card,
 .options .item,
 #app:has(> .hall) > main::before {
-  background: linear-gradient(135deg, rgba(255, 255, 255, .68), rgba(255, 255, 255, .36), rgba(255, 255, 255, .54));
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  backdrop-filter: blur(24px) saturate(180%);
-  border: 1.5px solid rgba(255, 255, 255, .88);
+  background: linear-gradient(125deg, rgba(255, 255, 255, .64), rgba(255, 255, 255, .24) 48%, rgba(255, 255, 255, .48));
+  -webkit-backdrop-filter: blur(26px) saturate(185%);
+  backdrop-filter: blur(26px) saturate(185%);
+  border: 1px solid rgba(255, 255, 255, .45);
   border-radius: 24px;
   box-shadow:
-    0 16px 36px rgba(35, 50, 40, .09),
-    inset 0 2px 3px rgba(255, 255, 255, .95),
-    inset 0 -1px 2px rgba(255, 255, 255, .4);
+    0 14px 34px rgba(25, 42, 32, .07),
+    inset 1.5px 1.5px 2px rgba(255, 255, 255, .98),
+    inset -1px -1px 1.5px rgba(255, 255, 255, .75),
+    inset 0 0 18px rgba(255, 255, 255, .22);
 }
 
 #app:has(> .hall) > main > .card {
@@ -135,9 +138,22 @@ nav button.on {
   backdrop-filter: none;
 }
 
-#app:has(> .hall) > main > small {
-  grid-area: rule-start / 1 / rule-end;
-  margin-top: 4px;
+.field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.field svg {
+  flex: none;
+  color: #1d3b2b;
+  opacity: .75;
+}
+
+.visit-price.card {
+  margin: 10px 0 0;
+  padding: 12px 16px;
+  border-radius: 20px;
 }
 
 .card .item + .item { border-color: rgba(40, 35, 25, .05); }
@@ -147,7 +163,7 @@ nav button.on {
 .options {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: 6px 8px;
 }
 
 .options > * {
@@ -162,11 +178,14 @@ nav button.on {
   flex-direction: column;
   align-items: stretch;
   gap: 0;
-  padding: 4px 12px;
+  padding: 3px 12px;
   border-radius: 18px;
 }
 
 .options > .item:has(> .group) .label p {
+  display: flex;
+  align-items: flex-start;
+  min-height: 35px;
   font-size: 14.5px;
   font-weight: 600;
   line-height: 1.2;
@@ -179,21 +198,30 @@ nav button.on {
 }
 
 .prep {
-  background: linear-gradient(145deg, rgba(240, 246, 232, .85), rgba(215, 229, 205, .55));
   padding: 5px 9px;
 }
 
-.options .prep .tile { padding-block: 3px; }
+.options .prep .tile { padding-block: 2px; }
+
+.options .prep .gift {
+  padding: 10px 0 4px;
+  border-top: 1px solid rgba(255, 255, 255, .6);
+  color: #2b543e;
+}
+
+.chips button {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+}
+
+.chips svg { flex: none; }
+.chips .dot { margin-left: 0; }
 
 #app:has(.promo-offers) > .segment { display: none; }
 
 #app:has(.promo-offers) > header h2 { font-weight: 500; }
-
-.promo-automatic.card,
-.promo-card.card {
-  border-color: rgba(255, 255, 255, .55);
-  box-shadow: 0 6px 20px rgba(28, 46, 36, .05), inset 0 1px 1px rgba(255, 255, 255, .7);
-}
 
 .promo-automatic.card {
   margin: 0 0 12px;
@@ -232,7 +260,6 @@ nav button.on {
   margin: 0 0 10px;
   padding: 14px 18px;
   border-radius: 20px;
-  background: linear-gradient(135deg, rgba(255, 255, 255, .5), rgba(255, 255, 255, .24) 55%, rgba(255, 255, 255, .42));
 }
 
 .promo-card.card:last-child { margin-bottom: 0; }
@@ -253,7 +280,9 @@ nav button.on {
   margin-left: 6px;
   padding: 2px 8px;
   border-radius: 999px;
-  background: rgba(29, 59, 43, .09);
+  border: 1px solid rgba(255, 255, 255, .8);
+  background: linear-gradient(135deg, rgba(29, 59, 43, .14), rgba(29, 59, 43, .06));
+  box-shadow: inset 0 1px 1px #fff;
   color: #1d3b2b;
   font: 600 12px/1.2 system-ui, sans-serif;
   vertical-align: 1px;
@@ -263,10 +292,11 @@ nav button.on {
   height: 34px;
   padding: 0 16px;
   border: 1px solid #fff;
-  background: rgba(255, 255, 255, .7);
+  background: linear-gradient(145deg, rgba(255, 255, 255, .85), rgba(255, 255, 255, .45));
+  box-shadow: 0 4px 12px rgba(25, 45, 35, .06), inset 0 1.5px 1px #fff;
   color: #1d3b2b;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .promo-card .promo-card-action.on { background: #1d3b2b; color: #fff; }
@@ -358,9 +388,9 @@ nav button.on {
 }
 
 .receipt-visit .receipt-description strong {
-  font-size: 15.5px;
+  font-size: 16px;
   font-weight: 600;
-  white-space: normal;
+  white-space: nowrap;
 }
 
 .receipt-description small,
@@ -388,6 +418,8 @@ nav button.on {
 }
 
 .receipt-gift strong { font-weight: 600; }
+.receipt-gift .receipt-description { display: flex; align-items: center; gap: 5px; }
+.receipt-gift svg { flex: none; color: #8c5828; }
 .receipt-gift .receipt-amount {
   padding: 1px 6px;
   border-radius: 999px;
@@ -411,9 +443,7 @@ nav button.on {
 .receipt-finance {
   margin: 10px 0 0;
   padding: 12px 16px;
-  border: 1.5px solid rgba(255, 255, 255, .9);
   border-radius: 24px;
-  background: linear-gradient(155deg, rgba(255, 255, 255, .78), rgba(242, 238, 230, .62));
   font-variant-numeric: tabular-nums;
 }
 
@@ -556,7 +586,7 @@ button,
 }
 
 .options .item > .group {
-  margin-top: 10px;
+  margin-top: 5px;
   border-color: rgba(255, 255, 255, .7);
   background: rgba(230, 224, 212, .45);
 }
@@ -571,6 +601,12 @@ button,
 .options > .item:nth-last-child(1 of .item):nth-child(odd of .item) > .group {
   margin-top: 0;
 }
+
+.options > .item:nth-last-child(1 of .item):nth-child(odd of .item) .label p {
+  min-height: 0;
+}
+
+#app:has(> .hall) main .item > .group { display: inline-flex; width: 172px; }
 
 #app:has(> .hall) main .item .step,
 .options .item .step {
@@ -593,6 +629,11 @@ button,
 }
 
 @media (max-width: 365px) {
+  .receipt-visit .receipt-description { display: contents; }
+  .receipt-visit .receipt-icon { grid-area: 1 / 1 / span 2; }
+  .receipt-visit .receipt-description strong { grid-area: 1 / 2; }
+  .receipt-visit .receipt-description small { grid-area: 2 / 2 / auto / -1; }
+  .receipt-visit .receipt-amount { grid-area: 1 / 3; }
   .receipt-finance { padding-block: 10px; }
   .receipt-progress { margin-block: 10px 8px; }
   .receipt-finance .receipt-book { margin-top: 10px; }

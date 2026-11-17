@@ -183,8 +183,9 @@ def test_browser_full_booking(tmp_path, width):
                             [...body.querySelectorAll('button')].every(b => b.scrollWidth <= b.clientWidth + 1)"""
                     ), (width, step)
                 primary = frame.locator(".receipt-finance .receipt-book")
-                expect(frame.locator(".receipt-visit .receipt-description strong")).to_have_text("Никитична • Баня с парной")
+                expect(frame.locator(".receipt-visit .receipt-description strong")).to_have_text("Зал «Никитична»")
                 expect(frame.locator(".receipt-gift .receipt-description strong")).to_have_text("Травяной чай в подарок")
+                expect(frame.locator(".receipt-gift svg")).to_have_count(1)
                 expect(frame.locator(".receipt-gift .receipt-amount")).to_have_text("0 ₽")
                 assert primary.bounding_box()["height"] == 48
                 assert primary.evaluate("button => getComputedStyle(button).fontFamily.startsWith('Georgia')")
@@ -218,9 +219,11 @@ def test_browser_full_booking(tmp_path, width):
                 frame.get_by_role("button", name="Визит", exact=True).click()
                 day = frame.locator(".item", has_text="Дата заезда")
                 previous = day.locator(".count").inner_text()
-                assert previous == "Чт, 19.11.2026"
+                assert previous == "Чт, 19 нояб"
+                expect(frame.locator("main .field svg")).to_have_count(4)
+                expect(frame.locator(".visit-price")).to_contain_text("Дети до 10 лет бесплатно")
                 day.get_by_role("button", name="+").click()
-                expect(day.locator(".count")).to_have_text("Пт, 20.11.2026")
+                expect(day.locator(".count")).to_have_text("Пт, 20 нояб")
                 day.get_by_role("button", name="−").click()
                 expect(day.locator(".count")).to_have_text(previous)
                 expect(frame.get_by_role("button", name="Дата заезда")).to_have_count(0)
@@ -272,10 +275,11 @@ def test_browser_full_booking(tmp_path, width):
                 expect(frame.get_by_text("6 000 ₽", exact=True)).to_be_visible()
                 position = frame.locator("main").evaluate("node => node.offsetTop")
                 height = frame.locator("body").evaluate("node => node.offsetHeight")
+                expect(frame.locator(".hall-note")).to_be_hidden()
                 frame.get_by_role("button", name="Любая").click()
                 expect(frame.get_by_text("Зал уточнит администратор")).to_be_visible()
                 assert frame.locator("main").evaluate("node => node.offsetTop") == position
-                assert frame.locator("body").evaluate("node => node.offsetHeight") == height
+                assert frame.locator("body").evaluate("node => node.offsetHeight") > height
                 expect(frame.get_by_text("Дата заезда", exact=True)).to_be_visible()
                 frame.locator(".item", has_text="Время начала").get_by_role("button", name="−").click()
                 expect(frame.get_by_text("4 500 ₽", exact=True)).to_be_visible()
@@ -288,6 +292,7 @@ def test_browser_full_booking(tmp_path, width):
                 frame.get_by_role("button", name="Мироновна").click()
                 expect(frame.get_by_text("6 000 ₽", exact=True)).to_be_visible()
                 frame.get_by_role("button", name="Опции").click()
+                expect(frame.locator(".chips svg")).to_have_count(3)
                 expect(frame.locator(".money")).to_have_count(0)
                 expect(frame.locator(".options .item")).to_have_count(5)
                 for category, count in (("Мангал", 3), ("Текстиль", 4), ("Пар", 5)):
@@ -309,7 +314,7 @@ def test_browser_full_booking(tmp_path, width):
                 expect(frame.get_by_text("Запарить веники", exact=False)).to_have_count(0)
                 expect(frame.get_by_text("Уголь для мангала")).to_be_visible()
                 frame.get_by_role("button", name="Расчёт").click()
-                expect(frame.locator(".receipt-visit .receipt-description strong")).to_contain_text("Беседка Комфорт")
+                expect(frame.locator(".receipt-visit .receipt-description small")).to_contain_text("без топки")
                 expect(frame.locator(".ticket")).not_to_contain_text("Веник")
                 expect(frame.locator(".segment")).to_be_hidden()
                 frame.get_by_role("button", name="Опции").click()
