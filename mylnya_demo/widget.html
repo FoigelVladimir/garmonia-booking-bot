@@ -262,6 +262,7 @@ function receipt(parent, cost) {
     [cost.free, copy[65] + (cost.gifts === 2 ? "8+2" : "4+1")],
     [cost.birthday, copy[42]],
   ];
+  /* NATIVE_RECEIPT_DISCOUNTS */
   bonuses.forEach(([value, label]) => {
     if (!value) return;
     const row = el(gifts, "div", null, "row");
@@ -269,6 +270,7 @@ function receipt(parent, cost) {
     el(row, "strong", money(value));
   });
   if (state[19] & 4) el(gifts, "div", copy[19] + " " + copy[20]);
+  /* END_NATIVE_RECEIPT_DISCOUNTS */
   const stub = el(ticket, "div", null, "tear stub");
   const total = el(stub, "div", null, "row");
   el(total, "strong", money(cost.total), "money");

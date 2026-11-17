@@ -4,11 +4,20 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Мыльня-Купальня — стенд Telegram iOS</title>
+<link class="preview-font" rel="preconnect" href="https://fonts.googleapis.com">
+<link class="preview-font" rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link class="preview-font" rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600&amp;family=Source+Sans+3:wght@400;500;600&amp;display=swap">
 <style>
 *{box-sizing:border-box}
-:root{font-family:Geist,system-ui,sans-serif;color:#f5f1e7;background:#181818;line-height:1.45}
+:root{--font-heading:"Cormorant Garamond",Georgia,serif;--font-ui:"Source Sans 3",Arial,sans-serif;color:#f5f1e7;background:#181818;line-height:1.45}
+.phone{font-family:var(--font-ui);font-weight:400}
 body{margin:0}h1,h2,p,dl{margin:0}h1{font-size:16px}h2{font-size:20px}
-small,dt{color:#b7b2a7;font-size:12px}button,input{font:inherit}
+small,dt{color:#b7b2a7;font-size:12px}button,input,select,textarea{font:inherit}
+.phone :is(button,input,select,textarea){font-family:var(--font-ui)}
+.phone button{font-weight:600}
+.top h1,.bubble-heading{font-family:var(--font-heading);font-style:normal;font-weight:600}
+.bubble-heading{font-size:17px;font-weight:700}
+aside{font-family:Geist,system-ui,sans-serif}
 button{cursor:pointer}button:disabled{cursor:wait;opacity:.6}
 :focus-visible{outline:2px solid #a3e1ba;outline-offset:2px}
 main{display:grid;grid-template-columns:minmax(0,401px) minmax(0,420px);align-items:start;justify-content:center;gap:32px;padding:24px 12px}

@@ -1,4 +1,66 @@
 /* The local stand can render this layer outside Telegram's HTML byte budget. */
+@font-face {
+  font-family: "Georgia";
+  src: local("Georgia");
+  font-style: normal;
+  font-weight: 600 700;
+  font-display: swap;
+  size-adjust: 83%;
+}
+
+@font-face {
+  font-family: "Georgia";
+  src: local("Georgia Italic");
+  font-style: italic;
+  font-weight: 600;
+  font-display: swap;
+  size-adjust: 74%;
+}
+
+:root {
+  --font-heading: "Cormorant Garamond", Georgia, serif;
+  --font-ui: "Source Sans 3", Arial, sans-serif;
+  --serif: var(--font-heading);
+  --frosted-fill: linear-gradient(125deg, rgba(255, 255, 255, .8), rgba(255, 255, 255, .6) 48%, rgba(255, 255, 255, .72));
+  --frosted-filter: none;
+  --control-fill: linear-gradient(180deg, rgba(255, 255, 255, .48), rgba(255, 255, 255, .22));
+  --control-shadow: 0 2px 8px rgba(25, 42, 32, .05), inset 0 1px 0 rgba(255, 255, 255, .64);
+  --control-selected-shadow: 0 5px 14px rgba(28, 58, 42, .16), inset 0 1px 1px rgba(255, 255, 255, .32), inset 0 -1px 1px rgba(0, 0, 0, .12);
+}
+
+@supports ((backdrop-filter: blur(16px)) or (-webkit-backdrop-filter: blur(16px))) {
+  :root {
+    --frosted-fill: linear-gradient(125deg, rgba(255, 255, 255, .48), rgba(255, 255, 255, .17) 48%, rgba(255, 255, 255, .34));
+    --frosted-filter: blur(16px) saturate(120%);
+  }
+}
+
+body,
+button,
+input,
+select,
+textarea,
+.field { font-family: var(--font-ui); }
+
+body { font-weight: 400; }
+button { font-weight: 600; }
+.field { font-weight: 500; }
+
+.count,
+.chips .dot,
+.estimate .badge,
+.prep > strong,
+.prep .gift { font-weight: 600; }
+
+.count,
+.chips .dot,
+.estimate .badge,
+.receipt-share,
+.receipt-amount strong,
+.receipt-split strong { font-variant-numeric: lining-nums tabular-nums; }
+
+#app:has(> .hall) main .item:first-child .count { font-variant-numeric: normal; }
+
 body {
   position: relative;
   overflow: hidden;
@@ -18,10 +80,22 @@ body {
 
 #app { --emerald: #1d3b2b; }
 
+header h2 {
+  color: #1c241e;
+  font-family: var(--font-heading);
+  font-size: 31px;
+  font-style: normal;
+  font-weight: 600;
+  letter-spacing: -.01em;
+}
+
 .tagline {
   border: 0;
   padding: 0;
-  font-size: 11.5px;
+  font-family: var(--font-heading);
+  font-size: 14px;
+  font-style: italic;
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -115,16 +189,16 @@ nav button.on {
 .card,
 .options .item,
 #app:has(> .hall) > main::before {
-  background: linear-gradient(125deg, rgba(255, 255, 255, .64), rgba(255, 255, 255, .24) 48%, rgba(255, 255, 255, .48));
-  -webkit-backdrop-filter: blur(26px) saturate(185%);
-  backdrop-filter: blur(26px) saturate(185%);
-  border: 1px solid rgba(255, 255, 255, .45);
+  background: var(--frosted-fill);
+  -webkit-backdrop-filter: var(--frosted-filter);
+  backdrop-filter: var(--frosted-filter);
+  border: 1px solid;
+  border-color: rgba(255, 255, 255, .57) rgba(255, 255, 255, .29) rgba(255, 255, 255, .23) rgba(255, 255, 255, .46);
   border-radius: 24px;
   box-shadow:
-    0 14px 34px rgba(25, 42, 32, .07),
-    inset 1.5px 1.5px 2px rgba(255, 255, 255, .98),
-    inset -1px -1px 1.5px rgba(255, 255, 255, .75),
-    inset 0 0 18px rgba(255, 255, 255, .22);
+    0 5px 18px rgba(25, 42, 32, .09),
+    inset 0 1px 2px rgba(255, 255, 255, .53),
+    inset 0 -1px 2px rgba(25, 42, 32, .06);
 }
 
 #app:has(> .hall) > main > .card {
@@ -147,7 +221,6 @@ nav button.on {
 .field svg {
   flex: none;
   color: #1d3b2b;
-  opacity: .75;
 }
 
 .visit-price.card {
@@ -171,7 +244,7 @@ nav button.on {
   margin: 0;
 }
 
-.options > h2 { margin: 0; }
+.options > h2 { margin: 0; line-height: 1.05; font-weight: 700; }
 
 .options > .item:has(> .group) {
   grid-column: auto;
@@ -186,10 +259,17 @@ nav button.on {
   display: flex;
   align-items: flex-start;
   min-height: 35px;
-  font-size: 14.5px;
-  font-weight: 600;
-  line-height: 1.2;
 }
+
+.options .label p,
+.promo-card-description p {
+  font: 700 17.5px/1.15 var(--font-heading);
+  letter-spacing: -.01em;
+}
+
+.options > .item:has(> .group) .label p { line-height: 1; }
+
+.options .label small { line-height: 1; }
 
 .options > .item:has(> .group) .label small {
   display: block;
@@ -221,8 +301,6 @@ nav button.on {
 
 #app:has(.promo-offers) > .segment { display: none; }
 
-#app:has(.promo-offers) > header h2 { font-weight: 500; }
-
 .promo-automatic.card {
   margin: 0 0 12px;
   padding: 6px 18px;
@@ -244,8 +322,8 @@ nav button.on {
 
 .promo-benefit {
   color: #1d3b2b;
-  font: 500 19px/1.2 var(--serif);
-  font-variant-numeric: tabular-nums;
+  font: 600 15.5px/1.2 var(--font-ui);
+  font-variant-numeric: lining-nums tabular-nums;
   white-space: nowrap;
 }
 
@@ -265,7 +343,7 @@ nav button.on {
 .promo-card.card:last-child { margin-bottom: 0; }
 
 .promo-card-description { min-width: 0; }
-.promo-card-description p { color: #1c241e; font: 500 16px/1.2 var(--serif); }
+.promo-card-description p { color: #1c241e; }
 .promo-card-description small {
   display: block;
   margin-top: 2px;
@@ -284,22 +362,27 @@ nav button.on {
   background: linear-gradient(135deg, rgba(29, 59, 43, .14), rgba(29, 59, 43, .06));
   box-shadow: inset 0 1px 1px #fff;
   color: #1d3b2b;
-  font: 600 12px/1.2 system-ui, sans-serif;
+  font: 600 12px/1.2 var(--font-ui);
+  font-variant-numeric: lining-nums tabular-nums;
   vertical-align: 1px;
 }
 
 .promo-card .promo-card-action {
   height: 34px;
   padding: 0 16px;
-  border: 1px solid #fff;
-  background: linear-gradient(145deg, rgba(255, 255, 255, .85), rgba(255, 255, 255, .45));
-  box-shadow: 0 4px 12px rgba(25, 45, 35, .06), inset 0 1.5px 1px #fff;
+  background: var(--control-fill);
+  box-shadow: var(--control-shadow);
   color: #1d3b2b;
   font-size: 13px;
   font-weight: 600;
 }
 
-.promo-card .promo-card-action.on { background: #1d3b2b; color: #fff; }
+.promo-card .promo-card-action.on {
+  background: #1d3b2b;
+  border-color: rgba(255, 255, 255, .38);
+  box-shadow: var(--control-selected-shadow);
+  color: #fff;
+}
 
 @media (max-width: 430px) {
   .promo-offers .promo-card-description { display: contents; }
@@ -334,7 +417,6 @@ nav button.on {
   border-bottom: 1px solid rgba(30, 58, 42, .1);
   color: #1e2420;
   font-size: 14.5px;
-  font-variant-numeric: tabular-nums;
 }
 
 .receipt-items {
@@ -356,7 +438,7 @@ nav button.on {
   color: #2a2e2b;
   font-size: 13.5px;
   line-height: 16px;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: lining-nums tabular-nums;
 }
 
 .receipt-item-name {
@@ -388,8 +470,9 @@ nav button.on {
 }
 
 .receipt-visit .receipt-description strong {
-  font-size: 16px;
-  font-weight: 600;
+  font-family: var(--font-heading);
+  font-size: 18px;
+  font-weight: 700;
   white-space: nowrap;
 }
 
@@ -428,23 +511,41 @@ nav button.on {
 }
 
 .receipt-discounts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 10px;
-  margin-top: 4px;
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
   color: #805c38;
-  font-size: 11px;
+  font: 600 12px/1.2 var(--font-ui);
 }
 
-.receipt-discounts .row { gap: 4px; margin: 0; }
-.receipt-discounts > :not(.row) { flex-basis: 100%; }
-.receipt-discounts strong { font-weight: 600; }
+.receipt-discount {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.receipt-discount-label { overflow-wrap: break-word; }
+.receipt-discount small {
+  display: block;
+  margin-top: 2px;
+  color: #6e6a63;
+  font-weight: 400;
+}
+
+.receipt-discount-value {
+  font-weight: 600;
+  font-variant-numeric: lining-nums tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
 
 .receipt-finance {
   margin: 10px 0 0;
   padding: 12px 16px;
   border-radius: 24px;
-  font-variant-numeric: tabular-nums;
 }
 
 .receipt-total,
@@ -465,16 +566,17 @@ nav button.on {
 .estimate .money,
 .receipt-finance .money {
   color: var(--emerald);
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  font-variant-numeric: lining-nums tabular-nums;
 }
 .receipt-finance .money { font-size: 28px; line-height: 1.08; }
 
 .receipt-share {
   padding: 5px 11px;
-  border: 1px solid #fff;
+  border: 1px solid rgba(255, 255, 255, .6);
   border-radius: 999px;
-  background: rgba(255, 255, 255, .8);
+  background: rgba(255, 255, 255, .48);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6);
   color: var(--emerald);
   font-size: 12.5px;
   font-weight: 600;
@@ -515,17 +617,23 @@ nav button.on {
 }
 
 .receipt-secondary { margin-bottom: 0; }
-.receipt-secondary button { height: 36px; font-size: 12.5px; }
+.receipt-secondary button { height: 36px; }
+
+.receipt-secondary button,
+.receipt-finance .receipt-book {
+  font-family: var(--font-ui);
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
 
 button { color: #3a3834; }
 
 button,
 .chips button {
-  background: linear-gradient(180deg, rgba(255, 255, 255, .48), rgba(255, 255, 255, .24));
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
-  border-color: rgba(255, 255, 255, .75);
-  box-shadow: 0 4px 12px rgba(30, 40, 30, .04), inset 0 1px 1px rgba(255, 255, 255, .9);
+  background: var(--control-fill);
+  border-color: rgba(255, 255, 255, .64) rgba(255, 255, 255, .44) rgba(255, 255, 255, .36) rgba(255, 255, 255, .54);
+  box-shadow: var(--control-shadow);
 }
 
 .segment {
@@ -541,39 +649,23 @@ button,
   box-shadow: none;
 }
 
-.tile {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-
-.segment:not(.hall) .on {
-  background: rgba(255, 255, 255, .88);
-  border-color: rgba(255, 255, 255, .95);
-  box-shadow: 0 3px 10px rgba(0, 0, 0, .06), inset 0 1px 0 #fff;
-}
-
 .on,
+.segment:not(.hall) .on,
 .hall .on,
 .chips .on,
 .pick.on {
-  background: linear-gradient(180deg, rgba(52, 94, 72, .76), rgba(28, 58, 42, .86));
-  -webkit-backdrop-filter: blur(16px) saturate(160%);
-  backdrop-filter: blur(16px) saturate(160%);
-  border-color: rgba(255, 255, 255, .45);
-  box-shadow:
-    0 8px 20px rgba(28, 58, 42, .25),
-    inset 0 1.5px 2px rgba(255, 255, 255, .55),
-    inset 0 -1px 1px rgba(0, 0, 0, .15);
+  background: linear-gradient(180deg, rgba(52, 94, 72, .88), rgba(28, 58, 42, .94));
+  border-color: rgba(255, 255, 255, .37);
+  box-shadow: var(--control-selected-shadow);
   color: #fff;
 }
 
 .tile.on { background: none; border-color: transparent; box-shadow: none; color: inherit; }
 
 .step {
-  background: linear-gradient(145deg, rgba(255, 255, 255, .85), rgba(255, 255, 255, .45));
-  border-color: rgba(255, 255, 255, .95);
+  background: linear-gradient(145deg, rgba(255, 255, 255, .62), rgba(255, 255, 255, .32));
+  border-color: rgba(255, 255, 255, .6);
   border-radius: 50%;
-  box-shadow: 0 4px 10px rgba(35, 45, 35, .07), inset 0 1.5px 1px #fff;
 }
 
 #app:has(> .hall) main .item > .group,
@@ -611,8 +703,20 @@ button,
 #app:has(> .hall) main .item .step,
 .options .item .step {
   flex: none;
-  background: rgba(255, 255, 255, .9);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, .05);
+}
+
+button:disabled,
+.tile:disabled,
+.promo-card .promo-card-action:disabled {
+  opacity: 1;
+  color: #68645c;
+  box-shadow: none;
+}
+
+button:disabled:not(.tile),
+.promo-card .promo-card-action:disabled {
+  background: rgba(255, 255, 255, .2);
+  border-color: rgba(255, 255, 255, .33);
 }
 
 #app:has(> .hall) main .count,
@@ -625,7 +729,6 @@ button,
   width: 100%;
   height: 48px;
   margin-top: 14px;
-  font-size: 15.5px;
 }
 
 @media (max-width: 365px) {

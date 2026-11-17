@@ -11,6 +11,27 @@ function renderReceiptItems(ticket, entries) {
   });
 }
 
+function renderReceiptDiscounts(gifts, bonuses, accessibility) {
+  const entries = bonuses.filter(([value]) => value).map(([value, label]) =>
+    [label.replace(/ (−\d+%)$/, " · $1"), "−" + money(value)]);
+  if (accessibility) {
+    const [percentage, ...words] = copy[19].split(" ");
+    const label = words.join(" ").replace(/^./, letter => letter.toUpperCase());
+    entries.push([label, percentage, copy[20]]);
+  }
+  if (!entries.length) return;
+
+  const list = el(gifts, "ul", null, "receipt-discounts");
+  list.setAttribute("aria-label", "Акции и скидки");
+  entries.forEach(([label, value, detail]) => {
+    const row = el(list, "li", null, "receipt-discount");
+    const description = el(row, "div");
+    el(description, "span", label, "receipt-discount-label");
+    if (detail) el(description, "small", detail);
+    el(row, "strong", value, "receipt-discount-value");
+  });
+}
+
 function layoutReceipt(footer, cost) {
   const ticket = root.querySelector(".ticket");
   const [head, day, list, gifts, oldTotal] = ticket.children;
@@ -34,7 +55,7 @@ function layoutReceipt(footer, cost) {
 
   if (!list.childElementCount) list.remove();
 
-  const discounts = Array.from(gifts.children).slice(2);
+  const discounts = gifts.querySelector(".receipt-discounts");
   gifts.replaceChildren();
   gifts.className = "receipt-gifts";
   const gift = el(gifts, "div", null, "receipt-gift");
@@ -42,7 +63,7 @@ function layoutReceipt(footer, cost) {
   giftLabel.append(outlineIcon("gift", 16));
   el(giftLabel, "strong", "Травяной чай в подарок");
   el(gift, "strong", money(0), "receipt-amount");
-  if (discounts.length) el(gifts, "div", null, "receipt-discounts").append(...discounts);
+  if (discounts) gifts.append(discounts);
 
   // Reuse the already-wired buttons and the amounts produced by the widget.
   const [secondary, book] = footer.children;

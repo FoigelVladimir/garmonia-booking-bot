@@ -2,6 +2,7 @@ const $ = (id) => document.getElementById(id);
 const frame = $("widget");
 const chat = $("chat");
 const messages = $("messages");
+const fonts = Array.from(document.head.querySelectorAll("link.preview-font"), link => link.outerHTML).join("");
 let widget, frameState, cursor = 0, polling = false, rowsVisible = false;
 
 async function api(path, body) {
@@ -67,8 +68,8 @@ addEventListener("DOMContentLoaded", () => {
   reportSize();
 });
 </script>`;
-  const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">`;
-  frame.srcdoc = widget.html.replace(/<!doctype html>/i, doctype => doctype + policy)
+  const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data:">`;
+  frame.srcdoc = widget.html.replace(/<!doctype html>/i, doctype => doctype + policy + fonts)
     .replace(/<script>/, () => bridge + "<script>");
 }
 
@@ -96,7 +97,14 @@ window.addEventListener("message", async (event) => {
 });
 
 function addMessage(message) {
-  node(messages, "p", message.text, "bubble");
+  const title = /^(Правила бани|Последние заявки|Заявка №\d+)(?=\n)/.exec(message.text ?? "");
+  if (title) {
+    const bubble = node(messages, "p", "", "bubble");
+    node(bubble, "span", title[0], "bubble-heading");
+    bubble.append(message.text.slice(title[0].length));
+  } else {
+    node(messages, "p", message.text, "bubble");
+  }
   const keys = (message.reply_markup?.inline_keyboard ?? []).flat()
     .filter(({callback_data}) => /^(my_requests$|mylnya:|new_calculation$)|:(confirm_contact|edit_contact)$/.test(callback_data ?? ""));
   if (!keys.length) return;
