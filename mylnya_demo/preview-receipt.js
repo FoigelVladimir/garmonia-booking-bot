@@ -13,7 +13,7 @@ function renderReceiptItems(ticket, entries) {
 
 function renderReceiptDiscounts(gifts, bonuses, accessibility) {
   const entries = bonuses.filter(([value]) => value).map(([value, label]) =>
-    [label.replace(/ (−\d+%)$/, " · $1"), "−" + money(value)]);
+    [label.replace(/ (−\d+%)$/, " ($1)"), "−" + money(value)]);
   if (accessibility) {
     const [percentage, ...words] = copy[19].split(" ");
     const label = words.join(" ").replace(/^./, letter => letter.toUpperCase());
@@ -45,7 +45,14 @@ function layoutReceipt(footer, cost) {
   const description = el(visit, "div", null, "receipt-description");
   el(description, "strong", state[0] === 2 ? halls[state[0]] : "Зал «" + halls[state[0]] + "»");
   const modeLabel = state[1] ? "без топки" : "с парной";
-  el(description, "small", dateLabel + " • " + hours + " • " + guests + "\u00a0" + guestLabel + " • " + modeLabel).title = fullDate;
+  const details = el(description, "small", null, "receipt-visit-details");
+  details.title = fullDate;
+  const when = el(details, "span", null, "receipt-visit-detail");
+  el(when, "span", dateLabel);
+  el(when, "span", hours);
+  const group = el(details, "span", null, "receipt-visit-detail");
+  el(group, "span", guests + "\u00a0" + guestLabel);
+  el(group, "span", modeLabel);
   const rental = el(visit, "div", null, "receipt-amount");
   el(rental, "strong", money(cost.rent));
   el(rental, "small", "за " + duration + " ч");
@@ -70,6 +77,17 @@ function layoutReceipt(footer, cost) {
   secondary.classList.add("receipt-secondary");
   const summary = el(footer, "section", null, "card receipt-finance");
   footer.prepend(summary);
+
+  // The total includes paid add-ons and already subtracts both applied savings.
+  const savings = cost.free + cost.birthday;
+  if (savings) {
+    const breakdown = el(summary, "dl", null, "receipt-breakdown");
+    el(breakdown, "dt", "Стоимость до скидок");
+    el(breakdown, "dd", money(cost.total + savings));
+    el(breakdown, "dt", "Скидки");
+    el(breakdown, "dd", "−" + money(savings));
+  }
+
   const total = el(summary, "div", null, "receipt-total");
   const amount = el(total, "div");
   el(amount, "small", "Итого к оплате");

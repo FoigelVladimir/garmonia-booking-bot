@@ -188,7 +188,9 @@ def test_browser_full_booking(tmp_path, width):
                 expect(frame.locator(".receipt-gift svg")).to_have_count(1)
                 expect(frame.locator(".receipt-gift .receipt-amount")).to_have_text("0 ₽")
                 discounts = frame.locator(".receipt-discounts")
+                breakdown = frame.locator(".receipt-breakdown")
                 expect(discounts).to_have_count(0)
+                expect(breakdown).to_have_count(0)
                 assert primary.bounding_box()["height"] == 48
                 assert primary.evaluate("button => getComputedStyle(button).fontFamily.includes('Source Sans 3')")
                 frame.get_by_role("button", name="Визит", exact=True).click()
@@ -216,6 +218,7 @@ def test_browser_full_booking(tmp_path, width):
                 expect(discounts.locator(".receipt-discount-label")).to_have_text(["Гостям с инвалидностью"])
                 expect(discounts.locator(".receipt-discount-value")).to_have_text(["−15%"])
                 expect(discounts.locator("small")).to_have_text("Уточнит администратор.")
+                expect(breakdown).to_have_count(0)
                 frame.get_by_role("button", name="Акции").click()
                 accessibility.click()
                 birthday_card = coupons.filter(has_text="В честь дня рождения")
@@ -249,14 +252,15 @@ def test_browser_full_booking(tmp_path, width):
                 frame.get_by_role("button", name="Акции").click()
                 birthday = birthday_card.locator(".promo-card-action")
                 expect(birthday_card).to_contain_text(
-                    "подтвердит администратор"
+                    "Подтвердит администратор"
                 )
                 birthday.click()
                 expect(birthday).to_have_text("✓ Выбрано")
                 frame.get_by_role("button", name="Расчёт").click()
                 expect(frame.locator(".money")).to_have_text("12 150 ₽")
-                expect(discounts.locator(".receipt-discount-label")).to_have_text(["Акция 4+1", "День рождения · −10%"])
+                expect(discounts.locator(".receipt-discount-label")).to_have_text(["Акция 4+1", "День рождения (−10%)"])
                 expect(discounts.locator(".receipt-discount-value")).to_have_text(["−3 500 ₽", "−1 350 ₽"])
+                expect(breakdown.locator("dd")).to_have_text(["17 000 ₽", "−4 850 ₽"])
                 frame.get_by_role("button", name="Акции").click()
                 birthday.click()
                 frame.get_by_role("button", name="Визит", exact=True).click()
@@ -265,6 +269,7 @@ def test_browser_full_booking(tmp_path, width):
                 frame.get_by_role("button", name="Расчёт").click()
                 expect(frame.locator(".receipt-visit .receipt-amount strong")).to_have_text("13 500 ₽")
                 expect(discounts.locator(".receipt-discount-value")).to_have_text(["−3 500 ₽"])
+                expect(breakdown.locator("dd")).to_have_text(["17 000 ₽", "−3 500 ₽"])
                 expect(frame.locator(".receipt-visit .receipt-amount small")).to_have_text("за 5 ч")
                 expect(frame.locator(".receipt-share")).to_have_text("≈ 2 700 ₽ / чел")
                 expect(frame.locator(".receipt-split > div").first).to_have_text("Предоплата для брони1 500 ₽")
@@ -405,8 +410,18 @@ def test_compact_receipt_lists_all_add_ons(tmp_path, monkeypatch, visit, count):
                 assert items.evaluate("el => el.scrollHeight > el.clientHeight") == (count > 6)
                 assert frame.locator(".ticket").evaluate("el => el.scrollHeight === el.clientHeight")
                 assert frame.locator(".receipt-secondary").evaluate("el => el.getBoundingClientRect().bottom <= innerHeight")
-                total = price(visit, THURSDAY.date())["total"]
-                expect(frame.locator(".receipt-progress")).to_have_attribute("max", str(total))
+                quote = price(visit, THURSDAY.date())
+                expect(frame.locator(".receipt-progress")).to_have_attribute("max", str(quote["total"]))
+                savings = quote["free"] + quote["birthday"]
+                breakdown = frame.locator(".receipt-breakdown")
+                if savings:
+                    gross = quote["rent"] + sum(quote["extras"])
+                    expect(breakdown.locator("dd")).to_have_text([
+                        f"{gross:,} ₽".replace(",", " "),
+                        f"−{savings:,} ₽".replace(",", " "),
+                    ])
+                else:
+                    expect(breakdown).to_have_count(0)
                 browser.close()
         finally:
             server.shutdown()
