@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Расписание — Гармония</title>
+  <link rel="stylesheet" href="/fonts/fonts.css">
+  <link rel="stylesheet" href="/admin/assets/admin.css">
+  <script type="module" src="/admin/assets/admin.js"></script>
+</head>
+<body>
+  <div class="layout">
+    <header class="masthead">
+      <p class="brand">Гармония</p>
+      <button type="button" class="primary" id="manual">+ Запись</button>
+    </header>
+    <nav aria-label="Разделы CRM">
+      <a href="/admin?tab=schedule" data-tab="schedule">Расписание</a>
+      <a href="/admin?tab=pending" data-tab="pending">Ждут ответа <span id="pending-count" class="count" hidden></span></a>
+      <a href="/admin?tab=all" data-tab="all">Все заявки</a>
+      <a href="/admin?tab=customers" data-tab="customers">Клиенты</a>
+    </nav>
+    <div id="workspace">
+      <main id="main"><p role="status">Загружаем расписание…</p></main>
+      <aside id="context" aria-label="Заявки" hidden></aside>
+    </div>
+    <noscript>Для работы с расписанием включите JavaScript.</noscript>
+  </div>
+
+  <dialog id="booking-sheet" aria-label="Карточка заявки"></dialog>
+  <dialog id="editor" aria-labelledby="editor-title">
+    <form id="editor-form">
+      <header class="dialog-header">
+        <h2 id="editor-title"></h2>
+        <button type="button" data-close class="quiet" aria-label="Закрыть">×</button>
+      </header>
+      <p id="editor-current" class="muted" hidden></p>
+      <fieldset id="visit-types">
+        <legend>Тип визита</legend>
+        <div class="segments">
+          <label><input type="radio" name="visit_type" value="bathhouse" checked><span>Баня</span></label>
+          <label><input type="radio" name="visit_type" value="cottage"><span>Коттедж</span></label>
+          <label><input type="radio" name="visit_type" value="joint"><span>Совместно</span></label>
+        </div>
+      </fieldset>
+      <fieldset id="bath-fields">
+        <legend>Баня</legend>
+        <div class="fields">
+          <label>Дата<input type="date" name="day" required></label>
+          <label>Начало<input type="time" name="time" step="1800" required></label>
+        </div>
+        <label>Длительность, ч<input type="number" name="hours" min="0.5" max="24" step="0.5" required></label>
+      </fieldset>
+      <fieldset id="cottage-fields" hidden disabled>
+        <legend>Коттедж</legend>
+        <div class="fields">
+          <label>Дата заезда<input type="date" name="check_in_date" required></label>
+          <label>Ночей<input type="number" name="nights" min="1" step="1" value="2" required></label>
+        </div>
+        <p id="cottage-hours" class="muted">Заезд 16:00, выезд 12:00</p>
+      </fieldset>
+      <fieldset id="manual-fields">
+        <legend>Гость</legend>
+        <label>Число гостей<input type="number" name="guest_count" min="1" max="99" step="1"></label>
+        <label>Имя гостя<input name="name" maxlength="60" autocomplete="off"></label>
+        <label>Телефон<input type="tel" name="phone" maxlength="40" placeholder="+7 999 123-45-67" autocomplete="off"></label>
+        <label>Заметка администратора<textarea name="admin_note" rows="2" maxlength="500"></textarea></label>
+      </fieldset>
+      <div id="customer-lookup" role="status" hidden></div>
+      <div class="error" id="editor-error" role="alert" hidden></div>
+      <footer><button type="submit" class="primary">Сохранить запись</button></footer>
+    </form>
+  </dialog>
+  <dialog id="confirmation" aria-labelledby="confirmation-title">
+    <form id="status-form">
+      <h2 id="confirmation-title"></h2>
+      <p>Время освободится в расписании.</p>
+      <div class="error" role="alert" hidden></div>
+      <footer>
+        <button type="button" data-close>Назад</button>
+        <button type="submit" class="danger"></button>
+      </footer>
+    </form>
+  </dialog>
+</body>
+</html>

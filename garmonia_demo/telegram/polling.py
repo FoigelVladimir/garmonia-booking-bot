@@ -48,25 +48,14 @@ class Poller:
         for update in updates:
             await self.process_async(epoch, update)
 
-    def prepare_update(self, epoch, update, now):
-        with self.repository.connect() as db:
-            row = db.execute(
-                "SELECT * FROM processed_updates WHERE epoch=? AND update_id=?", (epoch, update["update_id"]),
-            ).fetchone()
-            prepare = getattr(self.handler, "prefetch_statuses", None)
-            return row, prepare(db, update, now) if row is None and prepare else None
-
-    def commit_update(self, epoch, update, now, statuses):
+    def commit_update(self, epoch, update, now):
         key = epoch, update["update_id"]
         with self.repository.write() as db:
             row = db.execute(
                 "SELECT * FROM processed_updates WHERE epoch=? AND update_id=?", key,
             ).fetchone()
             if row is None:
-                if statuses is None:
-                    callback_id, callback_text = self.handler(db, epoch, update, now)
-                else:
-                    callback_id, callback_text = self.handler(db, epoch, update, now, statuses=statuses)
+                callback_id, callback_text = self.handler(db, epoch, update, now)
                 db.execute(
                     "INSERT INTO processed_updates(epoch,update_id,received_at,callback_id,callback_text)"
                     " VALUES(?,?,?,?,?)", (*key, now, callback_id, callback_text),
@@ -78,17 +67,13 @@ class Poller:
 
     def process(self, epoch, update):
         now = int(self.clock())
-        row, statuses = self.prepare_update(epoch, update, now)
-        if row is None:
-            row = self.commit_update(epoch, update, now, statuses)
+        row = self.commit_update(epoch, update, now)
         if not row["checkpointed"]:
             self.finish(row)
 
     async def process_async(self, epoch, update):
         now = int(self.clock())
-        row, statuses = await asyncio.to_thread(self.prepare_update, epoch, update, now)
-        if row is None:
-            row = self.commit_update(epoch, update, now, statuses)
+        row = await asyncio.to_thread(self.commit_update, epoch, update, now)
         if not row["checkpointed"]:
             await asyncio.to_thread(self.finish, row)
 

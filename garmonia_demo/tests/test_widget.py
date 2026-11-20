@@ -36,7 +36,7 @@ class WidgetTests(unittest.TestCase):
     def test_widget_state_and_formatting(self):
         source = Path(__file__).resolve().parent.parent.joinpath("widget/skeleton.html").read_text(encoding="utf-8")
         self.assertIn('id=rulesBtn', source)
-        self.assertIn("grid-template-columns:minmax(0,1fr) 30px 96px 30px", source)
+        self.assertIn("grid-template-columns:minmax(0,1fr) 30px min(96px,24vw) 30px", source)
         node_script = """
         const fs = require('fs');
         const vm = require('vm');

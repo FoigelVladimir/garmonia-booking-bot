@@ -1,7 +1,5 @@
 CALCULATE_BUTTON = "🔥 Калькулятор"
 REQUESTS_BUTTON = "📋 Мои заявки"
-FALLBACK_BUTTON = "⚙️ Запись без калькулятора"
-NEW_CALCULATION = "new_calculation"
 WELCOME_TITLE = "🌲 Гармония · баня и коттедж"
 WELCOME_MESSAGE = (
     f"{WELCOME_TITLE}\n"
@@ -10,16 +8,11 @@ WELCOME_MESSAGE = (
 )
 
 
-def new_calculation_row():
-    return [{"text": "🔄 Сделать новый расчёт", "callback_data": NEW_CALCULATION}]
-
-
 def register_menu(call):
     call("setMyCommands", {"commands": [
         {"command": "start", "description": "🔥 Открыть калькулятор отдыха"},
         {"command": "my", "description": "📋 Мои заявки и статус брони"},
         {"command": "rules", "description": "📜 Правила отдыха"},
-        {"command": "simple", "description": "⚙️ Запись без калькулятора"},
     ]})
     call("setChatMenuButton", {"menu_button": {"type": "commands"}})
 

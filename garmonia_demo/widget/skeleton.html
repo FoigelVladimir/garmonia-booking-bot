@@ -1,56 +1,67 @@
 <!doctype html><html lang=ru><style>
+:root{--l:#1c3a2d1a;--m:#1f4d3a14}
 *{box-sizing:border-box}
-body{margin:0;font:14px/20px ui-rounded,system-ui;color:#201d19;background:#f4f1ea}
-main{height:588px;padding:8px;display:flex;flex-direction:column;gap:4px}
-#p{flex:1}
-.a,header,nav,#h,[data-a=z1],.e{display:flex;align-items:center;justify-content:space-between;gap:4px}
-button,nav,.j,.f{border:1px solid #d6cbb8;border-radius:6px;background:#e6dec9}
-button,small{color:#514b43}
-button{padding:6px 8px;font:inherit;font-weight:600}
-[disabled]{opacity:.55}
-.b button[disabled]{color:#aaa}
-button.h,#e button,[data-a^=p],#rulesBtn{background:#faf6f0}
-button.h{border-color:#233d32}
 
-small{display:block;font-size:12px;line-height:15px}
-.j,.f{background:#faf6f0;padding:4px 8px}
-nav button,.a button{white-space:nowrap;flex:auto}
-nav{padding:4px}
-nav button{padding:5px 6px}
-#s,.q{padding:0;background:0;border:0}
-#s button,[data-a^=k],.b button,#apply{border-radius:9px;box-shadow:inset 0 1px #fff8,0 1px 2px #0001}
-#s button{padding:8px 4px;font-size:12px;border:0;border-bottom:2px solid #d6cbb8;background:#e6dec9}
-#p .a button{font-size:clamp(12px,3.4vw,14px);letter-spacing:-.015em}
-#s .h{background:#faf6f0;border-color:#b85d43}
-.q span{flex:1}
-.q button{flex:none;padding:5px 12px}
+nav button{padding:6px;border-width:0;box-shadow:none;background:0}
+#m .h{border-color:#1f4d3a61;background:#ffffffeb}
+#m button{border-width:1px;border-radius:12px;background:#ffffff85}
+
+.q .h{border-radius:999px}
+#p nav:not(.q){padding:3px;border-radius:12px;background:#1c3a2d0f}
+#s{border-bottom:1px solid var(--l)}
+#s button{--l:#0000;background:0;padding:6px 4px;border-width:0 0 2px;border-radius:0}
 #p nav{margin-bottom:8px}
-#h{height:56px;gap:8px}
-#h,#apply{flex:none}
-#t{white-space:nowrap;flex:none;font-size:27px;line-height:1.1;font-weight:800}
-#i,.av{background:#e3e8e3;border-radius:6px}
-#i{min-width:0;flex:1;line-height:1.25;padding:4px}
-.av{text-align:center;padding:7px}
-.b,.c{display:grid}
-.b{grid-template-columns:minmax(0,1fr) 30px 96px 30px;align-items:center;padding:3px 0}
-.b b{text-align:center}
-.b+.b,.e+.e{border-top:1px solid #d6cbb8}
-.b button{width:30px;height:30px;padding:0;background:#f2ece1;color:inherit}
-.c{grid-template-columns:1fr 1fr;gap:4px}
-.pl{margin:8px 0;font-size:14.5px}
-.e{padding:6px 0}
-.x .e{padding:0;line-height:14px}
 
+[data-a=z1] .a{gap:8px}
+[data-a=z1]{width:100%}
 .a+.j,[data-a=z1]{margin-top:10px}
+
+#rulesBtn{border-radius:99px;background:rgba(255,255,255,.45)}
+#title{font-family:ui-serif,Georgia,serif}
+small,.pl b{display:block}
+small{line-height:15px;font-weight:400}
+#rulesBtn,#s button,small{font-size:12px}
+
+.e{padding:6px 0}
 .e:last-of-type{align-items:baseline;font-size:17px;margin:6px 0 8px;padding:8px 0 0}
 .x .e:last-of-type{margin:4px 0;padding-top:4px}
-.x .av{padding:2px}
-[data-a=z1]{width:100%}
-.e:last-of-type,.av,.b button,#apply{font-weight:700}
+#p>small{margin-top:6px}
+.x .e{padding:0;line-height:14px}
+.av{padding:4px;border-radius:10px}
+
+.b button{width:30px;height:30px;padding:0;border-radius:50%}
+#p div .h{border-color:rgba(31,77,58,.42);background:rgba(31,77,58,.05)}
+.b{grid-template-columns:minmax(0,1fr) 30px min(96px,24vw) 30px;align-items:center;padding:3px 0}
+.pl{margin:8px 0;font-size:14.5px}
+.b,.c{display:grid}
+.c{grid-template-columns:1fr 1fr;gap:4px}
+.b b,.av{text-align:center}
+.b+.b,.e+.e{border-top:1px solid var(--l)}
+
+[disabled]{opacity:.55}
+button,small{color:#415449}
+.j,.f{padding:4px 8px;background:#fffe}
+button,.j,.f,.q .h{box-shadow:inset 0 1px #fffd}
+.h{color:#1f4d3a;border-color:#1f4d3a;background:#fffe}
+button,.j,.f{border:1px solid var(--l);border-radius:9px}
+button{background:#fffa;padding:6px;font:inherit;font-weight:600}
+
+#apply{height:46px;background:linear-gradient(#275e47,#1c4635);color:#fff;border:0;border-radius:14px;box-shadow:inset 0 1px #fff4,0 3px 8px var(--m);font-size:15px}
 .f{white-space:pre-line}
-#apply{height:46px;background:linear-gradient(#285441,#233d32);color:#fff;border:0;font-size:15px}
+.e:last-of-type,.av,.b button,#apply{font-weight:700}
 #n:empty,#e:empty,#h[hidden]{display:none}
-[data-a=z1] .a{gap:8px}.pct{padding:2px 8px;border-radius:99px;background:#e3e8e3}.pl b{display:block}
+
+#t{white-space:nowrap;font-size:27px;line-height:1.1;font-weight:800;letter-spacing:-.02em}
+#h,#apply,#t{flex:none}
+#h{min-height:56px;flex-wrap:wrap}
+#i,.av,.pct{background:var(--m)}
+#i,.pct{border-radius:99px;padding:2px 8px}
+
+body{margin:0;font:clamp(10px,4.4vw,14px)/1.4 ui-rounded,system-ui;color:#202b24;background:linear-gradient(#e4eee5,#f5f1e8);font-variant-numeric:tabular-nums}
+nav button,.a button{white-space:nowrap;flex:auto}
+#p,.q span{flex:1}
+.a,header,nav,#h,[data-a=z1],.e{display:flex;align-items:center;justify-content:space-between;gap:4px}
+main{height:588px;padding:8px 8px max(8px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:4px}
 </style><main>
 <header><b id=title></b><button id=rulesBtn data-a=rules></button><button id=y data-a=status hidden></button></header>
 <nav id=m></nav><nav id=s></nav>
