@@ -112,6 +112,10 @@ class PreviewHandler(BaseHTTPRequestHandler):
             name, kind = STATIC[self.path]
             cookie = secrets.randbelow(9 * 10**17) + 10**17 if self.path == "/" and not self.chat() else None
             return self.send((HERE / name).read_text(encoding="utf-8"), kind=kind, cookie=cookie)
+        if self.path == "/b2b":
+            from mylnya_demo.b2b.widget import browser_preview
+
+            return self.send(browser_preview(self.server.booking.now().date()), kind="text/html")
         if not self.chat():
             return self.json({"error": "Обновите страницу стенда."}, HTTPStatus.UNAUTHORIZED)
         booking = self.server.booking

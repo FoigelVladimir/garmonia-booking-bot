@@ -1,0 +1,145 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+body{margin:0;padding:14px;color:#1d3026;background:#efe5d5 radial-gradient(at top left,#c6d6be,#efe5d5 75%) no-repeat;font:15px -apple-system,BlinkMacSystemFont,sans-serif;font-variant-numeric:lining-nums tabular-nums}
+h1{font:600 25px Georgia,serif;margin:0 0 8px}button{font:inherit;color:inherit}
+button,section{border:1px solid #fff9;background:#fffc;border-radius:12px;padding:7px;min-width:0}
+nav,.line,.step{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:5px 0}
+nav button{flex:1}.step{text-align:center}.step button{min-width:31px}.line>span{max-width:50%}
+.on{background:#1d3b2b;color:#fff}button:disabled{background:#ecebe4;color:#67685d}
+section{padding:10px 12px}small{display:block;margin:8px 0}p{margin:6px 0}.action{width:100%;margin-top:6px}
+</style>
+<h1>Мыльня-Купальня</h1>
+<div id="app"></div>
+<script>
+(()=>{
+const bridge=window.TelegramWidget;
+const root=document.getElementById("app");
+if(!bridge?.chatData||!bridge.publicData){
+  root.textContent="Виджету нужны данные Telegram. Для браузера откройте раздел B2B на локальном стенде.";
+  return;
+}
+let windowData=JSON.parse(bridge.chatData);
+const [resources,options,min,max,guests,requires,gifts,birthdayMin,birthday,accessibility]=JSON.parse(bridge.publicData);
+let tab=0, category=0, resource=0, day=0, hour=windowData.h0, duration=min, people=1, promo=0,busy=false,stale=false,notice="";
+const quantities=options.map(()=>0);
+const date=offset=>new Date(Date.parse(windowData.d0)+offset*86400000);
+const iso=offset=>date(offset).toISOString().slice(0,10);
+const display=offset=>iso(offset).slice(5).split("-").reverse().join(".");
+const clock=h=>String(h%24).padStart(2,"0")+":00";
+const rub=n=>String(n).replace(/\B(?=(\d{3})+(?!\d))/g," ")+" ₽";
+function add(parent,tag,text){
+  const node=document.createElement(tag);
+  if(text!==undefined)node.textContent=text;
+  parent.appendChild(node);
+  return node;
+}
+function button(parent,title,action,selected=false,disabled=false){
+  const node=add(parent,"button",title);
+  if(selected)node.className="on";
+  node.disabled=disabled;
+  node.addEventListener("click",action);
+  return node;
+}
+function step(parent,label,choices,value,change){
+  const row=add(parent,"div");
+  row.className="line";
+  add(row,"span",label);
+  const controls=add(row,"div");
+  controls.className="step";
+  const index=choices.findIndex(([key])=>key===value);
+  for(const delta of [-1,1]){
+    if(delta===1)add(controls,"span",choices[index]?.[1]??"—");
+    const next=choices[index+delta];
+    button(controls,delta<0?"−":"+",()=>{change(next[0]);render()},false,!next)
+      .setAttribute("aria-label",label+(delta<0?" −":" +"));
+  }
+}
+const list=(min,max)=>Array.from({length:Math.max(0,max-min+1)},(_,i)=>i+min);
+function available(at){
+  const bit=at-windowData.h0;
+  return bit>=0 && bit+duration<=windowData.hc &&
+    !(parseInt(windowData.m[resource][day],16)&(((1<<duration)-1)<<bit));
+}
+function calculate(){
+  const [_name,standard,weekend,daytime]=resources[resource];
+  const weekday=(date(day).getUTCDay()+6)%7;
+  const hours=list(hour,hour+duration-1);
+  const daily=daytime && weekday<4 && people<=6 && hours.some(h=>h>=11&&h<16);
+  const rates=hours.map(h=>daily&&h>=11&&h<16?daytime:
+    (duration===2&&!daily||weekday>=5||weekday===4&&h>=15)?weekend:standard);
+  const free=daily?0:gifts.filter(h=>h<=duration).reduce((sum,h)=>sum+rates[h-1],0);
+  const rent=rates.reduce((sum,p)=>sum+p,0)-free;
+  const discount=promo===1&&!daily&&duration>=birthdayMin?Math.floor(rent*birthday/100):0;
+  return rent-discount+quantities.reduce((sum,q,i)=>sum+q*options[i][1],0);
+}
+async function send(payload){
+  if(payload.length>64){notice="Слишком много опций для одной заявки.";render();return}
+  busy=true;notice="Отправляем…";render();
+  try{
+    const reply=JSON.parse((await bridge.request(payload)).result);
+    notice=reply.message||"";
+    stale=!!reply.stale;
+    if(reply.window){windowData=reply.window;day=0}
+  }catch(_){notice="Запрос не отправлен. Попробуйте снова."}
+  busy=false;render();
+}
+function visit(card,starts){
+  step(card,"Зал и формат",resources.map(([name,,,,format],i)=>[i,name+" / "+format]),resource,i=>resource=i);
+  step(card,"Дата",list(0,13).map(i=>[i,display(i)]),day,i=>day=i);
+  step(card,"Часов отдыха",list(min,max).map(i=>[i,i]),duration,i=>duration=i);
+  step(card,"Время начала",starts.length?starts.map(h=>[h,clock(h)]):[[-1,"Нет свободного времени"]],hour,i=>hour=i);
+  step(card,"Гостей",list(1,guests).map(i=>[i,i]),people,i=>people=i);
+  button(card,"Следующие 14 дней",()=>send("s|v"+windowData.v+"|"+iso(14).slice(2).replaceAll("-","")),false,busy||stale).className="action";
+}
+function extras(card){
+  const nav=add(card,"nav");
+  ["Пар","Мангал","Текстиль"].forEach((title,i)=>button(nav,title,()=>{category=i;render()},category===i));
+  options.forEach(([name,price,maxQty],index)=>{
+    const group=index<5||index===12?0:index<8||index===13?1:2;
+    if(category!==group||!optionAllowed(index))return;
+    step(card,name+" / "+rub(price),list(0,maxQty).map(i=>[i,i]),quantities[index],i=>quantities[index]=i);
+  });
+  if(card.children.length===1)add(card,"small","В этом формате нет доступных опций категории.");
+}
+function optionAllowed(index){
+  return !resources[resource][5].includes(index) && (!requires[index]||requires[index].some(i=>quantities[i]));
+}
+function offers(card){
+  if(gifts.length)add(card,"p","4+1 / 8+2 на основном тарифе");
+  step(card,"Персональная скидка",[[0,"Без скидки"],[1,"День рождения −"+birthday+"%"],
+    [2,"Гостям с инвалидностью −"+accessibility+"%"]],promo,i=>promo=i);
+  add(card,"small","Условия персональной скидки уточнит администратор.");
+}
+function receipt(card){
+  add(card,"p",resources[resource][0]+" / "+resources[resource][4]+" / "+display(day));
+  add(card,"p",hour<0?"Время недоступно":clock(hour)+"–"+clock(hour+duration)+" / "+people+" гостей");
+  quantities.forEach((q,i)=>{if(q)add(card,"div",options[i][0]+" × "+q)});
+  if(hour>=0)add(card,"strong","Предварительная сумма: "+rub(calculate()));
+  add(card,"small","Предоплата согласуется с администратором");
+  button(card,"Забронировать визит",()=>{
+    const opts=quantities.flatMap((q,i)=>q?[i+":"+q]:[]).join(",")||"-";
+    send(["b","v"+windowData.v,resource,iso(day).slice(2).replaceAll("-",""),hour,duration,people,opts,promo||"-"].join("|"));
+  },true,busy||stale||hour<0).className="on action";
+}
+function render(){
+  root.replaceChildren();
+  quantities.forEach((_,i)=>{if(!optionAllowed(i))quantities[i]=0});
+  const nav=add(root,"nav");
+  ["Визит","Опции","Акции","Расчёт"].forEach((label,i)=>button(nav,label,()=>{tab=i;render()},tab===i));
+  const starts=list(windowData.h0,windowData.h0+windowData.hc-1).filter(available);
+  if(!starts.includes(hour))hour=starts[0]??-1;
+  [visit,extras,offers,receipt][tab](add(root,"section"),starts);
+  if(notice)add(root,"small",notice).setAttribute("role","status");
+}
+render();
+bridge.onEvent("chatDataChanged",()=>{
+  const next=JSON.parse(bridge.chatData);
+  if(!next||next.v!==windowData.v)return;
+  if(next.d0!==windowData.d0)day=0;
+  windowData=next;
+  render();
+});
+bridge.ready();
+})();
+</script>
