@@ -9,13 +9,14 @@ from collections import OrderedDict
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from html import escape
+from ipaddress import ip_address
 from pathlib import Path
 from threading import Lock
 from time import monotonic
 from urllib.parse import parse_qs, urlsplit
 
 from fastapi import BackgroundTasks, FastAPI, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.security import HTTPBasic
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
@@ -26,29 +27,45 @@ from .store import Gone, Store, documents
 from .telegram import new_bot, notify_confirmed
 
 LOGGER = logging.getLogger(__name__)
+ADMIN_SESSION = "booking_admin_session"
 TOKEN = re.compile(r"[A-Za-z0-9_-]{32}")
 GONE = "Время резерва истекло или заявка уже оформлена. Вернитесь в Telegram для выбора времени."
 basic = HTTPBasic(auto_error=False)
 
 
 class RateLimit:
-    def __init__(self):
+    def __init__(self, count=30, seconds=60):
         self.requests = OrderedDict()
         self.lock = Lock()
+        self.count = count
+        self.seconds = seconds
 
-    def allow(self, address):
+    def allow(self, address, *, record=True):
         now = monotonic()
         with self.lock:
-            for key in list(self.requests):
-                if self.requests[key][0] <= now:
-                    del self.requests[key]
+            while self.requests and next(iter(self.requests.values()))[0] <= now:
+                self.requests.popitem(last=False)
             if address not in self.requests and len(self.requests) >= 4096:
                 return False
-            expiry, count = self.requests.get(address, (now + 60, 0))
-            if count >= 30:
+            expiry, count = self.requests.get(address, (now + self.seconds, 0))
+            if count >= self.count:
                 return False
-            self.requests[address] = expiry, count + 1
+            if record:
+                self.requests[address] = expiry, count + 1
             return True
+
+
+def admin_cookie_secure(request):
+    return request.url.scheme == "https"
+
+
+def loopback_admin(request, settings):
+    if not settings.admin_allow_loopback_http or not request.client:
+        return False
+    try:
+        return ip_address(request.client.host).is_loopback and ip_address(request.url.hostname).is_loopback
+    except ValueError:
+        return False
 
 
 STYLE = """
@@ -149,6 +166,9 @@ def create_app(settings=None, *, notifier=None):
     settings = settings or Settings.from_env()
     store = Store(settings.database_url, settings.tenant_id)
     limits = RateLimit()
+    login_limits = RateLimit(count=5, seconds=900)
+    # Request URLs may carry confirmation tokens or admin search terms.
+    logging.getLogger("uvicorn.access").disabled = True
 
     @asynccontextmanager
     async def lifespan(app):
@@ -169,17 +189,22 @@ def create_app(settings=None, *, notifier=None):
     @app.middleware("http")
     async def private_responses(request, call_next):
         try:
-            if request.url.scheme != "https":
+            path = request.url.path
+            admin = path == "/admin" or path.startswith("/admin/")
+            address = client_address(request)
+            local_asset = path.startswith("/fonts/") and loopback_admin(request, settings)
+            if path != "/healthz" and request.url.scheme != "https" and not (
+                    local_asset or admin and loopback_admin(request, settings)):
                 response = notice("Для доступа требуется HTTPS.", 400)
-            elif request.url.path.startswith("/confirm/") and not limits.allow(
-                ("guest", request.client.host if request.client else "unknown")
-            ):
+            elif path.startswith("/confirm/") and not limits.allow(("guest", address)):
                 response = notice("Слишком много запросов. Повторите через минуту.", 429)
-            elif (request.url.path == "/admin" or request.url.path.startswith("/admin/")) and not await authorized(request):
-                if limits.allow(("admin", request.client.host if request.client else "unknown")):
-                    response = challenge()
+            elif admin and path != "/admin/login" and not await authorized(request):
+                if request.headers.get("authorization") and not request.headers.get("sec-fetch-mode") and not login_limits.allow(address):
+                    response = throttled(request)
+                elif request.method == "GET" and (path == "/admin" or path.startswith("/admin/bookings/")):
+                    response = login_page(path + ("?" + request.url.query if request.url.query else ""), status=401)
                 else:
-                    response = notice("Слишком много запросов. Повторите через минуту.", 429)
+                    response = JSONResponse({"message": "Войдите в мини-CRM."}, status_code=401)
             else:
                 response = await call_next(request)
         except Exception:
@@ -192,7 +217,9 @@ def create_app(settings=None, *, notifier=None):
                                        " font-src 'self'; frame-ancestors 'none';"
                                        " base-uri 'none'; form-action 'self'",
         })
-        if request.url.path == "/admin" or request.url.path.startswith("/admin/"):
+        if (request.url.path == "/admin" or request.url.path.startswith("/admin/")) and (
+                request.url.path != "/admin/login" and not (
+                    response.status_code == 401 and response.headers.get("content-type", "").startswith("text/html"))):
             response.headers["Content-Security-Policy"] = (
                 "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; "
                 "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
@@ -241,18 +268,96 @@ def create_app(settings=None, *, notifier=None):
                   else "Администратор подтвердит детали визита.")
         return page("Заявка принята", f'<p>Заявка №{booking["public_number"]}. {detail}</p>')
 
+    def client_address(request):
+        # The ASGI server may supply the address after applying its trusted-proxy policy.
+        return request.client.host if request.client else "unknown"
+
+    def credentials_match(username, password):
+        return bool(settings.admin_password) and hmac.compare_digest(username.encode(), b"admin") and (
+            hmac.compare_digest(password.encode(), settings.admin_password.encode())
+        )
+
     async def authorized(request):
+        if not settings.admin_password:
+            return False
+        token = request.cookies.get(ADMIN_SESSION, "")
+        if TOKEN.fullmatch(token) and await run_in_threadpool(store.valid_admin_session, token):
+            return True
+        # Keep explicit Basic Auth for existing API clients. Browser navigation uses revocable sessions.
+        if request.headers.get("sec-fetch-mode") or not login_limits.allow(client_address(request), record=False):
+            return False
         try:
             credentials = await basic(request)
         except Exception:
-            credentials = None
-        return (settings.admin_password and credentials
-                and hmac.compare_digest(credentials.username.encode(), b"admin")
-                and hmac.compare_digest(credentials.password.encode(), settings.admin_password.encode()))
+            return False
+        return bool(credentials and credentials_match(credentials.username, credentials.password))
 
-    def challenge():
-        return HTMLResponse("Требуется доступ администратора.", 401,
-                            headers={"WWW-Authenticate": 'Basic realm="Booking admin"'})
+    def target_path(value):
+        try:
+            target = urlsplit(value)
+        except ValueError:
+            return "/admin"
+        if (not target.scheme and not target.netloc and not target.fragment and "\\" not in value
+                and (target.path == "/admin" or re.fullmatch(r"/admin/bookings/[a-fA-F0-9-]{36}", target.path))):
+            return target.path + ("?" + target.query if target.query else "")
+        return "/admin"
+
+    def login_page(target="/admin", error="", status=200):
+        feedback = f'<p role="alert">{escape(error)}</p>' if error else ""
+        return page("Вход в мини-CRM", feedback + f"""
+            <form method="post" action="/admin/login">
+              <input type="hidden" name="next" value="{escape(target_path(target), quote=True)}">
+              <label>Логин<input name="username" autocomplete="username" maxlength="64" required></label>
+              <label>Пароль<input type="password" name="password" autocomplete="current-password" maxlength="512" required></label>
+              <button type="submit">Войти</button>
+            </form>""", status)
+
+    def throttled(request, target="/admin"):
+        message = "Слишком много попыток входа. Повторите через 15 минут."
+        response = (login_page(target, message, 429) if request.url.path == "/admin/login" else
+                    JSONResponse({"message": message}, status_code=429))
+        response.headers["Retry-After"] = "900"
+        return response
+
+    @app.get("/admin/login")
+    def login_form(next: str = "/admin"):
+        return login_page(next)
+
+    @app.post("/admin/login")
+    async def login(request: Request):
+        origin = request.headers.get("origin")
+        if origin and origin not in (settings.public_origin, str(request.base_url).rstrip("/")):
+            return login_page(error="Откройте страницу входа заново.", status=403)
+        address = client_address(request)
+        if not login_limits.allow(address, record=False):
+            return throttled(request)
+        try:
+            fields = await posted_form(request)
+        except ValueError:
+            fields = {}
+        target = target_path(fields.get("next", ""))
+        if not credentials_match(fields.get("username", ""), fields.get("password", "")):
+            if not login_limits.allow(address) or not login_limits.allow(address, record=False):
+                return throttled(request, target)
+            return login_page(target, "Неверный логин или пароль.", 401)
+        previous = request.cookies.get(ADMIN_SESSION, "")
+        if TOKEN.fullmatch(previous):
+            await run_in_threadpool(store.revoke_admin_session, previous)
+        token = secrets.token_urlsafe(24)
+        await run_in_threadpool(store.create_admin_session, token)
+        response = RedirectResponse(target, status_code=303)
+        response.set_cookie(ADMIN_SESSION, token, max_age=28800, path="/admin", httponly=True,
+                            secure=admin_cookie_secure(request), samesite="lax")
+        return response
+
+    @app.get("/healthz")
+    def health():
+        try:
+            stuck = store.health()
+        except Exception:
+            return JSONResponse({"status": "unavailable", "db": "unavailable", "outbox_stuck": None},
+                                status_code=503)
+        return {"status": "degraded" if stuck else "ok", "db": "ok", "outbox_stuck": stuck}
 
     register_admin(app, settings, store)
     return app

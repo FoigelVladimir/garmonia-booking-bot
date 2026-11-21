@@ -60,3 +60,9 @@ class Draft:
     allocations: tuple[Allocation, ...] = ()
     start: datetime | None = None
     end: datetime | None = None
+
+
+def format_amount(amount):
+    rubles, kopecks = divmod(amount, 100)
+    fraction = f",{kopecks:02d}" if kopecks else ""
+    return f"{rubles:,}".replace(",", " ") + fraction + " ₽"

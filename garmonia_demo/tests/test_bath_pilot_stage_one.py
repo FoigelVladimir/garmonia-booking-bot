@@ -398,6 +398,170 @@ def admin_csrf(client, auth):
     return response.json()["csrf"]
 
 
+def cleaning_request(draft, **fields):
+    return {"date": draft.day.isoformat(), "start_time": draft.start.strftime("%H:%M"),
+            "duration_minutes": 60, "note": "<img src=x onerror=alert(1)>", **fields}
+
+
+def test_manual_cleaning_crud_and_auth(store):
+    auth = ("admin", "test-secret")
+    base = "/admin/api/cleanings"
+    draft = slot()
+    with TestClient(create_app(settings(store)), base_url="https://form.test") as client:
+        assert client.post(base, json=cleaning_request(draft)).status_code == 401
+        assert client.post(base, auth=auth, json=cleaning_request(draft)).status_code == 403
+        headers = {"X-CSRF-Token": admin_csrf(client, auth)}
+        created = client.post(base, auth=auth, headers=headers, json=cleaning_request(draft))
+        assert created.status_code == 201, created.text
+        identifier = created.json()["id"]
+        path = base + "/" + identifier
+        assert client.patch(path, json={"note": "Уборка"}).status_code == 401
+        assert client.delete(path, auth=auth).status_code == 403
+        response = client.patch(path, auth=auth, headers=headers,
+                                json={"start_time": "16:00", "duration_minutes": 90})
+        assert response.status_code == 200, response.text
+        interval, = client.get("/admin/api/day", auth=auth, params={"date": draft.day}).json()["intervals"]
+        assert interval["type"] == "manual_cleaning" and interval["id"] == identifier
+        assert "T16:00" in interval["start_time"] and "T17:30" in interval["end_time"]
+        assert interval["note"] == cleaning_request(draft)["note"]
+        other = Store(store.dsn, "other-" + uuid4().hex)
+        with store.connect() as db:
+            db.execute("""
+                INSERT INTO tenants(id,timezone,legal_name,inn,policy_version,privacy_policy_url,rules_url,config_json)
+                SELECT %s,timezone,legal_name,inn,policy_version,privacy_policy_url,rules_url,config_json
+                FROM tenants WHERE id=%s
+            """, (other.tenant_id, store.tenant_id))
+        try:
+            with TestClient(create_app(settings(other)), base_url="https://form.test") as stranger:
+                proof = {"X-CSRF-Token": admin_csrf(stranger, auth)}
+                assert stranger.patch(path, auth=auth, headers=proof, json={"note": "Чужая"}).status_code == 404
+                assert stranger.delete(path, auth=auth, headers=proof).status_code == 404
+                assert not stranger.get("/admin/api/day", auth=auth, params={"date": draft.day}).json()["intervals"]
+        finally:
+            with store.connect() as db:
+                db.execute("DELETE FROM tenants WHERE id=%s", (other.tenant_id,))
+        assert client.delete(path, auth=auth, headers=headers).status_code == 200
+        assert not client.get("/admin/api/day", auth=auth, params={"date": draft.day}).json()["intervals"]
+
+
+def test_manual_cleaning_blocks_bookings_and_holds(store):
+    auth = ("admin", "test-secret")
+    base = "/admin/api/cleanings"
+    draft = slot()
+    with TestClient(create_app(settings(store)), base_url="https://form.test") as client:
+        csrf = admin_csrf(client, auth)
+        headers = {"X-CSRF-Token": csrf}
+        identifier = client.post(base, auth=auth, headers=headers, json=cleaning_request(draft)).json()["id"]
+        assert client.post(base, auth=auth, headers=headers, json=cleaning_request(draft)).status_code == 409
+        booking = {"csrf": csrf, "start": draft.start.strftime("%Y-%m-%dT%H:%M"), "hours": "2",
+                   "name": "Гость", "phone": "+79990000010"}
+        assert client.post("/admin/manual", auth=auth, data=booking).status_code == 409
+        with pytest.raises(Conflict):
+            store.start(42, draft)
+        assert client.delete(base + "/" + identifier, auth=auth, headers=headers).status_code == 200
+        store.start(42, draft)
+        for time in ("16:30", "17:00"):
+            # The second interval starts at checkout and intersects the automatic buffer.
+            assert client.post(base, auth=auth, headers=headers, json=cleaning_request(draft, start_time=time)).status_code == 409
+
+
+def test_manual_cleaning_excluded_from_crm_metrics_and_webhooks(store):
+    auth = ("admin", "test-secret")
+    booking = store.manual(slot(hour=10), "Тестовый клиент", "+79990000011")
+    with TestClient(create_app(settings(store)), base_url="https://form.test") as client:
+        paths = ["/admin/api/bookings?scope=pending", "/admin/api/bookings?scope=all", "/admin/api/customers",
+                 f"/admin/api/customers/{booking['customer_id']}"]
+        before = [client.get(path, auth=auth).json() for path in paths]
+        outbox = data(store, "webhook_outbox")
+        response = client.post("/admin/api/cleanings", auth=auth, json=cleaning_request(slot()),
+                               headers={"X-CSRF-Token": admin_csrf(client, auth)})
+        assert response.status_code == 201, response.text
+        assert [client.get(path, auth=auth).json() for path in paths] == before
+        assert data(store, "webhook_outbox") == outbox
+
+
+def test_booking_payment_status_patch_and_auth(store):
+    auth = ("admin", "test-secret")
+    draft = slot(days=5)
+    booking = store.manual(cottage_stay(store, draft.day, bath=draft), "Гость оплаты", "+79990000123")
+    path = f"/admin/api/bookings/{booking['id']}"
+    outbox = data(store, "webhook_outbox")
+    with TestClient(create_app(settings(store)), base_url="https://form.test") as client:
+        payment = path + "/payment"
+        assert client.patch(payment, json={"payment_status": "paid"}).status_code == 401
+        assert client.patch(payment, auth=auth, json={"payment_status": "paid"}).status_code == 403
+        assert client.get(path, auth=auth).json()["payment_status"] == "unpaid"
+        headers = {"X-CSRF-Token": admin_csrf(client, auth)}
+        for status in ("deposit", "paid"):
+            response = client.patch(payment, auth=auth, headers=headers, json={"payment_status": status})
+            assert response.status_code == 200 and response.json()["payment_status"] == status
+        assert client.patch(payment, auth=auth, headers=headers, json={"payment_status": "bad"}).status_code == 422
+        for endpoint, params, key in [
+            ("/admin/api/day", {"date": draft.day}, "intervals"),
+            ("/admin/api/cottage/calendar", {"month": draft.day.strftime("%Y-%m")}, "items"),
+            ("/admin/api/bookings", {}, "items"),
+            (f"/admin/api/customers/{booking['customer_id']}", {}, "history"),
+        ]:
+            assert client.get(endpoint, auth=auth, params=params).json()[key][0]["payment_status"] == "paid"
+    other = replace(settings(store), tenant_id=store.tenant_id + "-outside")
+    with TestClient(create_app(other), base_url="https://form.test") as client:
+        headers = {"X-CSRF-Token": admin_csrf(client, auth)}
+        assert client.patch(path + "/payment", auth=auth, headers=headers,
+                            json={"payment_status": "unpaid"}).status_code == 404
+    assert data(store, "webhook_outbox") == outbox
+
+
+def test_bookings_filters_sorting_and_summary(store):
+    bath = slot(days=3)
+    cottage = cottage_stay(store, bath.day + timedelta(days=2))
+    joint_bath = slot(days=9)
+    joint = cottage_stay(store, joint_bath.day, bath=joint_bath)
+    drafts = [replace(bath, total=620000), replace(cottage, total=1550000), replace(joint, total=940000)]
+    rows = [store.manual(draft, f"Гость поиска {index}", f"+7999000060{index}")
+            for index, draft in enumerate(drafts)]
+    with TestClient(create_app(settings(store)), base_url="https://form.test") as client:
+        auth = ("admin", "test-secret")
+
+        def get(**params):
+            response = client.get("/admin/api/bookings", auth=auth, params=params)
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        for resource, row in zip(("bathhouse", "cottage", "joint"), rows, strict=True):
+            assert [item["id"] for item in get(visit_type=resource)["items"]] == [str(row["id"])]
+        assert get(q="#2")["summary"]["count"] == 1
+        assert get(q="гость ПОИСКА")["summary"]["count"] == 3
+        assert get(q="0602", status="manual")["items"][0]["id"] == str(rows[2]["id"])
+        assert get(date_from=cottage.day, date_to=joint.day)["summary"] == {"count": 2, "total_amount": 2490000}
+        for sort, expected in [("price_desc", [1, 2, 0]), ("price_asc", [0, 2, 1]), ("created_desc", [2, 1, 0])]:
+            result = get(sort=sort)
+            assert [row["id"] for row in result["items"]] == [str(rows[i]["id"]) for i in expected]
+        page = get(limit=1, offset=1)
+        assert len(page["items"]) == 1 and page["has_more"]
+        assert page["summary"] == get(offset=80)["summary"] == {"count": 3, "total_amount": 3110000}
+
+
+def test_customers_sorting(store):
+    ids = {}
+    for number, name, days, amount in [
+        (1, "Частый", 2, 400000), (1, "Частый", 3, 500000),
+        (2, "Дорогой", 4, 1200000), (3, "Новый 1", 5, 800000),
+    ]:
+        draft = replace(slot(days=days), total=amount)
+        booking = store.start(700 + number, draft)
+        token, _ = store.issue_link(700 + number, booking["id"])
+        _, row = store.confirm(token, name, f"+7999000010{number}", documents(store.get_tenant()))
+        ids[number] = str(row["customer_id"])
+        if number != 3:
+            store.change_status(booking["id"], "confirmed", admin=True)
+    with TestClient(create_app(settings(store)), base_url="https://form.test") as client:
+        for sort, expected in [("last_visit_desc", (2, 1, 3)), ("visits_desc", (1, 2, 3)), ("avg_check_desc", (2, 1, 3))]:
+            data = client.get("/admin/api/customers", auth=("admin", "test-secret"), params={"sort": sort}).json()
+            assert [row["id"] for row in data["items"]] == [ids[i] for i in expected]
+        found = client.get("/admin/api/customers", auth=("admin", "test-secret"), params={"q": "Новый 1"}).json()
+        assert [row["id"] for row in found["items"]] == [ids[3]]
+
+
 def test_admin_crm_auth_and_contacts(store):
     from garmonia_demo.core.worker import send_notices
 
@@ -1002,7 +1166,7 @@ def test_soft_blacklist_flow_and_152fz(store):
             assert next(b for b in items if b["id"] == str(row["id"]))["customer_meta"] == record["customer_meta"]
     guest, admin = [call.args for call in bot.send_message.await_args_list]
     assert guest[0] == 210 and "⚠️ Есть пометка в CRM" not in guest[1]
-    assert admin[0] == 998 and "⚠️ Есть пометка в CRM" in admin[1]
+    assert admin[0] == 998 and "⚠️ Есть пометка в CRM" not in admin[1]
     secrets = ("Тестовый Клиент", "+79991234567", private_note, "blacklisted", customer)
     bodies = [guest[1], admin[1], *(str(event["payload_json"]) for event in data(store, "webhook_outbox"))]
     assert all(secret not in body for secret in secrets for body in bodies)

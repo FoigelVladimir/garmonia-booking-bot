@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import hmac
 import logging
+from time import monotonic
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -11,7 +12,7 @@ import httpx
 from .domain import compact
 from .settings import Settings
 from .store import Store
-from .telegram import booking_actions, new_bot, safe_send
+from .telegram import booking_actions, new_bot, public_visit, safe_send
 
 LOGGER = logging.getLogger(__name__)
 DELAYS = (10, 30, 120, 600, 1800)
@@ -96,30 +97,32 @@ def clear_alert(store, event_id):
                    (store.tenant_id, event_id))
 
 
-async def send_notices(bot, store, origin):
+async def send_notices(bot, store, origin, *, reminders=True):
     tenant, jobs = await asyncio.to_thread(store.schedule_notices)
     if not bot:
         return
-    status_text = {"confirmed": "подтверждена", "cancelled": "отменена", "rejected": "отклонена",
-                   "expired": "закрыта по истечении срока", "rescheduled": "перенесена"}
     for row in await asyncio.to_thread(store.claim_status_notices):
         state = row["kind"].rsplit(":", 1)[1]
-        text = f'Заявка №{row["public_number"]} {status_text[state]}.'
-        if state == "rescheduled":
-            text += "\n" + row["summary"]
-        if await safe_send(bot, row["telegram_id"], text):
-            await asyncio.to_thread(store.delivered_notice, row["id"], row["kind"])
-    for row, kind in jobs:
-        if kind.startswith("guest:"):
-            chat = row["telegram_id"]
-            markup = None
-            text = f'Напоминание о визите №{row["public_number"]}.\n{row["summary"]}'
+        number = row["public_number"]
+        visit = row["visit"] or row
+        if state == "confirmed":
+            text = f"Заявка №{number} подтверждена. Ждём вас!\n{public_visit(tenant, visit)}"
+        elif state == "rescheduled":
+            text = f"Время вашей заявки №{number} изменено.\n{public_visit(tenant, visit)}"
         else:
-            chat = tenant["admin_chat_id"]
-            markup = booking_actions(origin, row)
-            prefix = "Истёк срок рассмотрения" if kind == "escalate" else "Заявка ждёт ответа"
-            text = f'{prefix} №{row["public_number"]}.'
-        if await safe_send(bot, chat, text, reply_markup=markup):
+            text = (f"Заявка №{number} отменена. Если нужно подобрать другое время, "
+                    "напишите нам или откройте расчёт заново.")
+        if await safe_send(bot, row["telegram_id"], text, suppress_permanent_retries=True):
+            await asyncio.to_thread(store.delivered_notice, row["id"], row["kind"])
+    if reminders:
+        for row in await asyncio.to_thread(store.claim_guest_reminders):
+            text = (f"Напоминаем о визите по заявке №{row['public_number']}. Ждём вас в «Гармонии»!\n"
+                    f"{public_visit(tenant, row)}")
+            await safe_send(bot, row["telegram_id"], text)
+    for row, kind in jobs:
+        prefix = "Истёк срок рассмотрения" if kind == "escalate" else "Заявка ждёт ответа"
+        if await safe_send(bot, tenant["admin_chat_id"], f'{prefix} №{row["public_number"]}.',
+                           reply_markup=booking_actions(origin, row), suppress_permanent_retries=True):
             await asyncio.to_thread(store.delivered_notice, row["id"], kind)
 
 
@@ -131,10 +134,23 @@ async def send_failed_alerts(bot, store, chat_id):
             await asyncio.to_thread(clear_alert, store, row["id"])
 
 
-async def run(store, client, bot, allowed_hosts, origin):
+async def expire_holds(store):
     while True:
         try:
-            await send_notices(bot, store, origin)
+            await asyncio.to_thread(store.expire)
+        except Exception:
+            LOGGER.error("Booking hold cleanup failed")
+        await asyncio.sleep(60)
+
+
+async def deliver_events(store, client, bot, allowed_hosts, origin):
+    next_reminder = 0
+    while True:
+        try:
+            now = monotonic()
+            await send_notices(bot, store, origin, reminders=now >= next_reminder)
+            if now >= next_reminder:
+                next_reminder = now + 300
             tenant, rows = await asyncio.to_thread(claim, store)
             await asyncio.gather(*(deliver(client, store, tenant, row, allowed_hosts) for row in rows))
             if bot and tenant["admin_chat_id"]:
@@ -144,7 +160,15 @@ async def run(store, client, bot, allowed_hosts, origin):
         await asyncio.sleep(2)
 
 
+async def run(store, client, bot, allowed_hosts, origin):
+    async with asyncio.TaskGroup() as tasks:
+        tasks.create_task(expire_holds(store))
+        tasks.create_task(deliver_events(store, client, bot, allowed_hosts, origin))
+
+
 async def main():
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
     settings = Settings.from_env()
     store = Store(settings.database_url, settings.tenant_id)
     async with webhook_client() as client:

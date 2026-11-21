@@ -14,12 +14,15 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from .domain import Allocation, Conflict, Draft, Gone, cottage_allocation, cottage_times, joint_times, visit_type
-from .web import TOKEN, body_bytes, posted_form, signature
+from .store import BOOKING_ORDERS, CUSTOMER_ORDERS
+from .web import ADMIN_SESSION, TOKEN, admin_cookie_secure, body_bytes, posted_form, signature
 
 HERE = Path(__file__).parent
 COOKIE = "booking_admin_csrf"
 SCOPES = ("all", "pending", "active", "closed", "past")
-LIST_FIELDS = ("id", "public_number", "status", "service", "visit_day", "start_at", "end_at", "total_amount", "name")
+LIST_FIELDS = ("id", "public_number", "status", "payment_status", "service", "visit_day",
+               "start_at", "end_at", "total_amount", "name")
+PAYMENT_STATUSES = ("unpaid", "deposit", "paid")
 CARD_FIELDS = (*LIST_FIELDS, "phone", "guest_count", "admin_note", "prepay_amount",
                "consent_accepted_at", "policy_version", "rules_accepted_at")
 PHONE = re.compile(r"\+7\d{10}", re.ASCII)
@@ -51,6 +54,34 @@ def bath_allocation(zone, data):
         raise InvalidInput("hours", "Укажите длительность от 0,5 до 24 часов с шагом 30 минут.")
     end = (start.astimezone(UTC) + timedelta(hours=float(hours))).astimezone(zone)
     return Allocation("bath", start, end)
+
+
+def cleaning_fields(tenant, previous, data):
+    if not isinstance(data, dict) or data.get("resource_code", "bathhouse") != "bathhouse":
+        raise InvalidInput("resource_code", "Ручная уборка доступна для бани.")
+    zone = ZoneInfo(tenant["timezone"])
+    if previous:
+        start = previous["start_at"].astimezone(zone)
+        minutes = int((previous["end_at"] - previous["start_at"]).total_seconds() // 60)
+        note = previous["note"]
+    else:
+        start, minutes, note = None, None, None
+    if start is None or {"date", "start_time", "duration_minutes"} & data.keys():
+        day = data.get("date", start.date().isoformat() if start else "")
+        clock = data.get("start_time", start.strftime("%H:%M") if start else "")
+        minutes = data.get("duration_minutes", minutes)
+        if type(minutes) is not int or minutes not in range(30, 1441, 30):
+            raise InvalidInput("duration_minutes", "Укажите длительность с шагом 30 минут, до 24 часов.")
+        if not isinstance(day, str) or not isinstance(clock, str) or not re.fullmatch(r"\d{2}:\d{2}", clock):
+            raise InvalidInput("start_time", "Укажите дату и время начала.")
+        allocation = bath_allocation(zone, {"start": day + "T" + clock, "hours": str(minutes / 60)})
+        start, end = allocation.start, allocation.end
+    else:
+        end = previous["end_at"]
+    note = data.get("note", note)
+    if note is not None and (not isinstance(note, str) or len(note) > 200 or "\0" in note):
+        raise InvalidInput("note", "Введите заметку длиной до 200 символов.")
+    return start, end, note.strip() or None if note is not None else None
 
 
 def visit_draft(tenant, data):
@@ -131,7 +162,8 @@ def customer_meta(row):
 def customer_card(row):
     zone = ZoneInfo(row.pop("timezone"))
     row["last_visit_at"] = row["last_visit_at"].astimezone(zone) if row["last_visit_at"] else None
-    row["history"] = [{**localized(item, ("id", "public_number", "visit_day", "start_at", "end_at", "status"), zone),
+    row["history"] = [{**localized(item, ("id", "public_number", "visit_day", "start_at", "end_at", "status",
+                                          "payment_status"), zone),
                        "visit_type": visit_type(item["service"]), "total_price": item["total_amount"]}
                       for item in row["history"]]
     return row
@@ -182,6 +214,7 @@ def cottage_calendar(store, month):
         dates = resource_times(row, zone)["cottage"]
         check_in, check_out = dates["start"].date(), dates["end"].date()
         items.append({"booking_id": row["id"], "public_number": row["public_number"], "status": row["status"],
+                      "payment_status": row["payment_status"],
                       "visit_type": visit_type(row["service"]), "check_in_date": check_in, "check_out_date": check_out,
                       "nights": (check_out - check_in).days, "guest_name": row["name"],
                       "guests_count": cottage_guests(row), "total_price": row["total_amount"],
@@ -197,10 +230,16 @@ def day_payload(store, day):
     zone = start.tzinfo
     intervals = []
     for row in rows:
+        if row["allocation_kind"] == "cleaning":
+            item = localized(row, ("id", "start_at", "end_at", "buffer_end_at", "note"), zone)
+            item.update(type="manual_cleaning", start_time=item["start_at"], end_time=item["end_at"])
+            intervals.append(item)
+            continue
         allocation = next(item for item in row["resources"] if item["resource"] == "bath")
         # Replacement allocations can contain a buffer-only fragment.
         real_end = datetime.fromisoformat(allocation["end"])
-        item = localized(row, ("id", "public_number", "status", "start_at", "buffer_end_at", "hold_expires_at"), zone)
+        item = localized(row, ("id", "public_number", "status", "payment_status", "start_at", "buffer_end_at",
+                               "hold_expires_at"), zone)
         item["end_at"] = max(row["start_at"], min(row["end_at"], real_end)).astimezone(zone)
         if row["status"] == "held":
             item.pop("id")
@@ -245,8 +284,8 @@ def register_admin(app, settings, store):
     def csrf(cookie):
         return signature(settings.csrf_secret, "admin", cookie, ())
 
-    def finish(response, cookie):
-        response.set_cookie(COOKIE, cookie, max_age=1200, secure=True, httponly=True, samesite="strict", path="/admin")
+    def finish(request, response, cookie):
+        response.set_cookie(COOKIE, cookie, max_age=1200, secure=admin_cookie_secure(request), httponly=True, samesite="lax", path="/admin")
         return response
 
     def verify_csrf(request, proof):
@@ -299,14 +338,25 @@ def register_admin(app, settings, store):
         return cottage_calendar(store, first)
 
     @app.get("/admin/api/bookings")
-    def bookings(scope: str = "all", offset: int = 0):
-        if scope not in SCOPES or offset < 0:
+    def bookings(scope: str = "all", offset: int = Query(0, ge=0, le=50000000),
+                 limit: int = Query(50, ge=1, le=100), visit_type: str | None = None,
+                 resource: str | None = None, date_from: LocalDate | None = None, date_to: LocalDate | None = None,
+                 sort: str = "visit_asc", status: str = "all", q: str = Query("", max_length=160)):
+        resource = resource or visit_type or "all"
+        if (scope not in SCOPES or resource not in ("all", "bathhouse", "cottage", "joint")
+                or sort not in BOOKING_ORDERS or status not in (
+                    "all", "pending", "confirmed", "manual", "closed", "cancelled", "rejected", "expired", "completed"
+                ) or "\x00" in q or date_from and date_to and date_from > date_to):
             return failure("Проверьте фильтр списка.", 422)
-        timezone, count, rows = store.admin_bookings(scope, offset)
+        timezone, count, rows, summary = store.admin_bookings(
+            scope, offset, resource=resource, date_from=date_from, date_to=date_to, sort=sort,
+            status=status, query=q.strip(), limit=limit,
+        )
         zone = ZoneInfo(timezone)
         fields = (*LIST_FIELDS, "phone") if scope == "pending" else LIST_FIELDS
-        return {"timezone": timezone, "pending_count": count, "has_more": len(rows) > 50,
-                "items": [{**localized(row, fields, zone), "customer_meta": customer_meta(row)} for row in rows[:50]]}
+        return {"timezone": timezone, "today": datetime.now(zone).date(), "pending_count": count, "summary": summary,
+                "has_more": len(rows) > limit,
+                "items": [{**localized(row, fields, zone), "customer_meta": customer_meta(row)} for row in rows[:limit]]}
 
     @app.get("/admin/api/bookings/{booking_id}")
     def booking(booking_id: UUID):
@@ -328,15 +378,54 @@ def register_admin(app, settings, store):
                        intervals=resource_times(row, zone), options=options, guest_count=guest_count(row),
                        cottage_guests=cottage_guests(row), hold_expires_at=row["hold_expires_at"].astimezone(zone)
                        if row["status"] == "held" else None)
+        details["events"] = [
+            {**event, "created_at": event["created_at"].astimezone(zone)}
+            for event in store.booking_events(booking_id)
+        ]
         return details
+
+    @app.patch("/admin/api/bookings/{booking_id}/pricing")
+    async def pricing(request: Request, booking_id: UUID):
+        try:
+            verify_csrf(request, request.headers.get("X-CSRF-Token"))
+            fields = json.loads(await body_bytes(request))
+        except PermissionError:
+            return failure("Обновите страницу и повторите действие.", 403)
+        except ValueError:
+            return failure("Проверьте сумму заявки.", 422, "total_price")
+        amount = fields.get("total_price") if isinstance(fields, dict) else None
+        if type(amount) is not int or not 0 <= amount <= 100_000_000:
+            return failure("Укажите сумму от 0 до 1 000 000 ₽.", 422, "total_price")
+        if "admin_note" in fields:
+            note = fields["admin_note"]
+            if not isinstance(note, str) or len(note) > 500 or "\x00" in note:
+                return failure("Заметка должна содержать до 500 символов.", 422, "admin_note")
+            fields["admin_note"] = note.strip() or None
+        row = await run_in_threadpool(store.update_pricing, booking_id, amount, fields)
+        return row if row else failure("Заявка не найдена.", 404)
+
+    @app.patch("/admin/api/bookings/{booking_id}/payment")
+    async def patch_payment(request: Request, booking_id: UUID):
+        try:
+            verify_csrf(request, request.headers.get("X-CSRF-Token"))
+            fields = json.loads(await body_bytes(request))
+        except PermissionError:
+            return failure("Обновите страницу и повторите действие.", 403)
+        except ValueError:
+            return failure("Укажите статус оплаты.", 422, "payment_status")
+        if not isinstance(fields, dict) or fields.get("payment_status") not in PAYMENT_STATUSES:
+            return failure("Укажите статус оплаты.", 422, "payment_status")
+        row = await run_in_threadpool(store.set_payment, booking_id, fields["payment_status"])
+        return row if row else failure("Заявка не найдена.", 404)
 
     @app.get("/admin/api/customers")
     def customers(q: str = Query("", max_length=160), status: str = "all",
-                  limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=50000000)):
-        if status not in ("all", *CUSTOMER_STATUSES) or "\x00" in q:
+                  limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=50000000),
+                  sort: str = "last_visit_desc"):
+        if status not in ("all", *CUSTOMER_STATUSES) or "\x00" in q or sort not in CUSTOMER_ORDERS:
             return failure("Проверьте параметры поиска.", 422)
         q = q.strip()
-        rows = store.admin_customers(q, status, limit, offset)
+        rows = store.admin_customers(q, status, limit, offset, sort)
         return {"items": rows[:limit], "has_more": len(rows) > limit}
 
     @app.get("/admin/api/customers/lookup")
@@ -379,7 +468,51 @@ def register_admin(app, settings, store):
     @app.get("/admin/api/session")
     def session(request: Request):
         cookie = cookie_for(request)
-        return finish(JSONResponse({"csrf": csrf(cookie)}), cookie)
+        return finish(request, JSONResponse({"csrf": csrf(cookie)}), cookie)
+
+    @app.post("/admin/logout")
+    async def logout(request: Request):
+        try:
+            verify_csrf(request, request.headers.get("X-CSRF-Token"))
+        except PermissionError:
+            return failure("Обновите страницу и повторите действие.", 403)
+        token = request.cookies.get(ADMIN_SESSION, "")
+        if TOKEN.fullmatch(token):
+            await run_in_threadpool(store.revoke_admin_session, token)
+        response = JSONResponse({"path": "/admin/login"})
+        for name in (ADMIN_SESSION, COOKIE):
+            response.delete_cookie(name, path="/admin", secure=admin_cookie_secure(request), httponly=True, samesite="lax")
+        return response
+
+    async def cleaning_write(request, cleaning_id=None):
+        try:
+            verify_csrf(request, request.headers.get("X-CSRF-Token"))
+            if request.method == "DELETE":
+                await run_in_threadpool(store.delete_cleaning, cleaning_id)
+                return JSONResponse({"id": str(cleaning_id)})
+            data = json.loads(await body_bytes(request))
+            row = await run_in_threadpool(
+                store.save_cleaning, lambda tenant, old: cleaning_fields(tenant, old, data), cleaning_id,
+            )
+            return JSONResponse({"id": str(row["id"])}, status_code=201 if cleaning_id is None else 200)
+        except PermissionError:
+            return failure("Обновите страницу и повторите действие.", 403)
+        except Gone:
+            return failure("Уборка не найдена.", 404)
+        except Conflict:
+            return failure("В это время уже есть бронь, резерв или уборка. Выберите другой интервал.", 409)
+        except InvalidInput as error:
+            return failure(str(error), 422, error.field)
+        except (ValueError, OverflowError):
+            return failure("Проверьте данные уборки.", 422)
+
+    @app.post("/admin/api/cleanings")
+    async def create_cleaning(request: Request):
+        return await cleaning_write(request)
+
+    @app.api_route("/admin/api/cleanings/{cleaning_id}", methods=["PATCH", "DELETE"])
+    async def change_cleaning(request: Request, cleaning_id: UUID):
+        return await cleaning_write(request, cleaning_id)
 
     async def write(request, action):
         try:

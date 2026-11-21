@@ -43,7 +43,6 @@ def config_from_env(env):
         "pending_expire_action": choices("PENDING_EXPIRE_ACTION", "escalate", ("escalate", "auto_expire")),
         "same_date_replacement_policy": choices("SAME_DATE_REPLACEMENT_POLICY", "on_confirm",
                                                ("on_confirm", "on_form_submit")),
-        "guest_reminder_hours": numbers("REMINDER_HOURS_BEFORE", "24,3"),
         "resources": {"bath": {"buffer_minutes": number("BATHHOUSE_BUFFER_MINUTES", 30, 0),
                                "first_slot": 20, "last_slot": 45},
                       "cottage": {"buffer_minutes": number("COTTAGE_BUFFER_MINUTES", 0, 0),

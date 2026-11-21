@@ -13,7 +13,12 @@ const customerStatuses = { regular: "Обычный", vip: "Постоянник
 const customerFilters = { all: "Все", vip: "Постоянники", blacklisted: "Чёрный список" };
 const visitNames = { bathhouse: "Баня", cottage: "Коттедж", joint: "Совместно" };
 const services = { bath: "Баня", cottage: "Коттедж", both: "Баня + Коттедж" };
-const filters = { all: "Все статусы", active: "Активные", closed: "Отменённые и отклонённые", past: "Прошедшие" };
+const filters = { all: "Все", pending: "Ждут ответа", confirmed: "Подтверждены", manual: "Ручные", closed: "Отменены" };
+const bookingSorts = { visit_asc: "Ближайшие визиты", created_desc: "Сначала новые", price_desc: "Сначала дорогие", price_asc: "Сначала дешёвые" };
+const customerSorts = { last_visit_desc: "По последнему визиту", visits_desc: "По числу визитов", avg_check_desc: "По среднему чеку" };
+const resourceFilters = { all: "Все", bathhouse: "Баня", cottage: "Коттедж", joint: "Баня + Коттедж" };
+const periods = { all: "Все даты", today: "Сегодня", week: "Неделя", month: "Месяц", custom: "Период" };
+const payments = { unpaid: "Не оплачено", deposit: "Аванс", paid: "Оплачено" };
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB", maximumFractionDigits: 2, minimumFractionDigits: 0 });
 let activeLoad;
 let lastDay;
@@ -25,6 +30,8 @@ let sheetScroll;
 let clockOffset = 0;
 let customerQuery = "";
 let customerSearchTimer;
+let bookingQuery = "";
+let bookingSearchTimer;
 let lookupTimer;
 let lookupRequest;
 let autofilledName;
@@ -59,10 +66,16 @@ function pathState() {
     tab: ["pending", "all", "customers"].includes(tab) ? tab : "schedule",
     customer: tab === "customers" && /^[a-f0-9-]{36}$/i.test(query.get("customer")) ? query.get("customer") : undefined,
     customerStatus: Object.hasOwn(customerFilters, query.get("customer_status")) ? query.get("customer_status") : "all",
+    customerSort: Object.hasOwn(customerSorts, query.get("customer_sort")) ? query.get("customer_sort") : "last_visit_desc",
+    bookingSort: Object.hasOwn(bookingSorts, query.get("sort")) ? query.get("sort") : "visit_asc",
+    bookingResource: Object.hasOwn(resourceFilters, query.get("visit_type")) ? query.get("visit_type") : "all",
+    period: Object.hasOwn(periods, query.get("period")) ? query.get("period") : "all",
+    dateFrom: /^\d{4}-\d{2}-\d{2}$/.test(query.get("date_from")) ? query.get("date_from") : "",
+    dateTo: /^\d{4}-\d{2}-\d{2}$/.test(query.get("date_to")) ? query.get("date_to") : "",
     date: /^\d{4}-\d{2}-\d{2}$/.test(query.get("date")) ? query.get("date") : "",
     resource: query.get("resource") === "cottage" ? "cottage" : "bathhouse",
     month: /^\d{4}-(0[1-9]|1[0-2])$/.test(query.get("month")) ? query.get("month") : "",
-    scope: Object.hasOwn(filters, scope) ? scope : "all",
+    scope: Object.hasOwn(filters, scope) || ["active", "past"].includes(scope) ? scope : "all",
     page: Number.isSafeInteger(page) && page >= 0 && page < 1000000 ? page : 0,
     card: /^\/admin\/bookings\/([a-f0-9-]{36})$/i.exec(location.pathname)?.[1],
   };
@@ -79,6 +92,12 @@ function url(state, patch = {}) {
   if (next.page) query.set("page", next.page);
   if (next.tab === "customers" && next.customer) query.set("customer", next.customer);
   if (next.tab === "customers" && next.customerStatus !== "all") query.set("customer_status", next.customerStatus);
+  if (next.customerSort !== "last_visit_desc") query.set("customer_sort", next.customerSort);
+  if (next.bookingSort !== "visit_asc") query.set("sort", next.bookingSort);
+  if (next.bookingResource !== "all") query.set("visit_type", next.bookingResource);
+  if (next.period !== "all") query.set("period", next.period);
+  if (next.dateFrom) query.set("date_from", next.dateFrom);
+  if (next.dateTo) query.set("date_to", next.dateTo);
   const suffix = query.size ? "?" + query : "";
   return (next.card ? "/admin/bookings/" + next.card : "/admin") + suffix;
 }
@@ -154,6 +173,25 @@ function heading(title, subtitle) {
 
 function badge(text, style) { return element("span", text, "badge " + style); }
 
+function appendPayment(target, status, className = "") {
+  if (status === "deposit" || status === "paid") {
+    target.append(badge(payments[status], "payment-label " + status + " " + className));
+  }
+}
+
+function sortSelect(label, choices, selected, change) {
+  const select = element("select", null, "sort-select");
+  select.setAttribute("aria-label", label);
+  for (const [value, caption] of Object.entries(choices)) {
+    const option = element("option", caption);
+    option.value = value;
+    select.append(option);
+  }
+  select.value = selected;
+  select.addEventListener("change", () => change(select.value));
+  return select;
+}
+
 function count(value) {
   const target = $("#pending-count");
   target.textContent = value;
@@ -192,15 +230,13 @@ function resourceTabs(state) {
 function renderCottage(data, state) {
   lastCalendar = data;
   const section = element("section", null, "surface stack cottage-calendar");
-  const title = element("div", null, "section-heading");
-  title.append(element("h2", "Коттедж"), resourceTabs(state));
   const toolbar = element("div", null, "section-heading month-heading");
   const tools = element("div", null, "controls");
   const selectMonth = month => navigate(url(state, { month, card: undefined }));
   for (const [text, label, target] of [
     ["←", "Предыдущий месяц", addDay(data.first, -1)], ["→", "Следующий месяц", data.end],
   ]) {
-    const arrow = button(text, () => selectMonth(target.slice(0, 7)));
+    const arrow = button(text, () => selectMonth(target.slice(0, 7)), "month-arrow");
     arrow.setAttribute("aria-label", label);
     tools.append(arrow);
   }
@@ -234,15 +270,22 @@ function renderCottage(data, state) {
       ? crmLink(null, url(state, { card: row.booking_id }), "month-night " + row.status)
       : button(null, () => openEditor({ visit_type: "cottage", check_in_date: day }), "month-night free");
     cell.append(element("span", Number(day.slice(8)), "month-number"));
-    if (day === data.today) cell.classList.add("today");
+    if (day === data.today) {
+      cell.classList.add("today");
+      cell.setAttribute("aria-current", "date");
+    }
     if (row) {
       cell.dataset.booking = row.booking_id;
       const joint = row.visit_type === "joint";
       cell.setAttribute("aria-label", [caption, labels[row.status], name, joint ? "Баня + Коттедж" : ""].filter(Boolean).join(", "));
-      cell.append(element("span", name || (row.status === "held" ? "Холд" : "#" + row.public_number), "month-guest"));
-      if (joint) cell.append(element("span", "+ Баня", "month-joint"));
       const weekday = civilDate(day).getUTCDay();
-      if (weekday !== 1 && occupied.get(addDay(day, -1)) === row) cell.classList.add("continues");
+      if (weekday !== 1 && occupied.get(addDay(day, -1)) === row) {
+        cell.classList.add("continues");
+      } else {
+        cell.append(element("span", name || (row.status === "held" ? "Холд" : "#" + row.public_number), "month-guest"));
+        if (joint) cell.append(element("span", "+ Баня", "month-joint"));
+        appendPayment(cell, row.payment_status, "month-payment");
+      }
       if (weekday !== 0 && occupied.get(addDay(day, 1)) === row) cell.classList.add("continues-next");
     } else {
       cell.disabled = day < data.today;
@@ -252,8 +295,80 @@ function renderCottage(data, state) {
   }
   const legend = element("div", null, "controls month-legend");
   legend.append(badge("Подтверждена / вручную", "confirmed"), badge("Ждёт ответа", "pending"), badge("Холд", "held"));
-  section.append(title, toolbar, element("p", summary, "muted"), grid, legend);
+  section.append(toolbar, element("p", summary, "muted"), grid, legend);
   main.append(section);
+}
+
+function datePicker(data, selectDay) {
+  const trigger = button("▦", () => {}, "calendar-picker");
+  trigger.setAttribute("aria-label", "Выбрать дату");
+  trigger.setAttribute("aria-haspopup", "dialog");
+  trigger.setAttribute("aria-expanded", "false");
+  const picker = element("div", null, "date-popover");
+  picker.popover = "auto";
+  picker.setAttribute("role", "dialog");
+  picker.setAttribute("aria-label", "Календарь расписания");
+  let month = data.day.slice(0, 7) + "-01";
+  function choose(day) {
+    picker.hidePopover();
+    selectDay(day);
+  }
+  function draw() {
+    const start = civilDate(month);
+    const toolbar = element("div", null, "section-heading");
+    const move = (direction, label) => {
+      const arrow = button(direction < 0 ? "←" : "→", () => {
+        const next = civilDate(month);
+        next.setUTCMonth(next.getUTCMonth() + direction);
+        month = next.toISOString().slice(0, 10);
+        draw();
+        $(direction < 0 ? "button:first-child" : "button:last-child", picker).focus();
+      });
+      arrow.setAttribute("aria-label", label);
+      arrow.disabled = direction < 0 ? month === "0002-01-01" : month === "9998-12-01";
+      return arrow;
+    };
+    const name = element("strong", capital(monthHeading.format(start)));
+    name.setAttribute("aria-live", "polite");
+    toolbar.append(move(-1, "Предыдущий месяц"), name, move(1, "Следующий месяц"));
+    const grid = element("div", null, "date-grid");
+    for (const caption of ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]) grid.append(element("span", caption));
+    for (let i = 0, first = weekStart(month); i < 42; i++) {
+      const day = addDay(first, i);
+      const cell = button(civilDate(day).getUTCDate(), () => choose(day));
+      cell.setAttribute("aria-label", dateText(day));
+      if (day === data.day) cell.setAttribute("aria-pressed", "true");
+      if (day === data.today) cell.setAttribute("aria-current", "date");
+      if (day.slice(0, 7) !== month.slice(0, 7)) cell.classList.add("outside-month");
+      cell.disabled = day < "0002-01-01" || day > "9998-12-31";
+      grid.append(cell);
+    }
+    picker.replaceChildren(toolbar, grid, button("Сегодня", () => choose(data.today)));
+  }
+  trigger.addEventListener("click", () => {
+    if (picker.matches(":popover-open")) {
+      picker.hidePopover();
+      return;
+    }
+    month = data.day.slice(0, 7) + "-01";
+    draw();
+    picker.showPopover();
+    const anchor = trigger.getBoundingClientRect();
+    const left = Math.max(8, Math.min(anchor.right - picker.offsetWidth, innerWidth - picker.offsetWidth - 8));
+    picker.style.left = left + "px";
+    picker.style.top = Math.max(8, Math.min(anchor.bottom + 6, innerHeight - picker.offsetHeight - 8)) + "px";
+    ($('[aria-pressed="true"]', picker) || $("button", picker)).focus();
+  });
+  picker.addEventListener("toggle", event => trigger.setAttribute("aria-expanded", String(event.newState === "open")));
+  picker.addEventListener("keydown", event => {
+    if (event.key === "Escape") {
+      picker.hidePopover();
+      trigger.focus();
+    }
+  });
+  const wrapper = element("div");
+  wrapper.append(trigger, picker);
+  return wrapper;
 }
 
 function renderWeek(data, week) {
@@ -264,15 +379,6 @@ function renderWeek(data, week) {
   const tools = element("div", null, "controls");
   const selectDay = date => navigate(url(pathState(), { date, card: undefined }));
   if (data.day !== data.today) tools.append(button("Сегодня", () => selectDay(data.today)));
-  const picker = element("label", null, "calendar-picker");
-  const icon = element("span", "▦");
-  icon.setAttribute("aria-hidden", "true");
-  const input = element("input");
-  input.type = "date";
-  input.value = data.day;
-  input.setAttribute("aria-label", "Выбрать дату");
-  input.addEventListener("change", () => { if (input.value) selectDay(input.value); });
-  picker.append(icon, input);
   const refresh = button("↻", async () => {
     refresh.disabled = true;
     refresh.classList.add("spinning");
@@ -283,7 +389,7 @@ function renderWeek(data, week) {
     }
   }, "refresh");
   refresh.setAttribute("aria-label", "Обновить");
-  tools.append(picker, refresh);
+  tools.append(datePicker(data, selectDay), refresh);
   header.append(title, tools);
 
   const rail = element("div", null, "week");
@@ -338,7 +444,8 @@ function renderDay(data, week, state) {
   const occupied = data.intervals.map(item => ({
     ...item, start: Date.parse(item.start_at), end: Date.parse(item.end_at), buffer: Date.parse(item.buffer_end_at),
   }));
-  const visits = occupied.filter(entry => entry.id && entry.start < gridEnd && entry.end > gridStart && entry.end > entry.start);
+  const visits = occupied.filter(entry => entry.id && entry.type !== "manual_cleaning" &&
+    entry.start < gridEnd && entry.end > gridStart && entry.end > entry.start);
   const visitsCount = new Set(visits.map(entry => entry.id)).size;
   const hours = visits.reduce((sum, entry) =>
     sum + (Math.min(gridEnd, entry.end) - Math.max(gridStart, entry.start)) / 3600000, 0);
@@ -347,7 +454,7 @@ function renderDay(data, week, state) {
     ? visitsCount + " " + ({ one: "визит", few: "визита" }[plural] || "визитов") + " · " +
       hours.toLocaleString("ru-RU", { maximumFractionDigits: 2 }) + " ч"
     : occupied.length ? "Есть временный резерв или уборка" : "Свободный день";
-  title.append(element("h2", "Баня"), resourceTabs(state));
+  title.append(element("h2", "Баня"));
   const timeline = element("div", null, "timeline");
   timeline.setAttribute("aria-label", "Время и занятость бани");
   timeline.dataset.start = gridStart;
@@ -371,6 +478,14 @@ function renderDay(data, week, state) {
   }
   const overlay = element("div", null, "timeline-overlay");
   for (const entry of occupied) {
+    if (entry.type === "manual_cleaning") {
+      const time = clock(entry.start_at) + "–" + clock(entry.end_at);
+      const block = button(null, () => openEditor(entry), "visit-buffer manual-cleaning");
+      block.append(element("strong", time + " · Уборка"));
+      if (entry.note) block.append(element("span", entry.note, "visit-description"));
+      if (place(block, entry.start, entry.end, gridStart, gridEnd)) overlay.append(block);
+      continue;
+    }
     const held = entry.status === "held";
     const card = held ? element("div") :
       crmLink(null, url(state, { card: entry.id }));
@@ -385,6 +500,7 @@ function renderDay(data, week, state) {
       const top = element("span", null, "visit-line");
       top.append(element("strong", time), element("span", status, "visit-status"));
       if (entry.total_amount != null) top.append(element("span", money.format(entry.total_amount / 100), "visit-amount"));
+      appendPayment(top, entry.payment_status);
       const description = held ? "Гость заполняет форму до " + clock(entry.hold_expires_at) :
         [entry.name, entry.guest_count ? "Гостей: " + entry.guest_count : ""].filter(Boolean).join(" · ");
       if (entry.id) {
@@ -423,13 +539,16 @@ function placeClock() {
 
 function customerBadge(meta, showCount = false) {
   if (meta?.status === "blacklisted") return badge("ЧС", "blacklisted");
-  if (meta?.status === "vip") return badge("Постоянник" + (showCount ? " · " + meta.visits_count : ""), "vip");
+  if (meta?.status === "vip") return badge("Постоянник" + (showCount && meta.visits_count > 0 ? " · " + meta.visits_count : ""), "vip");
   return null;
 }
 
-function appendCustomerMeta(container, meta) {
+function appendBookingMeta(container, service, meta) {
+  const tags = element("div", null, "booking-tags");
+  tags.append(badge(services[service] || "Визит", "resource-badge"));
   const marker = customerBadge(meta, true);
-  if (marker) container.append(marker);
+  if (marker) tags.append(marker);
+  container.append(tags);
   if (meta?.admin_note_preview) container.append(element("span", meta.admin_note_preview, "customer-preview muted"));
 }
 
@@ -440,7 +559,7 @@ function customerAmount(value) {
 function renderCustomers(data, state) {
   let search = $("#customer-search", main);
   if (!search) {
-    main.replaceChildren(heading("Клиенты"));
+    main.replaceChildren();
     const controls = element("section", null, "surface stack");
     search = element("input");
     search.type = "search";
@@ -455,7 +574,7 @@ function renderCustomers(data, state) {
       customerSearchTimer = setTimeout(() => {
         if (!search.isConnected || pathState().tab !== "customers") return;
         customerQuery = search.value.trim();
-        history.replaceState({}, "", url(pathState(), { page: 0 }));
+        history.replaceState({}, "", url(pathState(), { page: 0, customer: undefined }));
         load();
       }, 250);
     });
@@ -471,10 +590,12 @@ function renderCustomers(data, state) {
   const chips = $("#customer-filters", main);
   chips.replaceChildren();
   for (const [status, text] of Object.entries(customerFilters)) {
-    const link = crmLink(text, url(state, { customerStatus: status, page: 0 }), "button");
+    const link = crmLink(text, url(state, { customerStatus: status, page: 0, customer: undefined }), "button");
     if (state.customerStatus === status) link.setAttribute("aria-current", "true");
     chips.append(link);
   }
+  chips.append(sortSelect("Сортировка клиентов", customerSorts, state.customerSort,
+    customerSort => navigate(url(state, { customerSort, page: 0 }))));
   const results = $("#customer-results", main);
   const list = element("ul", null, "results customer-list");
   for (const row of data.items) {
@@ -482,7 +603,7 @@ function renderCustomers(data, state) {
     const link = crmLink(null, url(state, { customer: row.id, card: undefined }), "result");
     link.dataset.customer = row.id;
     const person = element("div");
-    person.append(element("strong", row.name || "Без имени"), element("span", row.phone, "muted"));
+    person.append(element("strong", row.name || "Без имени"), element("span", formatPhoneDisplay(row.phone), "muted"));
     if (row.admin_note) person.append(element("span", row.admin_note, "customer-preview muted"));
     const statistics = element("div", null, "customer-row-stats");
     statistics.append(customerBadge(row) || badge("Обычный", "regular"),
@@ -495,28 +616,28 @@ function renderCustomers(data, state) {
   results.replaceChildren(data.items.length ? list : element("p", "Клиенты не найдены.", "muted"));
   if (state.page || data.has_more) {
     const pagination = element("div", null, "pagination");
-    if (state.page) pagination.append(crmLink("Назад", url(state, { page: state.page - 1 }), "button"));
-    if (data.has_more) pagination.append(crmLink("Далее", url(state, { page: state.page + 1 }), "button"));
+    if (state.page) pagination.append(crmLink("Назад", url(state, { page: state.page - 1, customer: undefined }), "button"));
+    if (data.has_more) pagination.append(crmLink("Далее", url(state, { page: state.page + 1, customer: undefined }), "button"));
     results.append(pagination);
   }
 }
 
 function renderCustomerCard(row, state, target) {
-  target.append(crmLink("← К клиентам", url(state, { customer: undefined }), "button"));
+  target.append(crmLink("← К клиентам", url(state, { customer: undefined }), "button customer-back"));
   const title = heading(row.name || "Без имени");
   const titleLine = element("div", null, "customer-profile-title");
   const marker = customerBadge(row) || badge("Обычный", "regular");
-  titleLine.append(title, marker);
+  titleLine.append(title, marker, button("+ Записать", () => openEditor(null, false, row), "primary"));
   target.append(titleLine);
   const contacts = element("div", null, "contact-tools");
   if (validPhone(row.phone)) {
-    const phone = element("a", row.phone, "phone");
+    const phone = element("a", formatPhoneDisplay(row.phone), "phone");
     phone.href = "tel:" + row.phone;
     const copied = element("span", null, "muted");
     copied.setAttribute("role", "status");
-    contacts.append(phone, copyPhone(row.phone, copied), copied);
+    contacts.append(phone, copyPhone(row.phone, copied), ...messengerLinks(row.phone), copied);
   } else {
-    contacts.append(element("strong", row.phone, "phone"));
+    contacts.append(element("strong", formatPhoneDisplay(row.phone), "phone"));
   }
   target.append(contacts);
 
@@ -628,6 +749,7 @@ function renderCustomerCard(row, state, target) {
       element("span", interval(visit), "muted"));
     const values = element("div");
     values.append(element("span", customerAmount(visit.total_price), "money"), badge(labels[visit.status], visit.status));
+    appendPayment(values, visit.payment_status);
     link.append(info, values);
     item.append(link);
     list.append(item);
@@ -636,34 +758,220 @@ function renderCustomerCard(row, state, target) {
   target.append(history);
 }
 
+async function loadBookings(state, options) {
+  const params = new URLSearchParams({ offset: state.page * 50 });
+  if (state.tab === "pending") {
+    params.set("scope", "pending");
+  } else {
+    if (["active", "past"].includes(state.scope)) params.set("scope", state.scope);
+    else params.set("status", state.scope);
+    params.set("visit_type", state.bookingResource);
+    params.set("sort", state.bookingSort);
+    if (bookingQuery) params.set("q", bookingQuery);
+    if (state.dateFrom) params.set("date_from", state.dateFrom);
+    if (state.dateTo) params.set("date_to", state.dateTo);
+  }
+  return api("/admin/api/bookings?" + params, options);
+}
+
+const bookingFilterDefaults = { scope: "all", bookingResource: "all", period: "all", dateFrom: "", dateTo: "" };
+
+function activeBookingFilters(state) {
+  const active = [];
+  if (state.scope !== "all") active.push([filters[state.scope] || (state.scope === "active" ? "Активные" : "Прошедшие"), { scope: "all" }]);
+  if (state.bookingResource !== "all") active.push([resourceFilters[state.bookingResource], { bookingResource: "all" }]);
+  if (state.period !== "all" || state.dateFrom || state.dateTo) {
+    const label = state.period === "custom" || state.period === "all"
+      ? [state.dateFrom && "с " + state.dateFrom, state.dateTo && "по " + state.dateTo].filter(Boolean).join(" ") || "Период"
+      : periods[state.period];
+    active.push([label, { period: "all", dateFrom: "", dateTo: "" }]);
+  }
+  return active;
+}
+
+function applyBookingFilters(patch) {
+  const state = pathState();
+  const path = url(state, { ...patch, page: 0, card: undefined });
+  if (path === location.pathname + location.search) return;
+  history.pushState({}, "", path);
+  load();
+}
+
+function positionBookingFilters(menu, trigger) {
+  const viewport = document.documentElement;
+  const rect = trigger.getBoundingClientRect();
+  const width = Math.min(360, viewport.clientWidth - 16);
+  menu.style.left = Math.max(8, Math.min(rect.right - width, viewport.clientWidth - width - 8)) + "px";
+  const below = viewport.clientHeight - rect.bottom;
+  const above = rect.top;
+  menu.style.top = below >= 360 || below >= above ? Math.max(8, rect.bottom + 6) + "px" : "auto";
+  menu.style.bottom = menu.style.top === "auto" ? Math.max(8, viewport.clientHeight - rect.top + 6) + "px" : "auto";
+  menu.style.maxHeight = Math.max(0, Math.min(viewport.clientHeight - 16,
+    (menu.style.top === "auto" ? above : below) - 14)) + "px";
+}
+
+function repositionOpenBookingFilters() {
+  const menu = $("#booking-filter-menu:popover-open", main);
+  if (menu) positionBookingFilters(menu, $(".booking-filter-trigger", main));
+}
+
+window.addEventListener("resize", repositionOpenBookingFilters);
+window.addEventListener("scroll", repositionOpenBookingFilters, { passive: true });
+
+function bookingFilters(state, today) {
+  let chips = $("#booking-filters", main);
+  if (!chips) {
+    const controls = element("section", null, "surface");
+    const search = element("input");
+    search.type = "search";
+    search.placeholder = "#номер, имя или телефон";
+    search.setAttribute("aria-label", search.placeholder);
+    search.maxLength = 160;
+    search.value = bookingQuery;
+    search.addEventListener("input", () => {
+      clearTimeout(bookingSearchTimer);
+      bookingSearchTimer = setTimeout(() => {
+        if (!search.isConnected || pathState().tab !== "all") return;
+        bookingQuery = search.value.trim();
+        history.replaceState({}, "", url(pathState(), { page: 0 }));
+        load();
+      }, 250);
+    });
+    const top = element("div", null, "booking-filter-top");
+    const menu = element("div", null, "date-popover booking-filter-popover");
+    menu.id = "booking-filter-menu";
+    menu.popover = "auto";
+    menu.setAttribute("role", "group");
+    menu.setAttribute("aria-label", "Фильтры заявок");
+    const trigger = element("button", null, "booking-filter-trigger");
+    trigger.type = "button";
+    trigger.setAttribute("popovertarget", menu.id);
+    trigger.append(staticIcon("filter"), document.createTextNode("Фильтры"), element("span", null, "count"));
+    const sort = sortSelect("Сортировка заявок", bookingSorts, state.bookingSort,
+      bookingSort => navigate(url(pathState(), { bookingSort, page: 0, card: undefined })));
+    chips = element("div", null, "stack");
+    chips.id = "booking-filters";
+    const footer = element("footer");
+    footer.append(button("Сбросить всё", () => applyBookingFilters(bookingFilterDefaults), "quiet"),
+      button("Готово", () => { menu.hidePopover(); trigger.focus(); }, "primary"));
+    menu.append(chips, footer);
+    menu.addEventListener("beforetoggle", event => {
+      if (event.newState === "open") positionBookingFilters(menu, trigger);
+    });
+    top.append(search, trigger, sort);
+    controls.append(top, menu);
+    main.replaceChildren(controls);
+  }
+  $(".booking-filter-top select", main).value = state.bookingSort;
+  const counter = $(".booking-filter-trigger .count", main);
+  const activeCount = activeBookingFilters(state).length;
+  counter.hidden = activeCount === 0;
+  counter.textContent = activeCount;
+
+  function group(label, choices, current, patch) {
+    const group = element("fieldset");
+    group.append(element("legend", label));
+    const options = element("div", null, "controls");
+    for (const [key, name] of Object.entries(choices)) {
+      const chip = button(name, () => applyBookingFilters(patch(key)), "button");
+      chip.dataset.filterOption = label + key;
+      chip.setAttribute("aria-pressed", String(key === current));
+      options.append(chip);
+    }
+    group.append(options);
+    return group;
+  }
+  function periodDates(period) {
+    if (period === "custom") return { period };
+    if (period === "all") return { period, dateFrom: "", dateTo: "" };
+    if (period === "today") return { period, dateFrom: today, dateTo: today };
+    if (period === "week") return { period, dateFrom: weekStart(today), dateTo: addDay(weekStart(today), 6) };
+    const first = today.slice(0, 7) + "-01";
+    return { period, dateFrom: first, dateTo: addDay(addDay(first, 32).slice(0, 7) + "-01", -1) };
+  }
+
+  const focused = chips.contains(document.activeElement) ? document.activeElement : null;
+  const datePeriod = group("Период", periods, state.period, periodDates);
+  if (state.period === "custom") {
+    const range = element("div", null, "booking-range");
+    for (const [field, caption] of [["dateFrom", "С"], ["dateTo", "По"]]) {
+      const label = element("label", caption);
+      const input = element("input");
+      input.type = "date";
+      input.name = field;
+      input.value = state[field];
+      label.append(input);
+      range.append(label);
+    }
+    range.addEventListener("change", () => {
+      const dateFrom = $('input[name="dateFrom"]', range).value;
+      const end = $('input[name="dateTo"]', range);
+      if (dateFrom && end.value && dateFrom > end.value) {
+        end.setCustomValidity("Дата окончания должна быть не раньше начала.");
+        end.reportValidity();
+        end.setCustomValidity("");
+        return;
+      }
+      applyBookingFilters({ dateFrom, dateTo: end.value });
+    });
+    datePeriod.append(range);
+  }
+  chips.replaceChildren(
+    group("Статус", filters, state.scope, scope => ({ scope })),
+    group("Объект", resourceFilters, state.bookingResource, bookingResource => ({ bookingResource })),
+    datePeriod,
+  );
+  if (focused) {
+    const replacement = Array.from(chips.querySelectorAll("button,input")).find(item =>
+      focused.name ? item.name === focused.name : item.dataset.filterOption === focused.dataset.filterOption);
+    replacement?.focus({ preventScroll: true });
+  }
+}
+
 function renderList(data, state) {
   count(data.pending_count);
-  const pending = state.tab === "pending";
-  main.append(heading(pending ? "Ждут ответа" : "Все заявки"));
-  if (!pending) {
-    const select = element("select");
-    select.setAttribute("aria-label", "Статус заявки");
-    for (const [key, name] of Object.entries(filters)) {
-      const option = element("option", name);
-      option.value = key;
-      select.append(option);
-    }
-    select.value = state.scope;
-    select.addEventListener("change", () => navigate(url(state, { scope: select.value, page: 0 })));
-    main.append(select);
-  }
+  if (state.tab === "all") bookingFilters(state, data.today);
+  else main.replaceChildren();
   const content = element("section", null, "surface stack");
+  content.id = "booking-results";
+  content.setAttribute("aria-live", "polite");
   const results = element("ul", null, "results");
+  if (state.tab === "all") {
+    const summary = element("div", null, "section-heading booking-summary");
+    const count = data.summary.count;
+    const noun = { one: "заявка", few: "заявки" }[new Intl.PluralRules("ru-RU").select(count)] || "заявок";
+    summary.append(element("p", "Показано: " + count + " " + noun + " · " + money.format(data.summary.total_amount / 100)));
+    const selected = activeBookingFilters(state);
+    if (selected.length) {
+      const tags = element("div", null, "controls booking-filter-tags");
+      for (const [label, patch] of selected) {
+        const tag = button(label + " ×", () => applyBookingFilters(patch), "badge");
+        tag.setAttribute("aria-label", "Снять фильтр: " + label);
+        tags.append(tag);
+      }
+      summary.append(tags);
+    }
+    if (bookingQuery || state.bookingSort !== "visit_asc") {
+      summary.append(button("Сбросить поиск и сортировку", () => {
+        bookingQuery = "";
+        $('input[type="search"]', main).value = "";
+        history.replaceState({}, "", url(pathState(), { bookingSort: "visit_asc", page: 0, card: undefined }));
+        load();
+      }, "quiet"));
+    }
+    content.append(summary);
+  }
   for (const row of data.items) {
     const li = element("li");
     const link = crmLink(null, url(state, { card: row.id }), "result");
     const text = element("div");
     text.append(element("strong", "#" + row.public_number + " · " + (row.name || services[row.service] || "Запись")),
-      element("span", interval(row), "muted"), badge(services[row.service] || "Визит", "resource-badge"));
-    appendCustomerMeta(text, row.customer_meta);
-    const values = element("div");
+      element("span", interval(row), "muted"));
+    appendBookingMeta(text, row.service, row.customer_meta);
+    const values = element("div", null, "booking-values");
     values.append(element("strong", row.total_amount == null ? "Уточняется" : money.format(row.total_amount / 100), "money"),
-      badge(labels[row.status], row.status));
+      badge(labels[row.status], row.status + " booking-status"));
+    appendPayment(values, row.payment_status);
     link.append(text, values);
     li.append(link);
     results.append(li);
@@ -675,12 +983,126 @@ function renderList(data, state) {
     if (data.has_more) pagination.append(crmLink("Далее", url(state, { page: state.page + 1 }), "button"));
     content.append(pagination);
   }
-  main.append(content);
+  const previous = $("#booking-results", main);
+  if (previous) previous.replaceWith(content);
+  else main.append(content);
 }
 
 function detailSection(title) {
   const section = element("section", null, "surface detail");
   section.append(element("h2", title));
+  return section;
+}
+
+function pricingEditor(row) {
+  const section = element("div", null, "stack booking-pricing");
+  const headline = element("div", null, "actions");
+  const amount = row.total_amount == null ? "Стоимость уточняется" : "Итого " + money.format(row.total_amount / 100);
+  headline.append(element("strong", amount));
+  section.append(headline);
+  if (row.public_number == null) return section;
+
+  const form = element("form", null, "stack");
+  form.hidden = true;
+  const priceLabel = element("label", "Сумма, ₽");
+  const price = element("input");
+  price.type = "number";
+  price.name = "total_price";
+  price.min = "0";
+  price.max = "1000000";
+  price.step = "100";
+  price.required = true;
+  priceLabel.append(price);
+  const noteLabel = element("label", "Заметка администратора");
+  const note = element("textarea");
+  note.name = "admin_note";
+  note.rows = 2;
+  note.maxLength = 500;
+  noteLabel.append(note);
+  const error = element("div", null, "error");
+  error.hidden = true;
+  error.setAttribute("role", "alert");
+
+  const edit = button("Изменить сумму", () => {
+    price.value = row.total_amount == null ? "" : String(row.total_amount / 100);
+    note.value = row.admin_note || "";
+    error.hidden = true;
+    form.hidden = false;
+    edit.setAttribute("aria-expanded", "true");
+    price.focus();
+  }, "quiet");
+  edit.setAttribute("aria-expanded", "false");
+  headline.append(edit);
+  const actions = element("div", null, "actions");
+  const save = element("button", "Сохранить", "primary");
+  save.type = "submit";
+  const cancel = button("Отмена", () => {
+    form.hidden = true;
+    edit.setAttribute("aria-expanded", "false");
+    edit.focus();
+  }, "quiet");
+  actions.append(save, cancel);
+  form.append(priceLabel, noteLabel, error, actions);
+  // The spinner steps by 100 ₽. Manual input may preserve an exact amount.
+  form.noValidate = true;
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (document.body.dataset.writing) return;
+    if (!/^\d+(?:\.\d{1,2})?$/.test(price.value) || price.valueAsNumber > 1000000) {
+      showError(error, { status: 422, field: "total_price", message: "Введите сумму от 0 до 1 000 000 ₽." });
+      price.focus();
+      return;
+    }
+    document.body.dataset.writing = "true";
+    save.disabled = cancel.disabled = edit.disabled = price.disabled = note.disabled = true;
+    error.hidden = true;
+    try {
+      const session = await api("/admin/api/session");
+      await api("/admin/api/bookings/" + row.id + "/pricing", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": session.csrf },
+        body: JSON.stringify({ total_price: Math.round(price.valueAsNumber * 100), admin_note: note.value }),
+      });
+      await load({ refresh: true });
+      $(".booking-pricing button")?.focus({ preventScroll: true });
+    } catch (failure) {
+      showError(error, failure, () => form.requestSubmit());
+    } finally {
+      save.disabled = cancel.disabled = edit.disabled = price.disabled = note.disabled = false;
+      delete document.body.dataset.writing;
+    }
+  });
+  section.append(form);
+  return section;
+}
+
+function bookingHistory(events) {
+  const section = detailSection("История");
+  if (!events.length) {
+    section.append(element("p", "Действий пока нет.", "muted"));
+    return section;
+  }
+  const actors = { admin: "Администратор", guest: "Гость", system: "Система" };
+  const list = element("ol", null, "booking-history");
+  const items = events.map(event => {
+    const item = element("li");
+    item.append(element("time", dateTime(event.created_at)), element("span", actors[event.actor] || event.actor),
+      element("span", event.summary));
+    return item;
+  });
+  items.slice(5).forEach(item => { item.hidden = true; });
+  list.append(...items);
+  section.append(list);
+  if (items.length > 5) {
+    const toggle = button("Показать все", () => {
+      const expanded = toggle.getAttribute("aria-expanded") === "true";
+      toggle.setAttribute("aria-expanded", String(!expanded));
+      toggle.textContent = expanded ? "Показать все" : "Свернуть";
+      items.slice(5).forEach(item => { item.hidden = expanded; });
+    }, "quiet");
+    toggle.setAttribute("aria-expanded", "false");
+    section.append(toggle);
+  }
   return section;
 }
 
@@ -712,14 +1134,14 @@ function renderCard(row, state, target) {
   if (meta?.admin_note_preview) contact.append(element("p", meta.admin_note_preview, "customer-alert " + meta.status));
   if (validPhone(row.phone)) {
     const tools = element("div", null, "contact-tools");
-    const phone = element("a", row.phone, "phone");
+    const phone = element("a", formatPhoneDisplay(row.phone), "phone");
     phone.href = "tel:" + row.phone;
     const copied = element("p", null, "muted notice");
     copied.setAttribute("role", "status");
-    tools.append(phone, copyPhone(row.phone, copied));
+    tools.append(phone, copyPhone(row.phone, copied), ...messengerLinks(row.phone));
     contact.append(tools, copied);
   } else {
-    contact.append(element("p", row.phone || "Телефон не указан", "muted"));
+    contact.append(element("p", formatPhoneDisplay(row.phone) || "Телефон не указан", "muted"));
   }
   contact.append(element("p", row.consent_accepted_at
     ? "Согласия приняты " + dateTime(row.consent_accepted_at) + " · версия " + (row.policy_version || "—")
@@ -756,13 +1178,16 @@ function renderCard(row, state, target) {
     for (const option of row.options) list.append(element("li", option));
     visit.append(list);
   }
-  visit.append(element("p", row.total_amount == null ? "Стоимость уточняется" : "Предварительная сумма " + money.format(row.total_amount / 100)));
+  visit.append(pricingEditor(row));
   if (row.prepay_amount != null) {
     visit.append(element("p", "Предоплата " + money.format(row.prepay_amount / 100), "muted"));
   } else if (row.status !== "manual") {
     visit.append(element("p", "Предоплата согласуется с администратором.", "muted"));
   }
   target.append(visit);
+  if (row.public_number != null) {
+    target.append(paymentEditor(row), copySummary(row));
+  }
   if (row.admin_note) {
     const note = detailSection("Заметка администратора");
     note.append(element("p", row.admin_note, "note"));
@@ -787,6 +1212,7 @@ function renderCard(row, state, target) {
     actions.append(button("Отменить", () => confirmAction(row, "cancelled")));
   }
   if (actions.children.length) target.append(error, actions);
+  target.append(bookingHistory(row.events || []));
 }
 
 function renderQueue(data, state) {
@@ -803,12 +1229,12 @@ function renderQueue(data, state) {
     const link = crmLink(null, url(state, { card: row.id }), "result");
     const info = element("div");
     info.append(element("strong", row.name || "Заявка #" + row.public_number),
-      element("span", "#" + row.public_number + " · " + interval(row), "muted"),
-      badge(services[row.service] || "Визит", "resource-badge"));
-    const values = element("div");
-    appendCustomerMeta(info, row.customer_meta);
+      element("span", "#" + row.public_number + " · " + interval(row), "muted"));
+    const values = element("div", null, "booking-values");
+    appendBookingMeta(info, row.service, row.customer_meta);
     values.append(element("span", row.total_amount == null ? "Уточняется" : money.format(row.total_amount / 100), "money"),
       element("span", "Открыть →", "queue-open"));
+    appendPayment(values, row.payment_status);
     link.append(info, values);
     item.append(link);
     if (validPhone(row.phone)) {
@@ -817,7 +1243,7 @@ function renderQueue(data, state) {
       const tools = element("div", null, "queue-tools");
       const copied = element("span", null, "muted");
       copied.setAttribute("role", "status");
-      tools.append(phone, copyPhone(row.phone, copied), copied);
+      tools.append(phone, copyPhone(row.phone, copied), ...messengerLinks(row.phone, true), copied);
       item.append(tools);
     }
     list.append(item);
@@ -827,13 +1253,144 @@ function renderQueue(data, state) {
 }
 
 function validPhone(phone) {
-  return /^\+[1-9][0-9]{7,14}$/.test(phone || "");
+  return /^\+7\d{10}$/.test(phone || "");
+}
+
+function formatPhoneDisplay(phone) {
+  return phone?.replace(/^\+7(\d{3})(\d{3})(\d{2})(\d{2})$/, "+7 ($1) $2-$3-$4");
+}
+
+const iconPaths = {
+  filter: "M3 6h8a2 2 0 0 0 4 0h6V4h-6a2 2 0 0 0-4 0H3zm0 7h4a2 2 0 0 0 4 0h10v-2H11a2 2 0 0 0-4 0H3zm0 7h11a2 2 0 0 0 4 0h3v-2h-3a2 2 0 0 0-4 0H3z",
+  telegram: "M21.7 3.1 2.4 10.5c-1 .4-1 1 .8 1.5l4.9 1.5 1.9 5.9c.2.6.4.8.8.8.4 0 .7-.2 1-.5l2.4-2.3 4.9 3.6c.9.5 1.5.2 1.7-.8l3.1-15.6c.3-1.3-.5-1.9-2.2-1.5zM9 13l10-6.2c.5-.3.8 0 .4.3l-8.2 7.5-.3 3.6z",
+  whatsapp: "M12 2a10 10 0 0 0-8.7 14.9L2 22l5.2-1.3A10 10 0 1 0 12 2zm0 18a8 8 0 0 1-4-1.1l-.4-.2-2.8.7.7-2.7-.2-.4A8 8 0 1 1 12 20zm4.4-6.1c-.2-.1-1.4-.7-1.6-.7-.2-.1-.4-.1-.5.1l-.8 1c-.1.2-.3.2-.5.1-1.4-.6-2.4-1.5-3.1-2.7-.2-.3 0-.4.1-.5l.5-.6c.1-.2.1-.3 0-.5l-.7-1.7c-.2-.4-.3-.4-.5-.4h-.5c-.2 0-.4.1-.6.3-.2.2-.8.8-.8 1.9s.8 2.2.9 2.4c.1.1 1.6 2.5 4 3.5 1 .4 1.8.6 2.4.5.7-.1 1.4-.6 1.6-1.1.2-.5.2-.9.1-1z",
+};
+
+function staticIcon(name) {
+  const namespace = "http://www.w3.org/2000/svg";
+  const icon = document.createElementNS(namespace, "svg");
+  for (const [attr, value] of Object.entries({ viewBox: "0 0 24 24", width: "16", height: "16",
+    fill: "currentColor", "aria-hidden": "true", focusable: "false" })) {
+    icon.setAttribute(attr, value);
+  }
+  const path = document.createElementNS(namespace, "path");
+  path.setAttribute("d", iconPaths[name]);
+  icon.append(path);
+  return icon;
+}
+
+function messengerLinks(phone, compact = false) {
+  if (!validPhone(phone)) return [];
+  const digits = phone.replace(/\D/g, "");
+  return [["Telegram", "telegram", "https://t.me/+"], ["WhatsApp", "whatsapp", "https://wa.me/"]].map(([label, icon, prefix]) => {
+    const link = element("a", compact ? null : label, "button messenger messenger-" + icon);
+    if (compact) link.classList.add("icon-only");
+    link.prepend(staticIcon(icon));
+    link.title = "Написать в " + label;
+    link.setAttribute("aria-label", link.title);
+    link.href = prefix + digits;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    return link;
+  });
+}
+
+function paymentEditor(row) {
+  const section = detailSection("Оплата");
+  const choices = element("div", null, "segments payment-controls");
+  choices.setAttribute("role", "group");
+  choices.setAttribute("aria-label", "Статус оплаты");
+  const error = element("div", null, "error");
+  error.hidden = true;
+  error.setAttribute("role", "alert");
+  for (const [status, caption] of Object.entries(payments)) {
+    const option = button(caption, async () => {
+      if (document.body.dataset.writing || status === row.payment_status) return;
+      document.body.dataset.writing = "true";
+      const controls = [...choices.querySelectorAll("button")];
+      controls.forEach(control => { control.disabled = true; });
+      error.hidden = true;
+      try {
+        const session = await api("/admin/api/session");
+        const result = await api("/admin/api/bookings/" + row.id + "/payment", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": session.csrf },
+          body: JSON.stringify({ payment_status: status }),
+        });
+        row.payment_status = result.payment_status;
+        controls.forEach(control => control.setAttribute("aria-pressed", String(control.value === row.payment_status)));
+        await load({ refresh: true });
+      } catch (err) {
+        showError(error, err, () => option.click());
+      } finally {
+        controls.forEach(control => { control.disabled = false; });
+        delete document.body.dataset.writing;
+      }
+    });
+    option.value = status;
+    option.setAttribute("aria-pressed", String(status === (row.payment_status || "unpaid")));
+    choices.append(option);
+  }
+  section.append(choices, error);
+  return section;
+}
+
+function bookingSummary(row) {
+  const lines = ["Гармония · #" + row.public_number];
+  const bath = row.intervals.bathhouse;
+  const cottage = row.intervals.cottage;
+  if (bath) lines.push("Баня" + (row.guest_count ? " · гостей: " + row.guest_count : "") +
+    " · " + interval({ start_at: bath.start, end_at: bath.end }));
+  if (cottage) {
+    const nights = Math.round((civilDate(cottage.end.slice(0, 10)) - civilDate(cottage.start.slice(0, 10))) / 86400000);
+    lines.push("Коттедж · ночей: " + nights + (row.cottage_guests ? " · гостей: " + row.cottage_guests : ""),
+      "Заезд " + dateTime(cottage.start) + " · выезд " + dateTime(cottage.end));
+  }
+  if (!bath && !cottage) lines.push(services[row.service] + " · " + interval(row));
+  lines.push("Сумма: " + (row.total_amount == null ? "уточняется" : customerAmount(row.total_amount)));
+  if (row.prepay_amount != null) lines.push("Аванс по заявке: " + customerAmount(row.prepay_amount));
+  if (row.payment_status) lines.push("Оплата: " + payments[row.payment_status]);
+  return lines.join("\n");
+}
+
+async function writeClipboard(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const field = element("textarea", text, "clipboard-fallback");
+    field.value = text;
+    const focused = document.activeElement;
+    (focused.closest("dialog") || document.body).append(field);
+    try {
+      field.select();
+      if (!document.execCommand("copy")) throw new Error("Копирование недоступно");
+    } finally {
+      field.remove();
+      focused.focus();
+    }
+  }
+}
+
+function copySummary(row) {
+  let timer;
+  const label = "Скопировать сводку";
+  const copy = button(label, async () => {
+    clearTimeout(timer);
+    try {
+      await writeClipboard(bookingSummary(row));
+      copy.textContent = "Скопировано ✓";
+    } catch {
+      copy.textContent = "Не удалось скопировать";
+    }
+    timer = setTimeout(() => { copy.textContent = label; }, 1500);
+  }, "copy-summary");
+  return copy;
 }
 
 function copyPhone(phone, feedback) {
   return button("Скопировать номер", async () => {
     try {
-      await navigator.clipboard.writeText(phone);
+      await writeClipboard(phone);
       feedback.textContent = "Скопировано";
     } catch {
       feedback.textContent = "Копирование недоступно.";
@@ -842,6 +1399,13 @@ function copyPhone(phone, feedback) {
 }
 
 function routeLinks(state) {
+  $("#manual").hidden = state.tab !== "schedule";
+  const toolbar = $("#schedule-toolbar");
+  toolbar.hidden = state.tab !== "schedule";
+  if (!toolbar.hidden) {
+    const tabs = resourceTabs(state);
+    if (!toolbar.firstChild?.isEqualNode(tabs)) toolbar.replaceChildren(tabs);
+  }
   for (const tab of document.querySelectorAll("[data-tab]")) {
     tab.href = url(state, { tab: tab.dataset.tab, card: undefined, customer: undefined, page: 0 });
     if (tab.dataset.tab === state.tab) tab.setAttribute("aria-current", "page");
@@ -878,12 +1442,8 @@ async function load({ refresh = false, quiet = false } = {}) {
   const state = pathState();
   const options = { signal: controller.signal };
   const customerTab = state.tab === "customers";
-  const selected = state.card || state.customer;
-  const showSide = desktop.matches && (state.tab === "schedule" || customerTab);
-  const showSheet = selected && !showSide;
-  if (!showSheet) closeSheet();
-  side.hidden = !showSide;
-  const panel = showSide ? side : sheet;
+  if (state.tab !== "schedule" && !(customerTab && $("#customer-results", main))) side.hidden = true;
+  if (!(state.card || state.customer) || desktop.matches && (state.tab === "schedule" || customerTab)) closeSheet();
   routeLinks(state);
 
   try {
@@ -894,20 +1454,16 @@ async function load({ refresh = false, quiet = false } = {}) {
       if (state.resource === "cottage") state.month = record.intervals?.cottage?.start.slice(0, 7) || "";
       else state.date = record.intervals?.bathhouse?.start.slice(0, 10) || record.visit_day || "";
     }
-    const key = customerTab ? JSON.stringify([state.tab, state.customerStatus, customerQuery, state.page])
-      : [state.tab, state.resource, state.date, state.month, state.scope, state.page].join("|");
+    const listKey = () => JSON.stringify([state.tab, state.resource, state.date, state.month, state.scope, state.page,
+      state.tab === "all" ? [bookingQuery, state.bookingResource, state.bookingSort, state.period, state.dateFrom, state.dateTo] : null]);
+    const key = customerTab ? JSON.stringify([state.tab, state.customerStatus, customerQuery, state.page, state.customerSort]) : listKey();
     const needsBackground = refresh || backgroundKey !== key;
-    const detailKey = selected ? (state.card ? "booking|" : "customer|") + selected + (showSide ? "|side" : "|sheet") : null;
-    const hasEdits = quiet && $(".customer-form[data-dirty='true']", panel);
-    const needsDetail = detailKey && (panelKey !== detailKey || refresh && !hasEdits);
-    const detailRoute = "/admin/api/" + (state.card ? "bookings/" : "customers/") + selected;
-    const detail = needsDetail ? record || api(detailRoute, options).catch(error => ({ error })) : null;
     const pending = state.tab === "schedule" && (needsBackground || !state.card || refresh)
       ? api("/admin/api/bookings?scope=pending", options).catch(error => ({ error })) : null;
 
     if (needsBackground) {
       if (customerTab) {
-        const params = new URLSearchParams({ q: customerQuery, status: state.customerStatus, offset: state.page * 50 });
+        const params = new URLSearchParams({ q: customerQuery, status: state.customerStatus, offset: state.page * 50, sort: state.customerSort });
         const data = await api("/admin/api/customers?" + params, options);
         if (controller.signal.aborted) return;
         renderCustomers(data, state);
@@ -931,17 +1487,28 @@ async function load({ refresh = false, quiet = false } = {}) {
         main.replaceChildren();
         renderDay(day, week, state);
       } else {
-        const scope = state.tab === "pending" ? "pending" : state.scope;
-        const data = await api("/admin/api/bookings?scope=" + scope + "&offset=" + state.page * 50, options);
+        const data = await loadBookings(state, options);
         if (controller.signal.aborted) return;
-        main.replaceChildren();
         renderList(data, state);
       }
-      backgroundKey = customerTab ? key : [state.tab, state.resource, state.date, state.month, state.scope, state.page].join("|");
+      backgroundKey = customerTab ? key : listKey();
     }
+    const firstCustomer = customerTab && $("#customer-results [data-customer]", main)?.dataset.customer;
+    const autoCustomer = customerTab && desktop.matches && !state.customer && firstCustomer;
+    if (customerTab && desktop.matches) state.customer = firstCustomer ? state.customer || firstCustomer : undefined;
+    const selected = state.card || state.customer;
+    const showSide = desktop.matches && (state.tab === "schedule" || customerTab && firstCustomer);
+    const showSheet = selected && !showSide;
+    if (!showSheet) closeSheet();
+    side.hidden = !showSide;
+    const panel = showSide ? side : sheet;
+    const detailKey = selected ? (state.card ? "booking|" : "customer|") + selected + (showSide ? "|side" : "|sheet") : null;
+    const hasEdits = quiet && $(".customer-form[data-dirty='true']", panel);
+    const needsDetail = detailKey && (panelKey !== detailKey || refresh && !hasEdits);
     highlight(state);
     if (needsDetail) {
-      const row = await detail;
+      const path = "/admin/api/" + (state.card ? "bookings/" : "customers/") + selected;
+      const row = record || await api(path, options).catch(error => ({ error }));
       if (controller.signal.aborted) return;
       if (row.error) {
         // Clear a previous card before displaying an access or read error.
@@ -965,7 +1532,7 @@ async function load({ refresh = false, quiet = false } = {}) {
     }
     if (!selected) {
       panelKey = null;
-      if (customerTab && showSide) side.replaceChildren(element("p", "Выберите клиента из списка.", "muted"));
+      if (customerTab) side.replaceChildren();
     }
     if (pending) {
       const data = await pending;
@@ -982,14 +1549,16 @@ async function load({ refresh = false, quiet = false } = {}) {
       }
     }
     const h1 = selected ? $("h1", panel) : $("h1", main);
-    document.title = (h1?.textContent || "Расписание") + " — Гармония";
-    if (h1 && (focusHeading || needsDetail && !refresh)) h1.focus({ preventScroll: true });
+    const tabTitle = { schedule: "Расписание", customers: "Клиенты", pending: "Ждут ответа", all: "Все заявки" };
+    document.title = (h1?.textContent || tabTitle[state.tab]) + " — Гармония";
+    if (h1 && !autoCustomer && (focusHeading || needsDetail && !refresh)) h1.focus({ preventScroll: true });
     focusHeading = false;
   } catch (error) {
     if (controller.signal.aborted || error.name === "AbortError") return;
     if (!quiet || [401, 403].includes(error.status)) {
       backgroundKey = null;
       side.replaceChildren();
+      if (customerTab) side.hidden = true;
       closeSheet();
       errorPanel(main, error, () => load({ refresh: true }));
     }
@@ -1011,11 +1580,23 @@ async function refreshCount() {
 }
 
 function editorFields(form) {
+  const cleaning = form.elements.editor_mode.value === "cleaning";
+  const move = form.dataset.move === "true";
+  const manual = $("#manual-fields");
+  const visit = $("#visit-types");
+  const cleaningFields = $("#cleaning-fields");
+  cleaningFields.hidden = cleaningFields.disabled = !cleaning;
+  visit.hidden = move || cleaning;
+  visit.disabled = cleaning;
+  manual.hidden = manual.disabled = move || cleaning;
   const kind = form.elements.visit_type.value;
   const bath = $("#bath-fields");
   const cottage = $("#cottage-fields");
-  bath.hidden = bath.disabled = kind === "cottage";
-  cottage.hidden = cottage.disabled = kind === "bathhouse";
+  bath.hidden = bath.disabled = cleaning || kind === "cottage";
+  cottage.hidden = cottage.disabled = cleaning || kind === "bathhouse";
+  $("#editor-title").textContent = move ? "Перенести визит" : cleaning ? "Уборка бани" : "Ручная запись";
+  $("button[type=submit]", form).textContent = move ? "Перенести" : cleaning ? "Сохранить уборку" : "Сохранить запись";
+  if (cleaning) clearLookup();
 }
 
 function clearLookup() {
@@ -1024,6 +1605,16 @@ function clearLookup() {
   const hint = $("#customer-lookup");
   hint.hidden = true;
   hint.replaceChildren();
+}
+
+function showCustomerHint(row) {
+  const marker = customerBadge(row, true);
+  if (!marker && !row.admin_note) return;
+  const hint = $("#customer-lookup");
+  hint.className = "customer-alert " + row.status;
+  hint.replaceChildren(marker || element("strong", "Пометка для администратора"));
+  if (row.admin_note) hint.append(element("p", row.admin_note));
+  hint.hidden = false;
 }
 
 function lookupCustomer(event) {
@@ -1042,24 +1633,14 @@ function lookupCustomer(event) {
         { signal: request.signal });
       if (!row || request.signal.aborted || !editor.open || phone.value.trim() !== value) return;
       if (!name.value.trim()) name.value = autofilledName = row.name;
-      const messages = {
-        blacklisted: "ЧС",
-        vip: "Постоянник · визитов: " + row.visits_count + " · ср. чек " + customerAmount(row.avg_check),
-      };
-      const message = messages[row.status];
-      if (!message && !row.admin_note) return;
-      const hint = $("#customer-lookup");
-      hint.className = "customer-alert " + row.status;
-      hint.append(element("strong", message || "Пометка для администратора"));
-      if (row.admin_note) hint.append(element("p", row.admin_note));
-      hint.hidden = false;
+      showCustomerHint(row);
     } catch {
       // A lookup failure leaves the manual booking editor available.
     }
   }, 250);
 }
 
-function openEditor(row, move = false) {
+function openEditor(row, move = false, customer = null) {
   const form = $("#editor-form");
   const state = pathState();
   const bath = row?.intervals?.bathhouse;
@@ -1067,29 +1648,45 @@ function openEditor(row, move = false) {
   const today = lastCalendar?.today || lastDay?.today || "";
   const type = move ? (bath && cottage ? "joint" : cottage ? "cottage" : "bathhouse")
     : (row?.visit_type || state.resource);
+  const cleaning = row?.type === "manual_cleaning";
   clearLookup();
   autofilledName = undefined;
   form.reset();
   $("#editor-error").hidden = true;
   for (const field of form.elements) field.removeAttribute("aria-invalid");
-  $("#editor-title").textContent = move ? "Перенести визит" : "Ручная запись";
+  form.dataset.move = String(move);
+  form.dataset.cleaningId = cleaning ? row.id : "";
+  form.elements.editor_mode.value = cleaning ? "cleaning" : "booking";
+  $("#editor-modes").hidden = move || cleaning;
+  $("#cleaning-delete-confirm").hidden = true;
+  const remove = $("#cleaning-delete");
+  remove.hidden = !cleaning;
+  remove.textContent = "Удалить уборку";
   $("#editor-current").hidden = !move;
   $("#editor-current").textContent = move ? "Сейчас: " + interval(row) : "";
   form.action = move ? "/admin/bookings/" + row.id : "/admin/manual";
-  $("#visit-types").hidden = move;
-  $("#manual-fields").hidden = $("#manual-fields").disabled = move;
   form.elements.visit_type.value = type;
   editorFields(form);
   const start = bath?.start || row?.start_at;
   form.elements.day.value = start?.slice(0, 10) || state.date || today;
   form.elements.time.value = clock(start);
+  form.elements.cleaning_date.value = form.elements.day.value;
+  form.elements.cleaning_time.value = form.elements.time.value;
+  if (cleaning) {
+    form.elements.duration_minutes.value = (Date.parse(row.end_at) - Date.parse(row.start_at)) / 60000;
+    form.elements.note.value = row.note || "";
+  }
   form.elements.hours.value = bath ? (Date.parse(bath.end) - Date.parse(bath.start)) / 3600000 : (row?.hours ?? 3);
   const arrival = cottage?.start?.slice(0, 10);
   form.elements.check_in_date.value = arrival || row?.check_in_date || state.date || today;
   if (arrival) form.elements.nights.value = Math.round((civilDate(cottage.end.slice(0, 10)) - civilDate(arrival)) / 86400000);
   const config = lastCalendar || lastDay;
   if (config) $("#cottage-hours").textContent = "Заезд " + config.check_in + ", выезд " + config.check_out;
-  $("button[type=submit]", form).textContent = move ? "Перенести" : "Сохранить запись";
+  if (customer) {
+    form.elements.name.value = autofilledName = customer.name || "";
+    form.elements.phone.value = customer.phone || "";
+    showCustomerHint(customer);
+  }
   editor.showModal();
 }
 
@@ -1104,7 +1701,7 @@ function confirmAction(row, status) {
   confirmation.showModal();
 }
 
-async function submit(control, path, fields, errorBox, form) {
+async function submit(control, path, fields, errorBox, form, method = "POST") {
   if (control.disabled || document.body.dataset.writing) return;
   const dialog = form?.closest("dialog");
   const text = control.textContent;
@@ -1116,20 +1713,25 @@ async function submit(control, path, fields, errorBox, form) {
   if (form) for (const input of form.elements) input.removeAttribute("aria-invalid");
   try {
     const session = await api("/admin/api/session");
-    const response = await api(path, { method: "POST", body: new URLSearchParams({ ...fields, csrf: session.csrf }) });
+    const cleaning = path.startsWith("/admin/api/cleanings");
+    const request = cleaning ? { method, headers: { "Content-Type": "application/json", "X-CSRF-Token": session.csrf },
+      body: method === "DELETE" ? undefined : JSON.stringify(fields) }
+      : { method, body: new URLSearchParams({ ...fields, csrf: session.csrf }) };
+    const response = await api(path, request);
     const card = /^\/admin\/bookings\/([a-f0-9-]{36})$/.exec(response.path)?.[1];
     dialog?.close();
     const state = pathState();
     backgroundKey = null;
     panelKey = null;
-    navigate(url(state, { card }));
+    navigate(url(state, cleaning ? { resource: "bathhouse", date: fields.date || state.date, card } : { card }));
   } catch (error) {
-    const invalid = error.field === "start" ? form?.elements.time : form?.elements[error.field];
+    const field = { start: "time", start_time: "cleaning_time" }[error.field] || error.field;
+    const invalid = form?.elements[field];
     if (error.status === 422 && invalid) {
       invalid.setAttribute("aria-invalid", "true");
       invalid.focus();
     }
-    showError(errorBox, error, () => form ? form.requestSubmit() : control.click());
+    showError(errorBox, error, () => form && method !== "DELETE" ? form.requestSubmit() : control.click());
   } finally {
     controls.forEach(button => { button.disabled = false; });
     delete document.body.dataset.writing;
@@ -1137,14 +1739,62 @@ async function submit(control, path, fields, errorBox, form) {
   }
 }
 
+$("#logout").addEventListener("click", async event => {
+  const control = event.currentTarget;
+  const error = $("#logout-error");
+  control.disabled = true;
+  error.hidden = true;
+  try {
+    const session = await api("/admin/api/session");
+    const result = await api("/admin/logout", { method: "POST", headers: { "X-CSRF-Token": session.csrf } });
+    location.assign(result.path);
+  } catch (failure) {
+    showError(error, failure, () => control.click());
+    control.disabled = false;
+  }
+});
+
 $("#editor-form input[name=phone]").addEventListener("input", lookupCustomer);
 $("#editor-form input[name=name]").addEventListener("input", () => { autofilledName = undefined; });
 editor.addEventListener("close", clearLookup);
 $("#visit-types").addEventListener("change", event => editorFields(event.target.form));
+$("#editor-modes").addEventListener("change", event => {
+  const form = event.target.form;
+  if (form.elements.editor_mode.value === "cleaning") {
+    form.elements.cleaning_date.value = form.elements.day.value;
+    form.elements.cleaning_time.value = form.elements.time.value;
+  }
+  $("#editor-error").hidden = true;
+  editorFields(form);
+});
+for (const chip of document.querySelectorAll("[data-minutes]")) {
+  chip.addEventListener("click", () => { chip.form.elements.duration_minutes.value = chip.dataset.minutes; });
+}
+$("#cleaning-delete").addEventListener("click", event => {
+  const control = event.currentTarget;
+  const prompt = $("#cleaning-delete-confirm");
+  if (prompt.hidden) {
+    prompt.hidden = false;
+    control.textContent = "Да, удалить";
+    return;
+  }
+  submit(control, "/admin/api/cleanings/" + control.form.dataset.cleaningId, {},
+    $("#editor-error"), control.form, "DELETE");
+});
 $("#editor-form").addEventListener("submit", event => {
   event.preventDefault();
   const form = event.currentTarget;
-  const { day, time, ...fields } = Object.fromEntries(new FormData(form));
+  const control = event.submitter || $("button[type=submit]", form);
+  if (form.elements.editor_mode.value === "cleaning") {
+    const id = form.dataset.cleaningId;
+    const { cleaning_date, cleaning_time, duration_minutes, note } = form.elements;
+    submit(control, "/admin/api/cleanings" + (id ? "/" + id : ""), {
+      date: cleaning_date.value, start_time: cleaning_time.value,
+      duration_minutes: duration_minutes.valueAsNumber, note: note.value,
+    }, $("#editor-error"), form, id ? "PATCH" : "POST");
+    return;
+  }
+  const { day, time, editor_mode, ...fields } = Object.fromEntries(new FormData(form));
   submit(event.submitter || $("button[type=submit]", form), new URL(form.action).pathname,
     day && time ? { ...fields, start: day + "T" + time } : fields, $("#editor-error"), form);
 });

@@ -13,14 +13,19 @@
   <div class="layout">
     <header class="masthead">
       <p class="brand">Гармония</p>
-      <button type="button" class="primary" id="manual">+ Запись</button>
+      <div class="actions">
+        <button type="button" class="primary" id="manual" hidden>+ Запись</button>
+        <button type="button" class="quiet" id="logout">Выйти</button>
+      </div>
     </header>
+    <p class="error" id="logout-error" role="alert" hidden></p>
     <nav aria-label="Разделы CRM">
       <a href="/admin?tab=schedule" data-tab="schedule">Расписание</a>
       <a href="/admin?tab=pending" data-tab="pending">Ждут ответа <span id="pending-count" class="count" hidden></span></a>
       <a href="/admin?tab=all" data-tab="all">Все заявки</a>
       <a href="/admin?tab=customers" data-tab="customers">Клиенты</a>
     </nav>
+    <div id="schedule-toolbar" hidden></div>
     <div id="workspace">
       <main id="main"><p role="status">Загружаем расписание…</p></main>
       <aside id="context" aria-label="Заявки" hidden></aside>
@@ -36,6 +41,28 @@
         <button type="button" data-close class="quiet" aria-label="Закрыть">×</button>
       </header>
       <p id="editor-current" class="muted" hidden></p>
+      <fieldset id="editor-modes" hidden>
+        <legend>Тип блока</legend>
+        <div class="segments">
+          <label><input type="radio" name="editor_mode" value="booking" checked><span>Запись</span></label>
+          <label><input type="radio" name="editor_mode" value="cleaning"><span>Уборка</span></label>
+        </div>
+      </fieldset>
+      <fieldset id="cleaning-fields" hidden disabled>
+        <legend>Уборка бани</legend>
+        <div class="fields">
+          <label>Дата<input type="date" name="cleaning_date" required></label>
+          <label>Начало<input type="time" name="cleaning_time" step="1800" required></label>
+        </div>
+        <label>Длительность, мин<input type="number" name="duration_minutes" min="30" max="1440" step="30" value="30" required></label>
+        <div class="controls" aria-label="Быстрый выбор длительности">
+          <button type="button" data-minutes="30">30 мин</button>
+          <button type="button" data-minutes="60">1 ч</button>
+          <button type="button" data-minutes="90">1,5 ч</button>
+          <button type="button" data-minutes="120">2 ч</button>
+        </div>
+        <label>Заметка<textarea name="note" rows="2" maxlength="200"></textarea></label>
+      </fieldset>
       <fieldset id="visit-types">
         <legend>Тип визита</legend>
         <div class="segments">
@@ -69,7 +96,11 @@
       </fieldset>
       <div id="customer-lookup" role="status" hidden></div>
       <div class="error" id="editor-error" role="alert" hidden></div>
-      <footer><button type="submit" class="primary">Сохранить запись</button></footer>
+      <footer>
+        <span id="cleaning-delete-confirm" hidden>Удалить уборку и освободить время?</span>
+        <button type="button" id="cleaning-delete" class="danger" hidden>Удалить уборку</button>
+        <button type="submit" class="primary">Сохранить запись</button>
+      </footer>
     </form>
   </dialog>
   <dialog id="confirmation" aria-labelledby="confirmation-title">

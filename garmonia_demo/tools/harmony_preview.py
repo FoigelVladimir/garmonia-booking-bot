@@ -1,13 +1,17 @@
 """Loopback Telegram transport emulator for the actual Harmony widget and mini-CRM."""
 import argparse
 import asyncio
+import base64
+import hmac
 import json
+import os
 import re
 import secrets
 import tempfile
 import threading
 import time
 from collections import defaultdict
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -250,15 +254,24 @@ refresh().catch(()=>{});setInterval(()=>refresh().catch(()=>{}),1500);
 </script></html>"""
 
 
-def build_app(preview):
-    app = create_app(preview.settings, notifier=preview.notify)
+def build_app(preview, *, public=False):
+    app = create_app(replace(preview.settings, admin_allow_loopback_http=not public), notifier=preview.notify)
+    browser_origin = (preview.settings.public_origin if public
+                      else preview.settings.public_origin.replace("https:", "http:", 1))
+    auth = "Basic " + base64.b64encode(f"admin:{preview.settings.admin_password}".encode()).decode()
 
     @app.middleware("http")
     async def local_demo(request, call_next):
         if request.headers.get("host") != preview.settings.public_origin.removeprefix("https://"):
-            return HTMLResponse("Демонстрация доступна только на loopback", status_code=403)
-        # Chromium accepts Secure cookies on loopback. Production create_app still requires HTTPS.
-        request.scope["scheme"] = "https"
+            return HTMLResponse("Недопустимый адрес стенда", status_code=403)
+        if public and not hmac.compare_digest(request.headers.get("authorization", "").encode(), auth.encode()):
+            return HTMLResponse("Требуется доступ к тестовому стенду.", status_code=401, headers={
+                "WWW-Authenticate": 'Basic realm="Harmony preview"', "Cache-Control": "no-store",
+            })
+        # Keep the guest confirmation flow on its HTTPS model. Local CRM login uses loopback HTTP.
+        path = request.scope["path"]
+        if public or not (path == "/admin" or path.startswith(("/admin/", "/fonts/"))):
+            request.scope["scheme"] = "https"
         response = await call_next(request)
         if request.url.path == "/":
             response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"
@@ -281,10 +294,14 @@ def build_app(preview):
         if not re.fullmatch(r"[a-f0-9]{32}", token):
             token = secrets.token_hex(16)
         preview.start(token)
-        response = HTMLResponse(SHELL.replace("{{raw}}", str(preview.sizes["html"]))
+        shell = SHELL
+        if public:
+            shell = shell.replace("Локальная демонстрация.", "Тестовый стенд.")
+            shell = shell.replace("<p>Вход в тестовую мини-CRM: <code>admin</code> / <code>garmonia-demo</code></p>", "")
+        response = HTMLResponse(shell.replace("{{raw}}", str(preview.sizes["html"]))
                                 .replace("{{packed}}", str(preview.sizes["zlib"]))
                                 .replace("{{demo_day}}", sample_slot(2, 10).day.isoformat()))
-        response.set_cookie(COOKIE, token, httponly=True, samesite="strict")
+        response.set_cookie(COOKIE, token, httponly=True, samesite="strict", secure=public)
         return response
 
     @app.post("/demo/sample-form")
@@ -335,7 +352,7 @@ window.TelegramWidget={{
 
     @app.post("/demo/query")
     def query(request: Request, payload: dict):
-        if request.headers.get("origin") != preview.settings.public_origin.replace("https:", "http:", 1):
+        if request.headers.get("origin") != browser_origin:
             raise HTTPException(403, "Недопустимый источник")
         return preview.query(preview.user(request), payload.get("raw"))
 
@@ -358,10 +375,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--database-url", required=True, help="Separate local PostgreSQL with the booking migration")
     parser.add_argument("--port", type=int, default=8770)
+    parser.add_argument("--public-origin", help="HTTPS origin of the Cloudflare tunnel")
     args = parser.parse_args()
-    origin = f"https://127.0.0.1:{args.port}"
+    origin = args.public_origin or f"https://127.0.0.1:{args.port}"
+    password = os.environ.get("HARMONY_PREVIEW_PASSWORD", "") if args.public_origin else DEMO_PASSWORD
+    if args.public_origin and len(password) < 16:
+        parser.error("Set HARMONY_PREVIEW_PASSWORD to a password of at least 16 characters")
     settings = Settings(args.database_url, "demo-" + secrets.token_hex(8), origin, secrets.token_urlsafe(32),
-                        admin_password=DEMO_PASSWORD)
+                        admin_password=password)
     with tempfile.TemporaryDirectory(prefix="harmony-preview-") as directory:
         preview = Preview(settings, directory)
         with preview.store.connect() as db:
@@ -372,7 +393,7 @@ def main():
             """, (settings.tenant_id, Quotes().timezone.key, origin + "/demo/privacy", origin + "/demo/rules",
                   Jsonb(config_from_env({})), ADMIN))
         seed(preview.store)
-        uvicorn.run(build_app(preview), host="127.0.0.1", port=args.port, access_log=False)
+        uvicorn.run(build_app(preview, public=bool(args.public_origin)), host="127.0.0.1", port=args.port, access_log=False)
 
 
 if __name__ == "__main__":

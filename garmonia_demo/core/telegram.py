@@ -1,6 +1,8 @@
 """Isolated Bot API transport and contact-free booking notifications."""
 import asyncio
 import logging
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 from aiogram import Bot, methods
 from aiogram.client.session.aiohttp import AiohttpSession
@@ -10,6 +12,8 @@ from aiogram.exceptions import (
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from garmonia_demo.telegram.transport import TelegramError
+
+from .domain import format_amount
 
 LOGGER = logging.getLogger(__name__)
 
@@ -30,13 +34,37 @@ def booking_actions(origin, booking):
     return markup(actions, (InlineKeyboardButton(text="Открыть контакты", url=f"{origin}/admin/bookings/{booking_id}"),))
 
 
-async def safe_send(bot, chat, text, **kwargs):
+async def safe_send(bot, chat, text, *, suppress_permanent_retries=False, **kwargs):
     try:
-        await bot.send_message(chat, text, **kwargs)
+        async with asyncio.timeout(8):
+            await bot.send_message(chat, text, **kwargs)
         return True
+    except (TelegramForbiddenError, TelegramBadRequest):
+        LOGGER.warning("Telegram delivery rejected")
+        return suppress_permanent_retries
     except (TelegramAPIError, OSError, TimeoutError):
         LOGGER.warning("Telegram delivery failed")
         return False
+
+
+def public_visit(tenant, booking):
+    service = {"bath": "Баня", "cottage": "Коттедж", "both": "Баня + Коттедж"}
+    zone = ZoneInfo(tenant.get("timezone", "Europe/Moscow"))
+    parts = [service[booking["service"]]]
+    for allocation in booking["resources"]:
+        resource = service[allocation["resource"]]
+        start = datetime.fromisoformat(allocation["start"]).astimezone(zone)
+        end = datetime.fromisoformat(allocation["end"]).astimezone(zone)
+        end_label = end.strftime("%H:%M" if start.date() == end.date() else "%d.%m.%Y в %H:%M")
+        parts.append(f"{resource}: {start:%d.%m.%Y в %H:%M} – {end_label}")
+    if not booking["resources"]:
+        day = booking["visit_day"]
+        parts.append((date.fromisoformat(day) if isinstance(day, str) else day).strftime("%d.%m.%Y"))
+    if booking["total_amount"] is not None:
+        parts.append("Итого: " + format_amount(booking["total_amount"]))
+    if booking["prepay_amount"]:
+        parts.append("Аванс: " + format_amount(booking["prepay_amount"]))
+    return "\n".join(parts)
 
 
 async def notify_confirmed(bot, origin, tenant, booking):
@@ -44,8 +72,7 @@ async def notify_confirmed(bot, origin, tenant, booking):
     text = f"Заявка №{number} получена. Администратор проверит время и подтвердит условия."
     await safe_send(bot, booking["telegram_id"], text)
     if tenant["admin_chat_id"]:
-        attention = "\n⚠️ Есть пометка в CRM" if booking.get("crm_attention") else ""
-        await safe_send(bot, tenant["admin_chat_id"], f"Новая заявка №{number}{attention}\n{booking['summary']}",
+        await safe_send(bot, tenant["admin_chat_id"], f"Новая заявка №{number}\n{public_visit(tenant, booking)}",
                         reply_markup=booking_actions(origin, booking))
 
 
