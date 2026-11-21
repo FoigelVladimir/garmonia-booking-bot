@@ -66,12 +66,15 @@ def documents(tenant):
 
 
 class Store:
-    def __init__(self, dsn, tenant_id):
+    def __init__(self, dsn, tenant_id, *, statement_timeout_ms=None):
         self.dsn = dsn.replace("postgresql+psycopg://", "postgresql://", 1)
         self.tenant_id = tenant_id
+        self.options = "-c timezone=UTC"
+        if statement_timeout_ms is not None:
+            self.options += f" -c statement_timeout={int(statement_timeout_ms)}"
 
     def connect(self):
-        return psycopg.connect(self.dsn, row_factory=dict_row, options="-c timezone=UTC", connect_timeout=5)
+        return psycopg.connect(self.dsn, row_factory=dict_row, options=self.options, connect_timeout=5)
 
     def tenant(self, db):
         row = db.execute("SELECT * FROM tenants WHERE id=%s", (self.tenant_id,)).fetchone()
@@ -824,6 +827,10 @@ class Store:
         with self.connect() as db:
             db.execute("DELETE FROM admin_sessions WHERE tenant_id=%s AND token_hash=%s",
                        (self.tenant_id, token_hash(token)))
+
+    def revoke_all_admin_sessions(self):
+        with self.connect() as db:
+            return db.execute("DELETE FROM admin_sessions WHERE tenant_id=%s", (self.tenant_id,)).rowcount
 
     def health(self):
         with self.connect() as db:

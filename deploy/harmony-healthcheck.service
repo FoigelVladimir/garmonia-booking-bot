@@ -1,0 +1,21 @@
+[Unit]
+Description=Check Harmony services and send Telegram alerts
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=harmony
+Group=harmony
+WorkingDirectory=/opt/harmony/current
+EnvironmentFile=/etc/harmony/harmony.env
+RuntimeDirectory=harmony-healthcheck
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+ExecStart=/opt/harmony/current/deploy/healthcheck.sh
+TimeoutStartSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077

@@ -1,0 +1,25 @@
+[Unit]
+Description=Harmony Telegram polling bot
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=harmony
+Group=harmony
+WorkingDirectory=/opt/harmony/current
+EnvironmentFile=/etc/harmony/harmony.env
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+StateDirectory=harmony
+StateDirectoryMode=0700
+ExecStart=/usr/bin/flock --nonblock --no-fork /var/lib/harmony/poller.lock /opt/harmony/venv/bin/python -m garmonia_demo.app --bath-pilot
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=25
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

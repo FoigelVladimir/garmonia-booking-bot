@@ -1,7 +1,9 @@
 import asyncio
+import signal
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
@@ -159,3 +161,63 @@ def test_healthz_and_stale_hold_cleanup(store, monkeypatch):
         monkeypatch.setattr(Store, "health", unavailable)
         response = client.get("/healthz")
         assert response.status_code == 503 and "private" not in response.text
+
+
+def test_revoke_all_admin_sessions_is_tenant_scoped(store):
+    other = Store(store.dsn, "test-" + uuid4().hex)
+    with store.connect() as db:
+        db.execute("""
+            INSERT INTO tenants(id,timezone,legal_name,inn,policy_version,privacy_policy_url,rules_url)
+            SELECT %s,timezone,legal_name,inn,policy_version,privacy_policy_url,rules_url
+            FROM tenants WHERE id=%s
+        """, (other.tenant_id, store.tenant_id))
+    try:
+        store.create_admin_session("first")
+        store.create_admin_session("second")
+        other.create_admin_session("first")
+        assert store.valid_admin_session("first")
+        assert store.valid_admin_session("second")
+        assert store.revoke_all_admin_sessions() == 2
+        assert not store.valid_admin_session("first")
+        assert not store.valid_admin_session("second")
+        assert store.revoke_all_admin_sessions() == 0
+        assert other.valid_admin_session("first")
+    finally:
+        with store.connect() as db:
+            db.execute("DELETE FROM tenants WHERE id=%s", (other.tenant_id,))
+
+
+def test_worker_sigterm_finishes_inflight_delivery(monkeypatch):
+    from garmonia_demo.core import worker
+    from garmonia_demo.core.settings import Settings
+
+    class FakeStore:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def expire(self):
+            pass
+
+        def schedule_notices(self):
+            return {}, []
+
+    claims = []
+    delivered = []
+
+    def claim(_store):
+        claims.append(True)
+        return {"admin_chat_id": None}, [{"id": 1}]
+
+    async def deliver(_client, _store, _tenant, row, _hosts):
+        signal.raise_signal(signal.SIGTERM)
+        await asyncio.sleep(0)
+        delivered.append(row["id"])
+
+    previous = signal.getsignal(signal.SIGTERM)
+    monkeypatch.setattr(worker, "Store", FakeStore)
+    monkeypatch.setattr(worker, "claim", claim)
+    monkeypatch.setattr(worker, "deliver", deliver)
+    monkeypatch.setattr(Settings, "from_env", lambda: Settings("", "tenant", ORIGIN, "a" * 32))
+    asyncio.run(asyncio.wait_for(worker.main(), timeout=5))
+    assert signal.getsignal(signal.SIGTERM) == previous
+    assert delivered == [1] and len(claims) == 1

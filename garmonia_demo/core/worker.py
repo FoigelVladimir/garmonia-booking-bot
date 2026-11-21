@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import hmac
 import logging
+import signal
 from time import monotonic
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -97,11 +98,13 @@ def clear_alert(store, event_id):
                    (store.tenant_id, event_id))
 
 
-async def send_notices(bot, store, origin, *, reminders=True):
+async def send_notices(bot, store, origin, *, reminders=True, stop=None):
     tenant, jobs = await asyncio.to_thread(store.schedule_notices)
-    if not bot:
+    if not bot or stop and stop.is_set():
         return
     for row in await asyncio.to_thread(store.claim_status_notices):
+        if stop and stop.is_set():
+            return
         state = row["kind"].rsplit(":", 1)[1]
         number = row["public_number"]
         visit = row["visit"] or row
@@ -114,69 +117,98 @@ async def send_notices(bot, store, origin, *, reminders=True):
                     "напишите нам или откройте расчёт заново.")
         if await safe_send(bot, row["telegram_id"], text, suppress_permanent_retries=True):
             await asyncio.to_thread(store.delivered_notice, row["id"], row["kind"])
-    if reminders:
-        for row in await asyncio.to_thread(store.claim_guest_reminders):
+    if reminders and not (stop and stop.is_set()):
+        async def remind(row):
             text = (f"Напоминаем о визите по заявке №{row['public_number']}. Ждём вас в «Гармонии»!\n"
                     f"{public_visit(tenant, row)}")
             await safe_send(bot, row["telegram_id"], text)
+        # The claim marks the entire batch. Start every claimed send before allowing shutdown.
+        due = await asyncio.to_thread(store.claim_guest_reminders)
+        await asyncio.gather(*(remind(row) for row in due))
     for row, kind in jobs:
+        if stop and stop.is_set():
+            return
         prefix = "Истёк срок рассмотрения" if kind == "escalate" else "Заявка ждёт ответа"
         if await safe_send(bot, tenant["admin_chat_id"], f'{prefix} №{row["public_number"]}.',
                            reply_markup=booking_actions(origin, row), suppress_permanent_retries=True):
             await asyncio.to_thread(store.delivered_notice, row["id"], kind)
 
 
-async def send_failed_alerts(bot, store, chat_id):
+async def send_failed_alerts(bot, store, chat_id, *, stop=None):
     for row in await asyncio.to_thread(failed_alerts, store):
+        if stop and stop.is_set():
+            return
         message = (f'Не удалось передать заявку №{row["booking_number"]} в CRM. '
                    "Откройте её в защищённой веб-панели.")
         if await safe_send(bot, chat_id, message):
             await asyncio.to_thread(clear_alert, store, row["id"])
 
 
-async def expire_holds(store):
-    while True:
+async def wait_for_stop(stop, seconds):
+    try:
+        await asyncio.wait_for(stop.wait(), timeout=seconds)
+    except TimeoutError:
+        pass
+
+
+async def expire_holds(store, stop):
+    while not stop.is_set():
         try:
             await asyncio.to_thread(store.expire)
         except Exception:
             LOGGER.error("Booking hold cleanup failed")
-        await asyncio.sleep(60)
+        await wait_for_stop(stop, 60)
 
 
-async def deliver_events(store, client, bot, allowed_hosts, origin):
+async def deliver_events(store, client, bot, allowed_hosts, origin, stop):
     next_reminder = 0
-    while True:
+    while not stop.is_set():
         try:
             now = monotonic()
-            await send_notices(bot, store, origin, reminders=now >= next_reminder)
+            await send_notices(bot, store, origin, reminders=now >= next_reminder, stop=stop)
+            if stop.is_set():
+                return
             if now >= next_reminder:
                 next_reminder = now + 300
             tenant, rows = await asyncio.to_thread(claim, store)
             await asyncio.gather(*(deliver(client, store, tenant, row, allowed_hosts) for row in rows))
-            if bot and tenant["admin_chat_id"]:
-                await send_failed_alerts(bot, store, tenant["admin_chat_id"])
+            if bot and tenant["admin_chat_id"] and not stop.is_set():
+                await send_failed_alerts(bot, store, tenant["admin_chat_id"], stop=stop)
         except Exception:
             LOGGER.error("Booking worker iteration failed")
-        await asyncio.sleep(2)
+        await wait_for_stop(stop, 2)
 
 
-async def run(store, client, bot, allowed_hosts, origin):
+async def run(store, client, bot, allowed_hosts, origin, stop):
     async with asyncio.TaskGroup() as tasks:
-        tasks.create_task(expire_holds(store))
-        tasks.create_task(deliver_events(store, client, bot, allowed_hosts, origin))
+        tasks.create_task(expire_holds(store, stop))
+        tasks.create_task(deliver_events(store, client, bot, allowed_hosts, origin, stop))
 
 
 async def main():
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
     settings = Settings.from_env()
-    store = Store(settings.database_url, settings.tenant_id)
-    async with webhook_client() as client:
-        if settings.bot_token:
-            async with new_bot(settings) as bot:
-                await run(store, client, bot, settings.webhook_hosts, settings.public_origin)
-        else:
-            await run(store, client, None, settings.webhook_hosts, settings.public_origin)
+    store = Store(settings.database_url, settings.tenant_id, statement_timeout_ms=5000)
+    loop = asyncio.get_running_loop()
+    stop = asyncio.Event()
+
+    def request_stop(signum, frame):
+        loop.call_soon_threadsafe(stop.set)
+
+    handlers = {}
+    try:
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            handlers[signum] = signal.signal(signum, request_stop)
+        async with webhook_client() as client:
+            if settings.bot_token:
+                async with new_bot(settings) as bot:
+                    await run(store, client, bot, settings.webhook_hosts, settings.public_origin, stop)
+            else:
+                await run(store, client, None, settings.webhook_hosts, settings.public_origin, stop)
+    finally:
+        for signum, handler in handlers.items():
+            signal.signal(signum, handler)
 
 
 if __name__ == "__main__":
