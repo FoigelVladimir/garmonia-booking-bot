@@ -1,0 +1,23 @@
+[Unit]
+Description=Harmony booking delivery and hold cleanup
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=harmony
+Group=harmony
+WorkingDirectory=/opt/harmony/current
+EnvironmentFile=/etc/harmony/harmony.env
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/harmony/venv/bin/python -m garmonia_demo.core.worker
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=25
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,23 @@
+[Unit]
+Description=Harmony web and CRM
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=harmony
+Group=harmony
+WorkingDirectory=/opt/harmony/current
+EnvironmentFile=/etc/harmony/harmony.env
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/harmony/venv/bin/uvicorn garmonia_demo.core.web:create_app --factory --host 127.0.0.1 --port 8010 --proxy-headers --forwarded-allow-ips=127.0.0.1 --no-access-log --timeout-graceful-shutdown=15
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=20
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

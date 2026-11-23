@@ -1,0 +1,19 @@
+[Unit]
+Description=Back up Harmony PostgreSQL and pilot SQLite
+After=postgresql.service harmony-bot.service
+
+[Service]
+Type=oneshot
+User=harmony
+Group=harmony
+WorkingDirectory=/opt/harmony/current
+EnvironmentFile=/etc/harmony/harmony.env
+StateDirectory=harmony
+StateDirectoryMode=0700
+ExecStart=/usr/bin/flock --nonblock --no-fork /var/lib/harmony/backup.lock /opt/harmony/current/deploy/backup.sh
+TimeoutStartSec=30min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+UMask=0077

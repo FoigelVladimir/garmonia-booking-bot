@@ -1,8 +1,0 @@
-# Initial Zoom Out
-
-- **Z1 Major, lines 65 and 90–95.** The local estimate and server calculator can disagree. Use the same contract fixtures in both paths, including guest boundaries, procedures and manual estimates. The Inventive Catalyst reviewer counted 420 supported priced combinations and proposed generating compact additive price data from the server calculator at build time and checking parity over all 420. Measure the size cost against the HTML budget.
-- **Z2 Major, lines 93–95.** Native Telegram feasibility is checked after most of the application has been built. Run a small send, query, reply and state-edit check with the test bot early. Verify that a representative catalog-backed widget fits before completing the screens.
-- **Z3 Minor, line 93.** The earlier MVP already contains Telegram transport and widget build checks. Identify the reusable platform behavior and keep the new deployment separate from the old booking engine.
-- **Z4 Minor, lines 68 and 90–95.** Keep the file split flexible where the working foundation permits it. The protocol example belongs in the contract, while the high-level design should state the relevant platform limits.
-- **Z5 Minor, lines 15 and 95.** Add an observed walkthrough in which an organizer and a test administrator distinguish a quote, a preferred time and confirmed availability. Record any repeat entry or missing fields.
-- **Z6 Major, lines 66 and 94.** Give an allowlisted administrator a way to find and recover an uncertain send even when the original card never arrived. Use the existing delivery queue, preserve the inquiry number, and test recovery against an action on a late original card.

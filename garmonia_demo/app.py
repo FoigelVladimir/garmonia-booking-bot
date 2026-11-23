@@ -6,26 +6,11 @@ import logging
 import signal
 import sqlite3
 import sys
-import threading
 import time
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from pathlib import Path
-from tempfile import mkdtemp
 
-from garmonia_demo.application.quotes import Quotes
-from garmonia_demo.application.booking_pilot import BookingPilot
-from garmonia_demo.application.inquiries import Inquiries
-from garmonia_demo.build_widget import render_widget
-from garmonia_demo.delivery.worker import Worker
-from garmonia_demo.storage.maintenance import maintenance_loop
-from garmonia_demo.storage.repository import Repository
-from garmonia_demo.storage.sheets_crm import MemoryCRM, exporter_from_settings
-from garmonia_demo.telegram.entry import register_menu, setup_profile
-from garmonia_demo.telegram.handlers import QuoteHandlers
-from garmonia_demo.telegram.polling import Poller
-from garmonia_demo.telegram.transport import TelegramError, local_settings, telegram_client
-from garmonia_demo.telegram.widget_adapter import WidgetAdapter
+from garmonia_demo.telegram.transport import TelegramError
 
 
 LOGGER = logging.getLogger(__name__)
@@ -131,59 +116,13 @@ def run_worker(worker, stop, *, purge=True):
 
 
 def main():
-    configure_logging()
-    parser = argparse.ArgumentParser(description="Run the Garmonia demo")
-    parser.add_argument("--fresh-demo", action="store_true",
-                        help="Start with an isolated empty database and keep previous runs")
-    parser.add_argument("--setup-profile", action="store_true",
-                        help="Set Telegram commands and description, then exit")
+    from garmonia_demo.harmony.run import main as run_pilot
+
+    parser = argparse.ArgumentParser(description="Run the Garmonia booking bot")
+    parser.add_argument("--bath-pilot", action="store_true", help="Start the current bath booking flow")
+    parser.add_argument("--setup-profile", action="store_true", help="Set the Telegram menu and description")
     options = parser.parse_args()
-    call = telegram_client()
-    if options.setup_profile:
-        setup_profile(call)
-        LOGGER.info("Меню и описание бота обновлены.")
-        return
-    settings = local_settings()
-    path = Path(settings.get("DEMO_DB_PATH") or Path(__file__).parent / "var" / "quotes.sqlite3")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if call("getWebhookInfo").get("url"):
-        raise TelegramError("Disable the existing webhook before running the demo")
-    if options.fresh_demo:
-        path = Path(mkdtemp(prefix="demo-", dir=path.parent)) / "quotes.sqlite3"
-        LOGGER.info("New demo database: %s", path)
-    repository = Repository(path)
-    quotes = Quotes()
-    html, sizes = render_widget()
-    LOGGER.info("Widget HTML: %s / 4096 compressed bytes", sizes['zlib'])
-    me = call("getMe")
-    try:
-        register_menu(call)
-    except TelegramError as error:
-        LOGGER.warning("Не удалось обновить меню Telegram: %s", error)
-    crm = exporter_from_settings(settings)
-    sheets_enabled = not isinstance(crm, MemoryCRM)
-    pilot = BookingPilot(repository, crm, quotes, settings) if sheets_enabled and not options.fresh_demo else None
-    inquiries = Inquiries(quotes, bot_id=me["id"], crm=crm, booking_pilot=pilot)
-    widget = WidgetAdapter(quotes, html, inquiries)
-    handlers = QuoteHandlers(quotes, widget, inquiries, bot_username=me["username"], booking_pilot=pilot)
-    poller = Poller(repository, call, handlers, time.time)
-    telegram_worker = Worker(repository, call, time.time, sheets_enabled=False, telegram_admin=False, booking_pilot=pilot)
-    stop = threading.Event()
-    threads = [threading.Thread(target=run_worker, args=(telegram_worker, stop), daemon=True)]
-    if sheets_enabled:
-        sheets_worker = Worker(repository, call, time.time, crm=crm,
-                               telegram_enabled=False, telegram_admin=False, booking_pilot=pilot)
-        threads.append(threading.Thread(target=run_worker, args=(sheets_worker, stop),
-                                        kwargs={"purge": False}, daemon=True))
-    if pilot:
-        threads.append(threading.Thread(target=lambda: asyncio.run(pilot.run(stop)), daemon=True))
-    if not options.fresh_demo:
-        threads.append(threading.Thread(target=lambda: asyncio.run(maintenance_loop(repository, crm, stop)),
-                                        name="garmonia-maintenance", daemon=True))
-    LOGGER.info("Listening as @%s", me["username"])
-    if not sheets_enabled:
-        LOGGER.warning("Google Таблицы не настроены. Заявки сохраняются в очереди.")
-    run_service(poller, threads, stop, asynchronous=True)
+    run_pilot(profile_only=options.setup_profile)
 
 
 if __name__ == "__main__":

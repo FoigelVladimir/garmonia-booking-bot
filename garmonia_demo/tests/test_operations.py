@@ -12,8 +12,8 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from garmonia_demo import app, smoke
-from garmonia_demo.build_widget import render_widget
+from garmonia_demo import app
+from garmonia_demo.build_widget import WIDGET_ZLIB_BUDGET, render_widget
 from garmonia_demo.delivery.worker import Worker
 from garmonia_demo.storage.repository import Repository
 from garmonia_demo.telegram.transport import TelegramError
@@ -23,49 +23,21 @@ from garmonia_demo.telegram.widget_adapter import queue
 ROOT = Path(app.__file__).resolve().parent.parent
 
 
-class SmokeBuildTests(unittest.TestCase):
-    def test_smoke_template_builds_and_runs_its_calculator_and_button(self):
-        html, sizes = render_widget('smoke_widget.html')
-        self.assertLessEqual(sizes['zlib'], 4032)
-        runner = r'''
-const {runInNewContext}=require('node:vm');
-const elements=new Map();
-const document={getElementById(id){if(!elements.has(id))elements.set(id,{});return elements.get(id)}};
-let ready=false;
-const window={TelegramWidget:{chatData:'waiting',onEvent(){},ready(){ready=true},request(){return Promise.resolve({result:'ok'})}}};
-const html=JSON.parse(require('fs').readFileSync(0,'utf8'));
-runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/)[1],{document,window});
-if(!ready || !/^\d+ ₽$/.test(elements.get('total').textContent))throw Error('Smoke calculator did not render');
-elements.get('check').onclick();
-Promise.resolve().then(()=>{
-if(elements.get('answer').textContent!=='Ответ получен ✅' || elements.get('check').disabled)throw Error('Smoke request failed');
-process.stdout.write('ready, calculation, request: OK');
-});
-'''
-        result = subprocess.run(['node', '-e', runner], input=json.dumps(html), capture_output=True,
-                                text=True, encoding='utf-8', timeout=15, cwd=ROOT)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('calculation, request: OK', result.stdout)
-
+class BuildTests(unittest.TestCase):
     def test_template_without_style_still_builds(self):
         with tempfile.TemporaryDirectory() as folder:
             template = Path(folder) / 'unstyled.html'
             template.write_text('<html><head></head><body><p id="p"></p><script>document.getElementById("p").textContent="ok";</script></body></html>', encoding='utf-8')
             html, sizes = render_widget(str(template))
         self.assertIn('ok', html)
-        self.assertLessEqual(sizes['zlib'], 4032)
+        self.assertLessEqual(sizes['zlib'], WIDGET_ZLIB_BUDGET)
 
     def test_build_only_cli_does_not_need_a_token(self):
-        result = subprocess.run([sys.executable, '-m', 'garmonia_demo.smoke', '--build-only'],
+        result = subprocess.run([sys.executable, '-m', 'garmonia_demo.build_widget'],
                                 env={**os.environ, 'BOT_TOKEN': ''}, capture_output=True,
                                 text=True, encoding='utf-8', timeout=20, cwd=ROOT)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('compressed bytes', result.stdout)
-
-    def test_build_only_does_not_create_transport(self):
-        with patch.object(sys, 'argv', ['smoke', '--build-only']), patch.object(smoke, 'widget_html'), patch.object(smoke, 'telegram_client') as client:
-            smoke.main()
-        client.assert_not_called()
+        self.assertIn('"zlib"', result.stdout)
 
 
 class LoggingTests(unittest.TestCase):

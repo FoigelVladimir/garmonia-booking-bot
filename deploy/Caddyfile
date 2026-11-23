@@ -1,0 +1,17 @@
+{
+	# Keep request details out of runtime error logs as well as access logs.
+	log default {
+		exclude http.log.access http.log.error
+	}
+}
+
+{$HARMONY_DOMAIN} {
+	# Keep access logging disabled. Caddy is the Internet-facing proxy and
+	# sets X-Forwarded-For and X-Forwarded-Proto from the client connection.
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		X-Frame-Options DENY
+	}
+	reverse_proxy 127.0.0.1:8010
+}

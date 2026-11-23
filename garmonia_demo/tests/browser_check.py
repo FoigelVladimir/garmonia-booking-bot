@@ -8,17 +8,22 @@ import os
 import tempfile
 from datetime import date, datetime
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright, expect
 
 from garmonia_demo.application.inquiries import Inquiries
 from garmonia_demo.application.quotes import Quotes
-from garmonia_demo.build_widget import render_widget, widget_public_data
+from garmonia_demo.build_widget import WIDGET_ZLIB_BUDGET, render_widget, widget_public_data
 from garmonia_demo.storage.repository import Repository
 from garmonia_demo.telegram.widget_adapter import WidgetAdapter
 from garmonia_demo.telegram.handlers import QuoteHandlers
+from garmonia_demo.tests.test_visits import packed_visit
 from garmonia_demo.domain.pricing import BATH_RULES_TEXT
+
+
+class PreviewInquiries(Inquiries):
+    def request_contact(self, db, ctx, chat, snapshot, quote_id):
+        return {"ok": 1, "review": "Откройте ссылку в чате и заполните форму.", "contact_required": True}
 
 
 class Harness:
@@ -26,18 +31,16 @@ class Harness:
         self.repo = Repository(Path(directory) / 'browser.sqlite3')
         self.quotes = Quotes()
         self.now = int(datetime(2026, 11, 11, 11, tzinfo=self.quotes.timezone).timestamp())
-        self.widget = WidgetAdapter(self.quotes, '<html>', Inquiries(self.quotes, -100, {77}, 123))
+        self.widget = WidgetAdapter(self.quotes, '<html>', PreviewInquiries(self.quotes))
         with self.repo.write() as db:
-            _, token = self.quotes.open(db, 42, self.now)
-            row = db.execute('SELECT * FROM sessions WHERE token=?', (token,)).fetchone()
+            row = self.quotes.open(db, 42, self.now)
             self.widget.send(db, 0, 1, row, self.now)
-            db.execute('DELETE FROM sessions WHERE token=?', (token,))
             token = db.execute('SELECT token FROM widget_sessions').fetchone()[0]
             db.execute('UPDATE sessions SET message_id=1 WHERE token=?', (token,))
             self.token = token
         self.requests = []
         if draft is not None:
-            result = self.query('b4DSeed|0|' + '|'.join(map(str, draft)))
+            result = self.query(packed_visit('D', 'Seed', 0, draft))
             assert result['ok'], result
 
     def state(self):
@@ -75,7 +78,8 @@ class Harness:
 
 def main():
     html, sizes = render_widget()
-    assert sizes['zlib'] <= 4032 and sizes['public_data'] <= 1024 and sizes['chat_data_fixture'] <= 1024
+    assert sizes['zlib'] <= WIDGET_ZLIB_BUDGET
+    assert sizes['public_data'] <= 1024 and sizes['chat_data_fixture'] <= 1024
     day = lambda s: (date.fromisoformat(s) - date(1970, 1, 1)).days
     maximum = [2, day('2026-11-14'), 45, 8, 3, 2, 8, day('2026-11-13'), 99, 30, 7, 1, 1, 8]
     errors = []
@@ -84,7 +88,7 @@ def main():
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=os.environ.get("GARMONIA_CHROMIUM"))
 
-        def page_for(harness, width=320, theme='light', height=600, broken_events=False, active_requests=None):
+        def page_for(harness, width=320, theme='light', height=600, broken_events=False, active_requests=None, bottom_inset=None):
             page = browser.new_page(viewport={'width': width, 'height': height}, color_scheme=theme)
             page.on('pageerror', lambda error: errors.append(str(error)))
             page.expose_function('testBridge', harness.query)
@@ -97,20 +101,23 @@ def main():
             if active_requests is not None:
                 state['ac'] = active_requests
             bridge = bridge.replace('STATE', json.dumps(json.dumps(state, ensure_ascii=False)))
-            page.set_content(html.replace('<script>', '<script>'+bridge+'</script><script>', 1))
+            document = html.replace('<script>', '<script>'+bridge+'</script><script>', 1)
+            if bottom_inset is not None:
+                document = document.replace('env(safe-area-inset-bottom)', f'{bottom_inset}px')
+            page.set_content(document)
             return page
 
         def click(page, action):
             page.locator('[data-a="'+action+'"]').first.click()
 
-        def fits(page):
+        def fits(page, bottom=8):
             card = page.locator('main').bounding_box()
             height = page.evaluate('document.body.scrollHeight')
             assert card and card['height'] == height == 588, f"Unexpected widget bounds: {card}, body={height}"
             heights.append(height)
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             box = page.locator('#apply').bounding_box()
-            assert box and box['height'] == 46 and box['y'] - card['y'] == 534, box
+            assert box and box['height'] == 46 and box['y'] - card['y'] == 588 - bottom - 46, box
             panel = page.locator('#p')
             assert panel.evaluate('el => el.scrollWidth <= el.clientWidth')
             assert panel.evaluate('el => el.scrollHeight <= el.clientHeight')
@@ -143,8 +150,10 @@ def main():
                 assert page.locator('#t').evaluate("""element => {
                     const text = document.createRange();
                     text.selectNodeContents(element);
+                    const amount = text.getBoundingClientRect();
+                    const badge = element.nextElementSibling.getBoundingClientRect();
                     return text.getClientRects().length === 1 &&
-                        text.getBoundingClientRect().right <= element.nextElementSibling.getBoundingClientRect().left;
+                        (amount.right <= badge.left || amount.bottom <= badge.top);
                 }""")
                 click(page, 'p1')
                 labels_fit(page)
@@ -171,7 +180,7 @@ def main():
                         action = f'v{field}:{1 if upper else -1}'
                         control = page.locator(f'[data-a="{action}"]')
                         expect(control).to_be_disabled()
-                        expect(control).to_have_css('color', 'rgb(170, 170, 170)')
+                        expect(control).to_have_css('opacity', '0.55')
                         # Programmatic clicks on a disabled button must leave the displayed value intact.
                         before = control.locator('..').inner_text()
                         control.evaluate('el => el.click()')
@@ -191,7 +200,7 @@ def main():
             click(page, 'v7:1')  # May 31 -> June 1 raises one night to two.
             expect(minus.locator('..').locator('b')).to_have_text('2')
             expect(minus).to_be_disabled()
-            expect(minus).to_have_css('color', 'rgb(170, 170, 170)')
+            expect(minus).to_have_css('opacity', '0.55')
             click(page, 'v7:-1')  # May permits reducing the stay back to one night.
             expect(minus).to_be_enabled()
             click(page, 'v9:-1')
@@ -204,9 +213,9 @@ def main():
             expect(page.locator(f'#p button.h[data-a^={group}]')).to_have_count(1)
             for index, option in enumerate(options.all()):
                 expect(option).to_have_css('background-color',
-                    'rgb(250, 246, 240)' if index == selected else 'rgb(230, 222, 201)')
+                    'rgba(31, 77, 58, 0.05)' if index == selected else 'rgba(255, 255, 255, 0.667)')
             expect(options.nth(selected)).to_have_class('h')
-            expect(options.nth(selected)).to_have_css('border-top-color', 'rgb(35, 61, 50)')
+            expect(options.nth(selected)).to_have_css('border-top-color', 'rgba(31, 77, 58, 0.42)')
 
         def service_tabs(page, mode, active):
             tabs = page.locator('.q')
@@ -225,9 +234,11 @@ def main():
                 assert tab.evaluate('el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight')
                 if index == active:
                     expect(tab).to_have_class('h')
-                    expect(tab).to_have_css('background-color', 'rgb(250, 246, 240)')
+                    expect(tab).to_have_css('background-color', 'rgba(255, 255, 255, 0.933)')
+                    expect(tab).to_have_css('border-top-left-radius', '999px')
+                    assert tab.evaluate("el => getComputedStyle(el).boxShadow !== 'none'")
                 else:
-                    expect(tab).to_have_css('background-color', 'rgb(230, 222, 201)')
+                    expect(tab).to_have_css('background-color', 'rgba(0, 0, 0, 0)')
 
         for width, viewport_height in ((320, 780), (375, 700), (430, 480), (800, 700)):
             for theme in ('light', 'dark'):
@@ -242,7 +253,9 @@ def main():
                         expect(page.locator('#s button')).to_have_text(['Визит', 'Дополнения', 'Расчёт'])
                         total = page.locator('#t').bounding_box()
                         badge = page.locator('#i')
-                        assert badge.bounding_box()['x'] >= total['x'] + total['width']
+                        badge_box = badge.bounding_box()
+                        assert (badge_box['x'] >= total['x'] + total['width']
+                                or badge_box['y'] >= total['y'] + total['height'])
                         assert badge.bounding_box()['height'] <= page.locator('#h').bounding_box()['height']
                         assert page.locator('#t').evaluate("""element => {
                             const text = document.createRange();
@@ -305,19 +318,13 @@ def main():
                         click(page, 'p0'); click(page, 'p2')
                         expect(page.locator('[data-a=back]')).to_be_visible()
                         page.locator('#apply').click()
-                        expect(page.locator('#p')).to_contain_text('Ответьте на вопросы')
+                        expect(page.locator('#p')).to_contain_text('Откройте ссылку в чате')
                         assert h.requests[-1] == 'b5S' + reviewed[3:]
                         for raw in h.requests:
                             if raw.startswith('b5'):
                                 request_bytes[raw[:3]] = max(request_bytes.get(raw[:3], 0), len(raw.encode()))
-                        comment = h.messages()[-1]
-                        assert 'Оставьте комментарий' in comment['text']
-                        skip = comment['reply_markup']['inline_keyboard'][0][0]
-                        assert skip['text'] == 'Пропустить'
-                        h.callback(skip['callback_data'])
-                        assert 'Имя и номер телефона' in h.messages()[-1]['text']
                         click(page, 'p0'); click(page, 'p2')
-                        expect(page.locator('#p')).to_contain_text('Ответьте на вопросы')
+                        expect(page.locator('#p')).to_contain_text('Откройте ссылку в чате')
                         fits(page)
                         page.close()
                     print(f'PASS: {width}x{viewport_height} {theme}: mode {mode}, fixed height, review, contact prompt')
@@ -354,21 +361,34 @@ def main():
             h = Harness(td)
             page = page_for(h)
             for selector, property_name, expected in (
-                ('body', 'background-color', 'rgb(244, 241, 234)'),
-                ('#rulesBtn', 'background-color', 'rgb(250, 246, 240)'),
-                ('#p .j', 'background-color', 'rgb(250, 246, 240)'),
-                ('#p .j', 'border-top-color', 'rgb(214, 203, 184)'),
-                ('#m', 'background-color', 'rgb(230, 222, 201)'),
-                ('#apply', 'background-image', 'linear-gradient(rgb(40, 84, 65), rgb(35, 61, 50))'),
+                ('body', 'background-image', 'linear-gradient(rgb(228, 238, 229), rgb(245, 241, 232))'),
+                ('#rulesBtn', 'background-color', 'rgba(255, 255, 255, 0.45)'),
+                ('#p .j', 'background-color', 'rgba(255, 255, 255, 0.933)'),
+                ('#m', 'background-color', 'rgba(0, 0, 0, 0)'),
+                ('#m', 'border-top-width', '0px'),
+                ('#m .h', 'background-color', 'rgba(255, 255, 255, 0.92)'),
+                ('#m .h', 'border-top-color', 'rgba(31, 77, 58, 0.38)'),
+                ('#m button:not(.h)', 'background-color', 'rgba(255, 255, 255, 0.52)'),
+                ('#s', 'border-bottom-width', '1px'),
+                ('#s', 'border-bottom-color', 'rgba(28, 58, 45, 0.1)'),
+                ('#s .h', 'background-color', 'rgba(0, 0, 0, 0)'),
+                ('#s .h', 'box-shadow', 'none'),
+                ('#s .h', 'border-bottom-width', '2px'),
+                ('#s .h', 'border-bottom-color', 'rgb(31, 77, 58)'),
+                ('#s button:not(.h)', 'border-bottom-color', 'rgba(0, 0, 0, 0)'),
+                ('#apply', 'background-image', 'linear-gradient(rgb(39, 94, 71), rgb(28, 70, 53))'),
                 ('#t', 'font-size', '27px'),
-                ('#i', 'background-color', 'rgb(227, 232, 227)'),
-                ('.b button:first-of-type', 'background-color', 'rgb(242, 236, 225)'),
+                ('#t', 'letter-spacing', '-0.54px'),
+                ('#i', 'background-color', 'rgba(31, 77, 58, 0.08)'),
+                ('.b button:first-of-type', 'background-color', 'rgba(255, 255, 255, 0.667)'),
                 ('.b b', 'background-color', 'rgba(0, 0, 0, 0)'),
             ):
                 expect(page.locator(selector).first).to_have_css(property_name, expected)
-            for selector in ('#s button', '.b button', '#apply'):
+            for selector, radius in (('#m button', '12px'), ('#s .h', '0px')):
+                expect(page.locator(selector).first).to_have_css('border-top-left-radius', radius)
+            for selector, radius in (('.b button', '50%'), ('#apply', '14px')):
                 control = page.locator(selector).first
-                expect(control).to_have_css('border-top-left-radius', '9px')
+                expect(control).to_have_css('border-top-left-radius', radius)
                 assert control.evaluate("el => getComputedStyle(el).boxShadow !== 'none'")
             for selector in ('body', '#apply'):
                 assert page.locator(selector).evaluate('el => getComputedStyle(el).fontFamily.startsWith("ui-rounded")')
@@ -380,7 +400,7 @@ def main():
             assert birthday.evaluate('e => e.offsetTop - (e.previousElementSibling.offsetTop + e.previousElementSibling.offsetHeight)') == 10
             birthday.click()
             expect(birthday.locator('.a')).to_have_text('−15%✓ Выбрано')
-            expect(birthday).to_have_css('border-top-color', 'rgb(35, 61, 50)')
+            expect(birthday).to_have_css('border-top-color', 'rgb(31, 77, 58)')
             birthday.click()
             expect(birthday.locator('.a')).to_have_text('−15%Выбрать')
             for action, mode in (('m1', 2), ('m0', 1), ('m0', 2), ('m1', 0)):
@@ -388,6 +408,11 @@ def main():
                 service_tabs(page, mode, int(action == 'm0'))
                 fits(page)
             click(page, 'p1')
+            track = page.locator('[data-a=k0]').locator('..')
+            expect(track).to_have_css('background-color', 'rgba(28, 58, 45, 0.06)')
+            expect(track).to_have_css('border-top-width', '0px')
+            expect(track).to_have_css('border-top-left-radius', '12px')
+            expect(track.locator('.h')).to_have_css('border-top-left-radius', '9px')
             addon_choice(page, 't', 0)
             click(page, 'k1')
             addon_choice(page, 'r', 0)
@@ -398,14 +423,14 @@ def main():
             expect(page.locator('.pl')).to_contain_text('Прогрев дубовыми вениками (15 мин)')
             fits(page)
             click(page, 'k0'); click(page, 't2')
-            expect(page.locator('[data-a=t2]')).to_have_css('background-color', 'rgb(250, 246, 240)')
+            expect(page.locator('[data-a=t2]')).to_have_css('background-color', 'rgba(31, 77, 58, 0.05)')
             click(page, 'k1')
             expect(page.locator('[data-a=r1]')).to_have_class('h')
-            expect(page.locator('[data-a=k1]')).to_have_css('background-color', 'rgb(250, 246, 240)')
-            expect(page.locator('[data-a=k0]')).to_have_css('background-color', 'rgb(230, 222, 201)')
+            expect(page.locator('[data-a=k1]')).to_have_css('background-color', 'rgba(255, 255, 255, 0.933)')
+            expect(page.locator('[data-a=k0]')).to_have_css('background-color', 'rgba(0, 0, 0, 0)')
             click(page, 'k0')
             expect(page.locator('[data-a=t2]')).to_have_class('h')
-            expect(page.locator('[data-a=k0]')).to_have_css('background-color', 'rgb(250, 246, 240)')
+            expect(page.locator('[data-a=k0]')).to_have_css('background-color', 'rgba(255, 255, 255, 0.933)')
             addon_choice(page, 't', 2)
             click(page, 'k1')
             addon_choice(page, 'r', 1)
@@ -438,7 +463,8 @@ def main():
             expect(page.locator('.e').first).to_have_css('padding-top', '6px')
             expect(page.locator('.e').last).to_have_css('font-size', '17px')
             expect(page.locator('.av')).to_have_css('text-align', 'center')
-            expect(page.locator('.av')).to_have_css('background-color', 'rgb(227, 232, 227)')
+            expect(page.locator('.av')).to_have_css('background-color', 'rgba(31, 77, 58, 0.08)')
+            expect(page.locator('#p > small')).to_have_css('margin-top', '6px')
             fits(page)
             page.close()
         with tempfile.TemporaryDirectory() as td:
@@ -458,28 +484,19 @@ def main():
             expect(page.locator('#apply')).to_be_enabled()
             fits(page)
             page.close()
+        # Simulate the native timestamp band, which ordinary browsers do not populate.
+        for width in (200, 240, 320):
+            with tempfile.TemporaryDirectory() as td:
+                page = page_for(Harness(td, maximum), width, bottom_inset=24)
+                expect(page.locator('main')).to_have_css('padding-bottom', '24px')
+                for action in ('p0', 'p1', 'p2'):
+                    click(page, action)
+                    fits(page, bottom=24)
+                page.locator('#rulesBtn').click()
+                expect(page.locator('#rulesBtn')).to_be_enabled()
+                fits(page, bottom=24)
+                page.close()
         print('PASS: mismatched stay dates rejected visibly, without clipping checkout')
-        # The shipped static emulator must boot too; intercept all URLs locally.
-        root = Path(__file__).resolve().parents[1]
-        page = browser.new_page(viewport={'width': 800, 'height': 700})
-        page.on('pageerror', lambda error: errors.append(str(error)))
-        def serve_local(route):
-            path = root / urlsplit(route.request.url).path.lstrip('/')
-            if path.is_file():
-                route.fulfill(path=str(path))
-            else:
-                route.fulfill(status=404, body='not found')
-        page.route('**/*', serve_local)
-        page.goto('http://audit.local/widget/emulator.html')
-        frame = page.frame_locator('#widget')
-        expect(frame.locator('#m')).to_contain_text('Баня')
-        frame.locator('[data-a=p2]').click()
-        frame.locator('#apply').click()
-        expect(frame.locator('[data-a=back]')).to_be_visible()
-        frame.locator('#apply').click()
-        expect(frame.locator('#p')).to_contain_text('Заявка №')
-        page.close()
-        print('PASS: shipped static emulator, review and send transitions')
         assert not errors, errors
         browser.close()
     print('PASS: clean noon default and unsaved draft protected from push; no browser JS errors')

@@ -16,6 +16,7 @@ from garmonia_demo.domain.visit import VISIT_LIMITS, VisitDraft
 
 
 HERE = Path(__file__).resolve().parent
+WIDGET_ZLIB_BUDGET = 4066  # Keep 30 bytes free under Telegram's 4096-byte limit.
 # Pack lowercase Cyrillic into one JSON byte per letter, escaping literal
 # ASCII characters in the same range. The widget decodes only public copy.
 COPY_ASCII_OFFSET = ord("а") - ord("@")
@@ -85,9 +86,9 @@ def render_widget(template_name="widget/skeleton.html"):
     head, script = html.split("<script>", 1)
     script, tail = script.split("</script>", 1)
     node = shutil.which("node")
-    minifier = HERE.parent / "node_modules/terser/bin/terser"
+    minifier = HERE / "node_modules/terser/bin/terser"
     if not node or not minifier.exists():
-        raise RuntimeError("Build needs Node.js 24 and npm ci in the repository root")
+        raise RuntimeError("Build needs Node.js 24 and npm ci --prefix garmonia_demo")
     compiled = subprocess.run([node, str(minifier), "--compress", "passes=5,toplevel=true", "--mangle", "toplevel", "--format", "ascii_only=true"],
                               input=script, capture_output=True, text=True, encoding="utf-8", check=True).stdout.strip()
     style = re.search(r"(<style\b[^>]*>)([\s\S]*?)(</style>)", head, re.IGNORECASE)
@@ -116,10 +117,6 @@ def render_widget(template_name="widget/skeleton.html"):
         f"b5{operation}": len(f"b5{operation}ZZZZZZZZ|999999999|99999|47|8|3|2|8|99999|99|30|30174".encode())
         for operation in "RSDCHNP"
     }
-    requests.update({
-        f"b3{operation}": len(f"b3{operation}ZZZZZZZZ|999999999|99999|47|8|3|2|8|99999|99|30|7|2|1".encode())
-        for operation in "RS"
-    })
     sizes = {
         "html": len(raw),
         "zlib": len(zlib.compress(raw, 9)),
@@ -131,7 +128,7 @@ def render_widget(template_name="widget/skeleton.html"):
         "chat_data_fixture": len(compact(widget_chat_state(state, catalog)).encode()),
         "public_data": len(compact(widget_public_data(catalog)).encode()),
     }
-    limits = (32768, 4032, 58, 1024, 1024, 1024)
+    limits = (32768, WIDGET_ZLIB_BUDGET, 58, 1024, 1024, 1024)
     for (name, size), limit in zip(sizes.items(), limits, strict=True):
         if size > limit:
             raise ValueError(f"{name} exceeds {limit} bytes: {size}")

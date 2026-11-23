@@ -1,6 +1,6 @@
 """The complete editable visit, shared by persistence and widget transport."""
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 
 
 VISIT_LIMITS = (
@@ -67,3 +67,29 @@ class VisitDraft:
         nights = 2 if summer or tomorrow.weekday() in (4, 5) else 1
         return cls(0, number, 24, selection[1], selection[2], selection[3], selection[4],
                    number, 2, nights, 0, 0, 0, 3)
+
+
+def visit_window(snapshot, timezone, check_in, check_out):
+    cottage = snapshot.get("cottage")
+    mode = snapshot["mode"]
+    slots = []
+    if mode != 1:
+        raw = snapshot.get("start")
+        if raw and len(raw) > 10:
+            start = datetime.fromisoformat(raw)
+            start = start.astimezone(timezone) if start.tzinfo else start.replace(tzinfo=timezone)
+            hours = snapshot.get("hours", 3)
+            slots.append((start, start + timedelta(hours=hours)))
+    if mode and (stay := cottage):
+        day = date.fromisoformat(stay["day"])
+        arrival = time.fromisoformat(stay.get("check_in", check_in.isoformat()))
+        departure = time.fromisoformat(stay.get("check_out", check_out.isoformat()))
+        slots.append((datetime.combine(day, arrival, timezone),
+                      datetime.combine(day + timedelta(days=stay["nights"]), departure, timezone)))
+    elif mode == 1 and snapshot.get("start"):
+        # Older cottage requests carry an arrival but no agreed checkout.
+        start = datetime.fromisoformat(snapshot["start"])
+        return (start.astimezone(timezone) if start.tzinfo else start.replace(tzinfo=timezone)), None
+    if not slots:
+        return None, None
+    return min(start for start, _ in slots), max(end for _, end in slots)
